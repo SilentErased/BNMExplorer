@@ -61,6 +61,9 @@ static void register_workspace_routes(httplib::Server& svr) {
         j["workspace"] = ws_workspace_dir();
         j["zips"] = ws_zips_dir();
         j["zips_global"] = g_ws_zips_global;
+        nlohmann::json read_dirs = nlohmann::json::array();
+        for (const auto& dir : g_ws_zips_read) read_dirs.push_back(dir);
+        j["zips_read"] = read_dirs;
         j["entry"] = "main.lua";
         ws_reply(res, j);
     });
@@ -270,6 +273,7 @@ static void register_workspace_routes(httplib::Server& svr) {
             item["name"] = z.name;
             item["size"] = z.size;
             item["mtime"] = z.mtime;
+            item["global"] = z.global;
             list.push_back(item);
         }
         nlohmann::json j;

@@ -475,12 +475,26 @@ static void* lua_to_arg(lua_State* L, int idx, value_kind k, value_slot& slot) {
             return slot.bytes;
         }
         case value_kind::int64: {
-            int64_t v = (int64_t)luaL_checknumber(L, idx);
+            int64_t v;
+            if (lua_type(L, idx) == LUA_TSTRING) {
+                const char* text = lua_tostring(L, idx);
+                int base = text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
+                v = (int64_t)strtoll(text, nullptr, base);
+            } else {
+                v = (int64_t)luaL_checknumber(L, idx);
+            }
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }
         case value_kind::uint64: {
-            uint64_t v = (uint64_t)luaL_checknumber(L, idx);
+            uint64_t v;
+            if (lua_type(L, idx) == LUA_TSTRING) {
+                const char* text = lua_tostring(L, idx);
+                int base = text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
+                v = strtoull(text, nullptr, base);
+            } else {
+                v = (uint64_t)(int64_t)luaL_checknumber(L, idx);
+            }
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }

@@ -168,8 +168,18 @@ static uint64_t lua_hook_read_word(lua_State* L, int index, value_kind kind) {
         case value_kind::uint32:
             return (uint64_t)(uint32_t)lua_tointeger(L, index);
         case value_kind::int64:
+            if (lua_type(L, index) == LUA_TSTRING) {
+                const char* text = lua_tostring(L, index);
+                int base = text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
+                return (uint64_t)(int64_t)strtoll(text, nullptr, base);
+            }
             return (uint64_t)(int64_t)lua_tonumber(L, index);
         case value_kind::uint64:
+            if (lua_type(L, index) == LUA_TSTRING) {
+                const char* text = lua_tostring(L, index);
+                int base = text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
+                return strtoull(text, nullptr, base);
+            }
             return (uint64_t)lua_tonumber(L, index);
         case value_kind::string:
             if (lua_hook_is_null_marker(L, index) || lua_isnil(L, index)) return 0;
@@ -452,8 +462,26 @@ static MethodInfo* lua_hook_pick_method(lua_State* L, Il2CppClass* klass, const 
         int count = (int)lua_tointeger(L, selector_index);
         const auto& found = find_candidates(klass, name, count);
         if (found.empty()) luaL_error(L, "method '%s' with %d parameters not found", name, count);
-        if (found.size() > 1)
-            luaL_error(L, "method '%s' has several overloads with %d parameters, pass a signature string:%s", name, count, lua_hook_overload_list(found).c_str());
+        if (found.size() > 1) {
+            bool identical = true;
+            for (size_t i = 1; i < found.size(); ++i) {
+                if ((int)found[i]->parameters_count != (int)found[0]->parameters_count) {
+                    identical = false;
+                    break;
+                }
+                for (uint32_t p = 0; p < found[0]->parameters_count; ++p) {
+                    const Il2CppType* a = bnm_method_parameter_type(found[0], p);
+                    const Il2CppType* b = bnm_method_parameter_type(found[i], p);
+                    if (type_full_name(a) != type_full_name(b)) {
+                        identical = false;
+                        break;
+                    }
+                }
+                if (!identical) break;
+            }
+            if (!identical)
+                luaL_error(L, "method '%s' has several overloads with %d parameters, pass a signature string:%s", name, count, lua_hook_overload_list(found).c_str());
+        }
         return found.front();
     }
     const auto& all = find_candidates(klass, name, -1);

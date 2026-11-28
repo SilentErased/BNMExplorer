@@ -2107,7 +2107,8 @@ async function ws_refresh_zips(){
     let html='';
     for(const z of d.zips||[]){
       const when=new Date(z.mtime*1000).toLocaleString();
-      html+=`<div class="ws-zip-row" data-name="${ws_esc(z.name)}"><div class="ws-zip-name">${ws_esc(z.name)}</div>`+
+      const badge=z.global?' <span style="color:var(--acc2);font-size:10px;">[shared]</span>':'';
+      html+=`<div class="ws-zip-row" data-name="${ws_esc(z.name)}"><div class="ws-zip-name">${ws_esc(z.name)}${badge}</div>`+
         `<div class="ws-zip-meta">${ws_format_size(z.size)} - ${ws_esc(when)}</div>`+
         `<div class="ws-zip-btns">`+
         `<button class="btn btn-grn" onclick="ws_load_device_zip(this.closest('.ws-zip-row').dataset.name)"><svg class=i><use href=#i-folder-open></use></svg> Load</button>`+
@@ -2116,7 +2117,10 @@ async function ws_refresh_zips(){
         `</div></div>`;
     }
     el.innerHTML=html||'<div class="ws-hint">No ZIP files saved on this device yet. Use Save On Device to create one.</div>';
-    document.getElementById('ws-zip-path').textContent='Folder: '+ws.info.zips+(ws.info.zips_global?'  (shared by every game on this device, ZIP files copied here appear in the list)':'  (per-game fallback, storage access for /sdcard/BNMExplorer/zips was not available)');
+    let text='Folder: '+ws.info.zips+(ws.info.zips_global?'  (shared by every game on this device, ZIP files copied here appear in the list)':'  (saving here; /sdcard was not writable)');
+    const read=(ws.info.zips_read||[]).filter(p=>p!==ws.info.zips);
+    if(read.length)text+='  |  Also fetching from: '+read.join(' , ');
+    document.getElementById('ws-zip-path').textContent=text;
   }catch(e){el.innerHTML='<div class="ws-hint">'+ws_esc(e.message)+'</div>';}
 }
 

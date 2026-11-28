@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cctype>
 #include <ctime>
+#include <limits.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <dirent.h>
@@ -36,12 +37,14 @@ struct ws_zip_info {
     std::string name;
     uint64_t size;
     int64_t mtime;
+    bool global = false;
 };
 
 static std::recursive_mutex g_ws_mtx;
 static std::string g_ws_base;
 static std::string g_ws_zips;
 static bool g_ws_zips_global = false;
+static std::vector<std::string> g_ws_zips_read;
 static bool g_ws_ready = false;
 
 static const size_t ws_max_file_size = 1024 * 1024;
@@ -532,16 +535,27 @@ static bool ws_replace_with(const std::vector<ws_file_data>& files, std::string&
 static std::vector<ws_zip_info> ws_list_zips() {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     std::vector<ws_zip_info> out;
-    DIR* d = opendir(ws_zips_dir().c_str());
-    if (!d) return out;
-    while (dirent* e = readdir(d)) {
-        std::string name = e->d_name;
-        if (name.size() < 5 || name.compare(name.size() - 4, 4, ".zip") != 0) continue;
-        struct stat st;
-        if (stat((ws_zips_dir() + "/" + name).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        out.push_back({name, (uint64_t)st.st_size, (int64_t)st.st_mtime});
-    }
-    closedir(d);
+    auto scan = [&](const std::string& dir, bool global_flag) {
+        DIR* d = opendir(dir.c_str());
+        if (!d) return;
+        while (dirent* e = readdir(d)) {
+            std::string name = e->d_name;
+            if (name.size() < 5 || name.compare(name.size() - 4, 4, ".zip") != 0) continue;
+            struct stat st;
+            if (stat((dir + "/" + name).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+            bool seen = false;
+            for (const auto& existing : out)
+                if (existing.name == name) {
+                    seen = true;
+                    break;
+                }
+            if (seen) continue;
+            out.push_back({name, (uint64_t)st.st_size, (int64_t)st.st_mtime, global_flag});
+        }
+        closedir(d);
+    };
+    scan(ws_zips_dir(), false);
+    for (const auto& dir : g_ws_zips_read) scan(dir, true);
     std::sort(out.begin(), out.end(), [](const ws_zip_info& a, const ws_zip_info& b) { return a.mtime > b.mtime; });
     return out;
 }
@@ -559,24 +573,39 @@ static bool ws_save_zip(const std::string& name, std::string& error) {
 
 static bool ws_read_zip(const std::string& name, std::string& out) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
-    FILE* f = fopen((ws_zips_dir() + "/" + name).c_str(), "rb");
-    if (!f) return false;
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (size < 0 || (size_t)size > 64 * 1024 * 1024) {
+    std::vector<std::string> dirs;
+    dirs.push_back(ws_zips_dir());
+    for (const auto& dir : g_ws_zips_read) dirs.push_back(dir);
+    for (const auto& dir : dirs) {
+        FILE* f = fopen((dir + "/" + name).c_str(), "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (size < 0 || (size_t)size > 64 * 1024 * 1024) {
+            fclose(f);
+            continue;
+        }
+        out.assign((size_t)size, '\0');
+        size_t got = size > 0 ? fread(&out[0], 1, (size_t)size, f) : 0;
         fclose(f);
-        return false;
+        if (got == (size_t)size) return true;
     }
-    out.assign((size_t)size, '\0');
-    size_t got = size > 0 ? fread(&out[0], 1, (size_t)size, f) : 0;
-    fclose(f);
-    return got == (size_t)size;
+    return false;
 }
 
 static bool ws_delete_zip(const std::string& name) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
-    return unlink((ws_zips_dir() + "/" + name).c_str()) == 0;
+    std::vector<std::string> dirs;
+    dirs.push_back(ws_zips_dir());
+    for (const auto& dir : g_ws_zips_read) dirs.push_back(dir);
+    for (const auto& dir : dirs) {
+        std::string full = dir + "/" + name;
+        struct stat st;
+        if (stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (unlink(full.c_str()) == 0) return true;
+    }
+    return false;
 }
 
 static void ws_seed_defaults() {
@@ -607,16 +636,53 @@ static void ws_migrate_zips(const std::string& from, const std::string& to) {
 
 static void ws_pick_global_zips() {
     static const char* roots[] = {"/sdcard", "/storage/emulated/0", "/storage/self/primary", "/mnt/sdcard"};
-    for (const char* root : roots) {
-        std::string dir = std::string(root) + "/BNMExplorer/zips";
-        if (ws_dir_writable(dir)) {
-            g_ws_zips = dir;
-            g_ws_zips_global = true;
-            return;
+    static const char* loader_pkgs[] = {"com.silenterased.bnmexplorer"};
+    std::string pkg = ws_read_package_name();
+    std::vector<std::string> candidates;
+    for (const char* loader : loader_pkgs) {
+        for (const char* root : roots)
+            candidates.push_back(std::string(root) + "/Android/media/" + loader + "/BNMExplorer/zips");
+    }
+    if (!pkg.empty()) {
+        for (const char* root : roots)
+            candidates.push_back(std::string(root) + "/Android/media/" + pkg + "/BNMExplorer/zips");
+    }
+    for (const char* root : roots)
+        candidates.push_back(std::string(root) + "/BNMExplorer/zips");
+
+    g_ws_zips_read.clear();
+    std::vector<std::string> seen_real;
+    auto realpath_of = [](const std::string& path) {
+        char buf[PATH_MAX];
+        if (realpath(path.c_str(), buf)) return std::string(buf);
+        return path;
+    };
+    auto seen_before = [&](const std::string& path) {
+        std::string real = realpath_of(path);
+        for (const auto& s : seen_real)
+            if (s == real) return true;
+        seen_real.push_back(real);
+        return false;
+    };
+
+    std::string chosen;
+    for (const auto& dir : candidates) {
+        if (!seen_before(dir) && ws_dir_writable(dir)) {
+            chosen = dir;
+            break;
         }
     }
-    g_ws_zips = g_ws_base + "/zips";
-    g_ws_zips_global = false;
+    if (chosen.empty()) {
+        g_ws_zips = g_ws_base + "/zips";
+        g_ws_zips_global = false;
+    } else {
+        g_ws_zips = chosen;
+        g_ws_zips_global = true;
+    }
+    for (const auto& dir : candidates) {
+        if (dir == g_ws_zips || seen_before(dir)) continue;
+        if (ws_is_dir(dir)) g_ws_zips_read.push_back(dir);
+    }
 }
 
 static void ws_init() {

@@ -44,7 +44,7 @@ Scripts live as files in a workspace folder on the device. The Console tab has a
 - Preview - clicking a file in the tree opens it by type: .lua and text files (.txt, .md, .json, .csv, .xml, .yaml, configs) open in the editor, images (.png, .jpg, .jpeg, .gif, .webp, .bmp, .svg) show a picture preview, audio (.wav, .ogg, .mp3, .m4a, .aac, .flac) opens a player that plays the file straight from the workspace. Anything else downloads.
 - Import ZIP - replaces the whole workspace with the contents of a zip. The old files are deleted, so save your work first.
 - Export ZIP - downloads the workspace as a zip.
-- Save On Device / Device ZIPs - stores and loads zips on the device storage (usually `/sdcard/BNMExplorer/zips/`).
+- Save On Device / Device ZIPs - stores and loads zips on the device storage. The folder is picked at startup: first writable one wins - `/sdcard/Android/media/com.silenterased.bnmexplorer/BNMExplorer/zips` (the shared zone, visible to every game and to file managers), then `/sdcard/Android/media/<game package>/BNMExplorer/zips`, then `/sdcard/BNMExplorer/zips`, and finally a per-game `zips` folder next to the workspace. Every shared folder that exists but is not writable is still scanned read-only, so zips you dropped there from a PC or another game show up in the list marked [shared] and can be loaded, downloaded and deleted like the rest.
 
 Workspace limits: 1 MB per file, 8 MB total on one zip import, 500 files per zip, 8 folder levels deep.
 
@@ -129,7 +129,7 @@ Threads, in plain words:
 Method arguments convert by the declared IL2CPP parameter type. Return values convert back the same way.
 
 - `bool` - Lua boolean. Any truthy value is accepted when passing.
-- `int8, uint8, int16, uint16, int32, uint32, int64, uint64, float, double, char, IntPtr` - Lua number. Enums are plain numbers.
+- `int8, uint8, int16, uint16, int32, uint32, int64, uint64, float, double, char, IntPtr` - Lua number. Enums are plain numbers. For `int64` and `uint64` you can also pass a decimal or `0x` hex STRING - Lua doubles only hold integers exactly up to 2^53, so a 17 digit id like Oculus `org_scoped_id` must be passed as a string (`self.ID = "28973212732379415"`) or the last digits silently round. Reading such a field back still goes through a double and can round.
 - `string` - Lua string. Passing nil gives a null string, a null string comes back as nil.
 - `Vector2, Vector3, Vector4, Quaternion, Color` - tables from `vec2`, `vec3`, `vec4`, `quat`, `color`. Any table with `x, y, z, w` or `r, g, b, a` number fields is accepted too. A Color with fewer than 4 components gets alpha 1.
 - Object parameters - a reference, nil for null, a string (converted to a managed string), or in loose matching a raw address number.
@@ -1291,6 +1291,81 @@ Things to change for your own script, deliberately listed so you have no excuse 
 - This file on GitHub Pages: https://silenterased.github.io/BNMExplorer/llms.txt
 - The mod serves the same file at http://DEVICE_IP:8080/llms.txt
 - Source repository: https://github.com/SilentErased/BNMExplorer
+
+---
+
+## Researching game systems and authentication - methodology
+
+How to reverse a game's online auth and gated features with LuaBNM, from a real session (a VR game with a Cloudflare Worker gate, PlayFab tickets, Meta proof, APK integrity checks and an obfuscated anti-cheat suite). Full playbook: auth-research.txt next to this file (also on GitHub Pages).
+
+Rules first:
+
+- dump.cs is a signature map, not a call graph. Reconstruct the flow by hooking, not by reading.
+- `return true` in a hook callback is ONLY valid for void-returning methods. For IEnumerator/Task/bool returns it is converted to the raw word 0x1 and silently kills the flow - use `return "original"`.
+- Methods with no address comment in the dump are never compiled - wrap every hook_method in a pcall wrapper.
+- Tiny property getters/setters are INLINED - hooks on them never fire; read/write the field via get_field/set_field instead.
+- Block exit paths early: Application.Quit, Environment.Exit and the game's own exit helpers. Blocking Environment.Exit is undefined behavior if something expects the process to die - prefer blocking the game's exit helper methods and failure setters.
+
+Phase ladder:
+
+1. Read the dump as a map. Search for Auth, Gate, Guard, Proof, Ticket, Session, Lease, Manifest, Register, Validate, Entitlement, Maintenance, Preauth, Attestation, PlayFab, Origin. List ALL classes of the obfuscated anti-cheat suite (one used the prefix esp1145anti___ plus random suffix). For each class note: statics (the state), TaskCompletionSource fields (sync points), methods with addresses vs without, string params that look like ids/tokens/nonces, MonoBehaviour callbacks.
+2. Trace-only hooks on every chain method. Void - print, `return true`. Non-void - print, `return "original"`. The last print before silence is where the chain dies. Poll statics every few seconds and print a combined line only on change.
+3. Failure reasons: suites route failures through one or two static void setters taking a String reason. Passthrough hook prints every failure live; blocking hook (return false) keeps the flow alive while still printing the reason. Reason strings name the layer: "Meta entitlement rejected", "Release manifest changed", "Client validator did not finish within 180 seconds", "Login setup failed: NullReferenceException".
+4. Unblock synchronization: chains hang on static TaskCompletionSource fields when upstream was blocked. Complete manually: `gate:get_field("Ready")` then `ready.Task.Status` (1 waiting, 5 ran-to-completion) and `ready:TrySetResult(...)` (try true, then "", then 0 under pcall). Reset blocking bools (rejected, maintenance). Re-run the hanging Boot via get_method + invoke.
+5. Enumerate the server from a PC: read Origin/endpoint statics, then curl the endpoints directly. Real example: GET /status returned {"validationEnforcement":true,"maintenance":false} and POST /preauth returned {"error":"Guard validation report missing or failed"} - the server enforces client validation and expects a guard report the client was not sending because a hook blocked it.
+6. Substitute values LAST, at the layer that carries them, and never at layers bound to a different identity system. In the researched game the gate Authenticate carried a PlayFab ticket where user equals the PlayFab id inside the ticket - replacing it with an Oculus id broke it. Nonces are single-use and expire - generate just-in-time.
+7. Confirm gating through the scene: the gated object (a room-code terminal) spawns only after server approval. Loop scene_hierarchy before and after each auth stage and diff - the spawn appearing is your live indicator of server approval.
+
+Auth failure playbook (live findings):
+
+- Rejection message blocked but chain still hangs: the blocked setter was ALSO completing the Ready task on the failure branch. Force-complete the TCS yourself and re-run the Boot.
+- "Login setup failed: Object reference not set": a static the request builder reads is nil (release, hash, session). Poll statics, populate from get_CurrentRelease or a placeholder, and the next attempt reaches the server with a real response.
+- "Guard validation report missing or failed" on /preauth: the guard report never reached the server because a hook cancelled the guard Boot or blocked the report method. Let guards run; block only their quit paths.
+- "Release manifest changed; restart the game": with validationEnforcement true the server compares the client release and APK hash against its manifest. A patched build cannot pass this client-side - update the game or accept no online play.
+- Platform requests start but responses never arrive while the pump still parses thousands of messages: platform-level rejection of the patched build (check PlatformInitialize result - SignatureInvalid means the re-signed APK never passes).
+
+Base Oculus account auth (on-device), placeholder values:
+
+```lua
+http.set_ssl_verify(false)
+
+local my_access_token = "PASTE_YOUR_PERSONAL_USER_TOKEN"
+local app_id = "PASTE_YOUR_APP_ID"
+
+local function grab(body, key)
+  if not body then return nil end
+  local s = body:match('"' .. key .. '"%s*:%s*"([^"]*)"')
+  if s and s ~= "" then return s end
+  return body:match('"' .. key .. '"%s*:%s*(-?%d+)')
+end
+
+local r1 = http.request({ url = "https://graph.oculus.com/authenticate_application?app_id=" .. app_id .. "&access_token=" .. my_access_token, method = "POST", timeout = 15 })
+local t = r1 and r1.ok and json.decode(r1.body)
+local access = t and t.access_token
+if not access then
+  print("auth failed", r1 and r1.body:sub(1, 200) or "no response")
+  return
+end
+
+local r2 = http.get("https://graph.oculus.com/me?fields=id,org_scoped_id,alias,presence,presence_status,profile_url_small,profile_url,display_name&access_token=" .. access, nil, 15)
+local r3 = http.request({ url = "https://graph.oculus.com/user_nonce_generate?access_token=" .. access, method = "POST", timeout = 15 })
+
+org_scoped = grab(r2 and r2.body, "org_scoped_id")
+oculus_id = grab(r2 and r2.body, "id")
+user_proof = grab(r3 and r3.body, "nonce")
+local me = r2 and r2.ok and json.decode(r2.body)
+display_name = (me and me.display_name) or oculus_id
+auth_ready = true
+
+print("display_name = " .. tostring(display_name))
+print("oculus_id    = " .. tostring(oculus_id))
+print("org_scoped   = " .. tostring(org_scoped))
+print("user_proof   = " .. tostring(user_proof))
+```
+
+Then hook the platform model constructors so every object the game builds carries your values: User (.ctor, 1 arg) - ID/OculusID/DisplayName; OrgScopedID (.ctor, 1 arg) - ID; UserProof (.ctor, 1 arg) - Value. Two modes: overlay - hook_original first, then overwrite fields, return false; full - skip the original, set fields on the zeroed object, return false. Guard with auth_ready so pre-auth constructions pass through (`return true` - void here, it is a constructor). Install before game boot (Manager freeze plus Auto Lua) - the proof flow runs once at startup and only the CAPI getter hooks (ovr_User_GetID, ovr_User_GetOculusID, ovr_User_GetDisplayName, ovr_UserProof_GetNonce) keep working after boot, so they are the fallback layer that reads of native handles always hit.
+
+Identity systems must not be mixed: a PlayFab-based gate identifies the player by the ticket (user equals the PlayFab id inside it), Oculus-layer substitution belongs at Oculus-layer hooks. Nonces go stale in minutes - refresh them near the moment of use.
 )TXT";
 
 const char* get_llms_txt() {

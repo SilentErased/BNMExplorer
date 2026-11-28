@@ -2294,6 +2294,7 @@ namespace BNM_APP_NAMESPACE {
 #include "explorer/calls.hpp"
 #include "explorer/freeze.hpp"
 #include "explorer/search.hpp"
+#include "explorer/mcp.hpp"
 #undef BNM_APP_NAMESPACE_OPEN
 
     static void start_server() {
@@ -3096,6 +3097,7 @@ namespace BNM_APP_NAMESPACE {
         register_search_routes(svr);
         register_workspace_routes(svr);
         register_manager_routes(svr);
+        register_mcp_routes(svr);
 
         svr.listen("0.0.0.0", g_port);
     }

@@ -18,6 +18,7 @@ namespace BNM_APP_NAMESPACE {
 #endif
 
 static const char* lua_prelude_source = R"lua(
+luabnm_build = "2026-11-28c"
 game_object = find_class("UnityEngine.GameObject")
 unity_object = find_class("UnityEngine.Object")
 time = find_class("UnityEngine.Time")
