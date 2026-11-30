@@ -376,9 +376,10 @@ namespace BNM_APP_NAMESPACE {
     static bool is_unity_object_instance(Il2CppObject* obj);
 
     static bool is_object_alive(Il2CppObject* obj) {
-        if (!obj || !is_valid_pointer(obj) || !is_valid_pointer(obj->klass)) return false;
+        if (!obj || !is_valid_pointer(obj) || !is_readable(obj, 0x18)) return false;
+        if (!is_valid_pointer(obj->klass) || !is_readable(obj->klass, 0x40)) return false;
         if (is_unity_object_instance(obj)) {
-            return reinterpret_cast<BNM::UnityEngine::Object*>(obj)->IsValid();
+            return *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(obj) + 0x10) != nullptr;
         }
         return obj->klass->name && is_valid_pointer(obj->klass->name);
     }
@@ -1168,7 +1169,7 @@ namespace BNM_APP_NAMESPACE {
         return res;
     }
 
-    static std::string instances_json(const std::string& a, const std::string& ns, const std::string& cn) {
+    static std::string instances_json(const std::string& a, const std::string& ns, const std::string& cn, bool include_inactive) {
         attach_thread();
         if (cn.empty()) return "{\"instances\":[]}";
         std::string full = ns.empty() ? cn : ns + "." + cn;
@@ -1191,9 +1192,11 @@ namespace BNM_APP_NAMESPACE {
         j << "{\"instances\":[";
         try {
             Array<Il2CppObject*>* arr = nullptr;
-            auto fm_inactive = find_objs_method_inactive();
-            if (fm_inactive.IsValid()) {
-                try { arr = Method<Array<Il2CppObject*>*>(fm_inactive)(st, true); } catch(...) { arr = nullptr; }
+            if (include_inactive) {
+                auto fm_inactive = find_objs_method_inactive();
+                if (fm_inactive.IsValid()) {
+                    try { arr = Method<Array<Il2CppObject*>*>(fm_inactive)(st, true); } catch(...) { arr = nullptr; }
+                }
             }
             if (!arr) arr = Method<Array<Il2CppObject*>*>(fm)(st);
             if (arr && arr->capacity > 0) {
@@ -1201,7 +1204,8 @@ namespace BNM_APP_NAMESPACE {
                 Method<BNM::Structures::Mono::String*> gn(Class("UnityEngine","Object").GetMethod("get_name"));
                 for (int i = 0; i < arr->capacity; i++) {
                     Il2CppObject* obj = arr->m_Items[i];
-                    if (!obj || !is_valid_pointer(obj)) continue;
+                    if (!obj || !is_valid_pointer(obj) || !is_readable(obj, 0x18)) continue;
+                    if (!is_object_alive(obj)) continue;
                     if (!first) j << ",";
                     first = false;
                     std::string name = cn;
@@ -1922,10 +1926,11 @@ namespace BNM_APP_NAMESPACE {
         size_t mapped = 0;
         for (size_t i = 0; i < (size_t)all_components->capacity; ++i) {
             Il2CppObject* component = all_components->m_Items[i];
-            if (!component || !is_valid_pointer(component)) continue;
+            if (!component || !is_valid_pointer(component) || !is_readable(component, 0x18)) continue;
+            if (!is_object_alive(component)) continue;
             try {
                 Il2CppObject* owner = get_component_game_object[component]();
-                if (!owner || !is_valid_pointer(owner)) continue;
+                if (!owner || !is_valid_pointer(owner) || !is_readable((void*)owner, 0x18)) continue;
                 fresh[(uintptr_t)owner].push_back(component);
                 mapped++;
             } catch(...) {}
@@ -2328,12 +2333,28 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Get("/api/instances",[](const httplib::Request& req, httplib::Response& res) {
-            res.set_content(instances_json(req.get_param_value("a"), req.get_param_value("ns"), req.get_param_value("n")), "application/json");
+            if (!mt_on_main_thread() && !mt_install()) {
+                res.status = 503;
+                res.set_content("{\"error\":\"main thread dispatcher unavailable\"}", "application/json");
+                return;
+            }
+            std::string a = req.get_param_value("a"), ns = req.get_param_value("ns"), n = req.get_param_value("n");
+            bool include_inactive = req.has_param("inactive");
+            std::string out;
+            if (!mt_call_string([a, ns, n, include_inactive]() { return instances_json(a, ns, n, include_inactive); }, out, 10000)) out = "{\"instances\":[],\"error\":\"timeout\"}";
+            res.set_content(out, "application/json");
         });
 
         svr.Get("/api/find_instances",[](const httplib::Request& req, httplib::Response& res) {
+            if (!mt_on_main_thread() && !mt_install()) {
+                res.status = 503;
+                res.set_content("{\"error\":\"main thread dispatcher unavailable\"}", "application/json");
+                return;
+            }
             std::string t = req.has_param("type") ? req.get_param_value("type") : "";
-            res.set_content(find_instances_json(t), "application/json");
+            std::string out;
+            if (!mt_call_string([t]() { return find_instances_json(t); }, out, 10000)) out = "{\"instances\":[],\"error\":\"timeout\"}";
+            res.set_content(out, "application/json");
         });
 
         svr.Get("/api/collection",[](const httplib::Request& req, httplib::Response& res) {
@@ -2343,7 +2364,16 @@ namespace BNM_APP_NAMESPACE {
 
         svr.Get("/api/object/info",[](const httplib::Request& req, httplib::Response& res) {
             std::string s = req.get_param_value("addr");
-            res.set_content(s.empty() ? "{\"ok\":false}" : object_info_json((uintptr_t)strtoull(s.c_str(), nullptr, 16)), "application/json");
+            if (s.empty()) { res.set_content("{\"ok\":false}", "application/json"); return; }
+            if (!mt_on_main_thread() && !mt_install()) {
+                res.status = 503;
+                res.set_content("{\"error\":\"main thread dispatcher unavailable\"}", "application/json");
+                return;
+            }
+            uintptr_t addr = (uintptr_t)strtoull(s.c_str(), nullptr, 16);
+            std::string out;
+            if (!mt_call_string([addr]() { return object_info_json(addr); }, out, 10000)) out = "{\"ok\":false,\"error\":\"timeout\"}";
+            res.set_content(out, "application/json");
         });
 
         svr.Get("/api/scene",[](const httplib::Request&, httplib::Response& res) {

@@ -346,6 +346,11 @@ static void* invoke_raw(MethodInfo* mi, void* inst, void** args, char* error_out
     return ret;
 }
 
+static void check_instance_readable(lua_State* L, const lua_ref* r, FieldInfo* fi) {
+    if (!is_readable_bytes((const uint8_t*)r->inst, 0x18))
+        luaL_error(L, "object is destroyed: field '%s' is not readable", fi->name);
+}
+
 static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
     value_kind k = kind_from_type(fi->type);
     if (k == value_kind::nothing)
@@ -363,6 +368,7 @@ static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
                 src = slot.bytes;
             } else {
                 if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
+                check_instance_readable(L, r, fi);
                 src = (const uint8_t*)r->inst + fi->offset;
             }
             lua_pushnumber(L, (double)(uintptr_t)*(const void**)src);
@@ -386,6 +392,7 @@ static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
             return 1;
         }
         if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
+        check_instance_readable(L, r, fi);
         push_object(L, box_struct_value(fk, (const uint8_t*)r->inst + fi->offset));
         return 1;
     }
@@ -398,6 +405,7 @@ static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
         return 1;
     }
     if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
+    check_instance_readable(L, r, fi);
     push_from_memory(L, k, (const uint8_t*)r->inst + fi->offset);
     return 1;
 }
@@ -421,6 +429,7 @@ static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_
                 return 0;
             }
             if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
+            check_instance_readable(L, r, fi);
             memcpy((uint8_t*)r->inst + fi->offset, &addr, sizeof(addr));
             return 0;
         }
@@ -447,6 +456,7 @@ static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_
             return 0;
         }
         if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
+        check_instance_readable(L, r, fi);
         memcpy((uint8_t*)r->inst + fi->offset, src, n);
         return 0;
     }
@@ -460,6 +470,7 @@ static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_
         return 0;
     }
     if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
+    check_instance_readable(L, r, fi);
     memcpy((uint8_t*)r->inst + fi->offset, src, kind_size(k));
     return 0;
 }

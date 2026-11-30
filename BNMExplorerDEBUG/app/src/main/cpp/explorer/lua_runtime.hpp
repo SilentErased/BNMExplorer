@@ -52,7 +52,7 @@ struct lua_runtime_state {
     std::atomic<bool> main_hook_active{false};
     std::atomic<bool> prefer_main{false};
     std::atomic<bool> debug_pcall{false};
-    std::atomic<bool> guard_calls{false};
+    std::atomic<bool> guard_calls{true};
     std::atomic<bool> file_log{true};
 };
 

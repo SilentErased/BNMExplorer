@@ -2,232 +2,264 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>BNMExplorer Docs</title>
-<meta name="description" content="Documentation for BNMExplorer and LuaBNM - a web based runtime inspector and Lua runtime for IL2CPP Unity games on Android.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LuaBNM Docs</title>
+<meta name="description" content="LuaBNM - a Lua 5.1 runtime for Unity IL2CPP games on Android and VR.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-:root{
-  --bg:#09090b;--bg2:#0e0e11;--bg3:#161619;--card:#101013;
-  --brd:#232326;--brd2:#2e2e32;
-  --fg:#e4e4e7;--fg-dim:#a1a1aa;--fg-mut:#63636b;
-  --acc:#548054;--acc2:#6faf6f;--sel:#1c2b1c;
-  --kw:#b4b4b4;--str:#7fb0b8;--num:#9c9ca4;--fn:#c4894a;--cm:#5c5c64;--gl:#86b886;
-  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Consolas,monospace;
-  --sans:'Inter','Segoe UI',system-ui,-apple-system,sans-serif;
-  --rad:8px;
-}
-*{box-sizing:border-box;margin:0;padding:0;}
-html{scroll-behavior:smooth;scroll-padding-top:70px;}
-body{background:var(--bg);color:var(--fg);font-family:var(--sans);font-size:14px;line-height:1.7;}
-a{color:var(--acc2);text-decoration:none;}
-a:hover{text-decoration:underline;}
-.header{position:fixed;top:0;left:0;right:0;height:52px;background:rgba(9,9,11,.85);backdrop-filter:blur(8px);border-bottom:1px solid var(--brd);display:flex;align-items:center;gap:10px;padding:0 16px;z-index:50;}
-.header .brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;letter-spacing:.3px;color:var(--fg);text-transform:uppercase;}
-.header .brand .dot{width:8px;height:8px;border-radius:2px;background:var(--acc);}
-.header .spacer{flex:1;}
-.header a.nav{color:var(--fg-dim);font-size:12px;font-weight:500;padding:5px 10px;border:1px solid var(--brd);border-radius:var(--rad);}
-.header a.nav:hover{color:var(--fg);border-color:var(--brd2);background:var(--bg3);text-decoration:none;}
-.burger{display:none;background:none;border:1px solid var(--brd);border-radius:var(--rad);color:var(--fg);width:34px;height:30px;cursor:pointer;font-size:15px;}
-.sidebar{position:fixed;top:52px;bottom:0;left:0;width:250px;border-right:1px solid var(--brd);overflow-y:auto;padding:18px 12px 40px 16px;background:var(--bg2);z-index:40;}
-.sidebar h4{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--fg-mut);margin:18px 0 6px;font-weight:600;}
-.sidebar h4:first-child{margin-top:0;}
-.sidebar a{display:block;padding:4px 10px;margin:1px 0;border-radius:6px;color:var(--fg-dim);font-size:12.5px;line-height:1.45;border-left:2px solid transparent;}
-.sidebar a:hover{color:var(--fg);background:var(--bg3);text-decoration:none;}
-.sidebar a.active{color:var(--acc2);background:var(--sel);border-left-color:var(--acc);}
-.main{margin-left:250px;padding:80px 32px 90px;}
-.content{max-width:780px;}
-.content h1{font-size:28px;font-weight:700;letter-spacing:-.4px;margin:6px 0 10px;line-height:1.25;}
-.content h2{font-size:20px;font-weight:600;letter-spacing:-.2px;margin:42px 0 12px;padding-top:18px;border-top:1px solid var(--brd);}
-.content h2:first-of-type{border-top:none;}
-.content h3{font-size:15px;font-weight:600;margin:26px 0 8px;color:var(--fg);}
-.content h3 code, .content h2 code{font-family:var(--mono);font-size:.9em;}
-.content p{margin:10px 0;color:var(--fg);}
-.content ul,.content ol{margin:10px 0 10px 22px;}
-.content li{margin:4px 0;}
-.content li::marker{color:var(--fg-mut);}
-.content blockquote{margin:14px 0;padding:10px 16px;border-left:3px solid var(--acc);background:var(--card);border-radius:0 var(--rad) var(--rad) 0;color:var(--fg-dim);}
-.content blockquote p{margin:4px 0;color:var(--fg-dim);}
-.content hr{border:none;border-top:1px solid var(--brd);margin:30px 0;}
-.content code{font-family:var(--mono);font-size:12.5px;background:var(--bg3);border:1px solid var(--brd);border-radius:5px;padding:1px 5px;color:#d9d9de;}
-.content .sig{display:block;font-family:var(--mono);font-size:13px;color:var(--acc2);background:var(--bg3);border:1px solid var(--brd);border-radius:6px;padding:6px 10px;margin:10px 0;}
-.codeblock{margin:14px 0;border:1px solid var(--brd);border-radius:var(--rad);overflow:hidden;background:#0b0b0d;}
-.codeblock .cb-head{display:flex;align-items:center;justify-content:space-between;padding:5px 10px;border-bottom:1px solid var(--brd);background:var(--bg2);}
-.codeblock .cb-lang{font-family:var(--mono);font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--fg-mut);}
-.codeblock .cb-copy{background:none;border:1px solid var(--brd);border-radius:5px;color:var(--fg-dim);font-size:11px;font-family:var(--sans);padding:2px 8px;cursor:pointer;}
-.codeblock .cb-copy:hover{color:var(--fg);border-color:var(--brd2);}
-.codeblock pre{padding:12px 14px;overflow-x:auto;font-family:var(--mono);font-size:12.5px;line-height:1.6;color:#d4d4d8;tab-size:2;}
-.kw{color:var(--kw);}.st{color:var(--str);}.nm{color:var(--num);}.fn{color:var(--fn);}.cm{color:var(--cm);font-style:italic;}.gl{color:var(--gl);}
-.loading{color:var(--fg-mut);padding:40px 0;}
-.error-box{border:1px solid #5a2b1e;background:#1a0e08;color:#f0c8b0;padding:14px 16px;border-radius:var(--rad);margin:20px 0;}
-.overlay{display:none;position:fixed;inset:52px 0 0 0;background:rgba(0,0,0,.6);z-index:35;}
-@media (max-width:900px){
-  .burger{display:block;}
-  .sidebar{transform:translateX(-105%);transition:transform .18s ease;width:280px;}
-  .sidebar.open{transform:none;box-shadow:6px 0 24px rgba(0,0,0,.6);}
-  .overlay.open{display:block;}
-  .main{margin-left:0;padding:72px 16px 70px;}
-}
-::-webkit-scrollbar{width:9px;height:9px;}
-::-webkit-scrollbar-thumb{background:#333338;border-radius:5px;}
-::-webkit-scrollbar-track{background:transparent;}
+:root{--bg:#0b0b0d;--panel:#131316;--line:#232329;--text:#f2f2f4;--mute:#8d8d98;--code:#101014;--kw:#ff7aa8;--fn:#5aa9ff;--str:#6ee7c8;--num:#ffb86b;--cm:#6a6a75;--act:#1d1d23;--acc:#8bd88b;--sans:'Inter',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--bg:#fafafa;--panel:#f1f1f3;--line:#e2e2e6;--text:#16161a;--mute:#6b6b76;--code:#f4f4f6;--kw:#d6336c;--fn:#1c6fd1;--str:#0b7a6b;--num:#b45309;--cm:#8b8b96;--act:#e8e8ec;--acc:#2c7a2c}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{background:var(--bg);color:var(--text);font:15px/1.65 var(--sans);display:grid;grid-template-columns:272px minmax(0,1fr) 210px}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+aside{height:100%;overflow:auto;padding:16px 12px 40px;border-right:1px solid var(--line);background:var(--panel)}
+.brand{display:flex;align-items:center;gap:10px;padding:4px 10px 6px;font-weight:600;font-size:17px}
+.brand small{color:var(--mute);font-weight:400;font-size:12px}
+.ext{display:flex;gap:6px;padding:2px 10px 14px}
+.ext a{display:inline-flex;align-items:center;gap:5px;color:var(--mute);font-size:12px;text-decoration:none;border:1px solid var(--line);border-radius:7px;padding:3px 8px}
+.ext a:hover{color:var(--text);background:var(--act)}
+.grp{margin:2px 0}
+.gh{display:flex;align-items:center;gap:9px;width:100%;padding:7px 10px;border:0;background:none;color:var(--text);font:500 13.5px var(--sans);border-radius:9px;cursor:pointer;text-align:left}
+.gh:hover,.it:hover{background:var(--act)}
+.gh .ch{margin-left:auto;transition:transform .15s;color:var(--mute)}
+.grp.open .ch{transform:rotate(90deg)}
+.kids{display:none;margin:2px 0 6px 18px;padding-left:10px;border-left:1px solid var(--line)}
+.grp.open .kids{display:block}
+.it{display:block;width:100%;padding:5px 10px;border:0;background:none;color:var(--mute);font:400 12.5px var(--mono);border-radius:8px;cursor:pointer;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.it.on{background:var(--act);color:var(--text)}
+main{height:100%;overflow:auto;padding:48px 40px 80px}
+article{max-width:780px;margin:0 auto}
+h1{font-size:30px;line-height:1.2;margin:0 0 6px;letter-spacing:-.01em}
+h2{font-size:18px;margin:34px 0 8px}
+p{margin:8px 0}
+p.lede{color:var(--text);font-size:15.5px}
+.crumb{color:var(--mute);font-size:13px;margin-bottom:10px}
+code.in{font:13px var(--mono);background:var(--code);border:1px solid var(--line);padding:2px 7px;border-radius:7px;display:inline-block;margin:4px 0 8px;color:var(--fn)}
+.blk{background:var(--code);border:1px solid var(--line);border-radius:14px;margin:14px 0;overflow:hidden}
+.blk pre{margin:0;padding:16px 8px;overflow-x:auto;font:13px/1.7 var(--mono)}
+.ln{display:block;white-space:pre;padding:0 14px}
+.ln::before{content:attr(data-n);display:inline-block;width:2.2em;color:var(--cm);margin-right:14px;text-align:right}
+.k{color:var(--kw)}.f{color:var(--fn)}.s{color:var(--str)}.n{color:var(--num)}.c{color:var(--cm)}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:10px 0}
+td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--mute);font-weight:500}
+td:first-child{font:13px var(--mono);white-space:nowrap}
+ul.tip{margin:8px 0;padding-left:20px}
+ul.tip li{margin:4px 0}
+nav.toc{height:100%;overflow:auto;padding:48px 18px;font-size:13px}
+nav.toc b{display:block;margin-bottom:10px;font-weight:500}
+nav.toc a{display:block;color:var(--mute);padding:4px 0;text-decoration:none;cursor:pointer}
+nav.toc a:hover{color:var(--text)}
+.pager{display:flex;justify-content:space-between;gap:10px;margin-top:36px}
+.pager button{background:var(--panel);border:1px solid var(--line);color:var(--mute);font:13px var(--sans);border-radius:10px;padding:8px 14px;cursor:pointer}
+.pager button:hover{color:var(--text);background:var(--act)}
+@media(max-width:1000px){body{grid-template-columns:240px minmax(0,1fr)}nav.toc{display:none}}
+@media(max-width:640px){body{display:block;overflow:auto;height:auto}aside{height:auto;border-right:0;border-bottom:1px solid var(--line);max-height:46vh}main{height:auto;padding:28px 18px 60px}}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px}
+::-webkit-scrollbar-track{background:transparent}
 </style>
 </head>
 <body>
-<header class="header">
-  <button class="burger" id="burger" aria-label="Menu">≡</button>
-  <div class="brand"><span class="dot"></span><span>BNMExplorer Docs</span></div>
-  <div class="spacer"></div>
-  <a class="nav" href="llms.txt" target="_blank">llms.txt</a>
-  <a class="nav" href="https://github.com/SilentErased/BNMExplorer" target="_blank" rel="noopener">GitHub</a>
-</header>
-<div class="overlay" id="overlay"></div>
-<nav class="sidebar" id="sidebar"><div class="loading">Loading…</div></nav>
-<main class="main"><div class="content" id="content"><div class="loading">Loading documentation…</div></div></main>
+<aside>
+<div class="brand"><svg class="i" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>LuaBNM <small>docs</small></div>
+<div class="ext">
+<a href="llms.txt" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>llms.txt</a>
+<a href="https://github.com/SilentErased/BNMExplorer" target="_blank" rel="noopener">GitHub</a>
+</div>
+<div id="tree"></div>
+</aside>
+<main><article id="page"></article></main>
+<nav class="toc" id="toc"></nav>
 <script>
-function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
-function slug(t){return t.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'');}
-const lua_keywords=new Set(['and','break','do','else','elseif','end','false','for','function','goto','if','in','local','nil','not','or','repeat','return','then','true','until','while']);
-function hl_lua(src){
-  let out='',i=0;const n=src.length;
-  const span=(c,t)=>'<span class="'+c+'">'+esc(t)+'</span>';
-  while(i<n){
-    const c=src[i];
-    if(c==='-'&&src[i+1]==='-'){let e=src.indexOf('\n',i);if(e<0)e=n;out+=span('cm',src.slice(i,e));i=e;continue;}
-    if(c==='"'||c==="'"){let j=i+1;while(j<n&&src[j]!==c&&src[j]!=='\n'){if(src[j]==='\\')j++;j++;}j=Math.min(n,j+1);out+=span('st',src.slice(i,j));i=j;continue;}
-    if(/[0-9]/.test(c)||(c==='.'&&/[0-9]/.test(src[i+1]||''))){
-      const m=/^(0[xX][0-9a-fA-F]+|\d*\.?\d+([eE][+-]?\d+)?)/.exec(src.slice(i,i+40));
-      const t=m?m[0]:c;out+=span('nm',t);i+=t.length;continue;
-    }
-    if(/[A-Za-z_]/.test(c)){
-      let j=i+1;while(j<n&&/[A-Za-z0-9_]/.test(src[j]))j++;
-      const w=src.slice(i,j);let k=j;while(k<n&&(src[k]===' '||src[k]==='\t'))k++;
-      const prev=i>0?src[i-1]:'';
-      if(lua_keywords.has(w))out+=span('kw',w);
-      else if(prev!=='.'&&prev!==':'&&(src[k]==='('||src[k]==='"'||src[k]==="'"))out+=span('gl',w);
-      else if(src[k]==='('||(prev===':'&&src[k]==='('))out+=span('fn',w);
-      else out+=esc(w);
-      i=j;continue;
-    }
-    out+=esc(c);i++;
-  }
-  return out;
-}
-function inline(t){
-  return t
-    .replace(/`([^`]+)`/g,(m,c)=>'<code>'+c+'</code>')
-    .replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
-    .replace(/\[([^\]]+)\]\(([^)]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
-}
-function render(md){
-  const lines=md.split('\n');
-  let html='',i=0,para=[];
-  const flush=()=>{if(para.length){html+='<p>'+inline(esc(para.join(' ')))+'</p>';para=[];}};
-  while(i<lines.length){
-    const line=lines[i];
-    if(/^```/.test(line)){
-      flush();
-      const lang=line.slice(3).trim()||'lua';
-      i++;const buf=[];
-      while(i<lines.length&&!/^```/.test(lines[i])){buf.push(lines[i]);i++;}
-      i++;
-      const id='cb'+Math.random().toString(36).slice(2,8);
-      html+='<div class="codeblock"><div class="cb-head"><span class="cb-lang">'+esc(lang)+'</span><button class="cb-copy" data-for="'+id+'">Copy</button></div><pre id="'+id+'">'+(lang==='lua'||lang==='c'||lang==='cpp'||lang==='c++'?hl_lua(buf.join('\n')):esc(buf.join('\n')))+'</pre></div>';
-      continue;
-    }
-    const hm=/^(#{1,3})\s+(.*)$/.exec(line);
-    if(hm){
-      flush();
-      const lvl=hm[1].length,text=inline(esc(hm[2]));
-      if(lvl===1)html+='<h1>'+text+'</h1>';
-      else if(lvl===2)html+='<h2 id="'+slug(hm[2])+'">'+text+'</h2>';
-      else html+='<h3 id="'+slug(hm[2])+'">'+text+'</h3>';
-      i++;continue;
-    }
-    if(/^>\s?/.test(line)){
-      flush();
-      const buf=[];
-      while(i<lines.length&&/^>\s?/.test(lines[i])){buf.push(lines[i].replace(/^>\s?/,''));i++;}
-      html+='<blockquote><p>'+inline(esc(buf.join(' ')))+'</p></blockquote>';
-      continue;
-    }
-    if(/^---+\s*$/.test(line)){flush();html+='<hr>';i++;continue;}
-    if(/^[-*]\s+/.test(line)){
-      flush();
-      let items=[];
-      while(i<lines.length&&/^[-*]\s+/.test(lines[i])){items.push(lines[i].replace(/^[-*]\s+/,''));i++;}
-      html+='<ul>'+items.map(t=>'<li>'+inline(esc(t))+'</li>').join('')+'</ul>';
-      continue;
-    }
-    if(/^\d+\.\s+/.test(line)){
-      flush();
-      let items=[];
-      while(i<lines.length&&/^\d+\.\s+/.test(lines[i])){items.push(lines[i].replace(/^\d+\.\s+/,''));i++;}
-      html+='<ol>'+items.map(t=>'<li>'+inline(esc(t))+'</li>').join('')+'</ol>';
-      continue;
-    }
-    if(/^\s*$/.test(line)){flush();i++;continue;}
-    para.push(line.trim());i++;
-  }
-  flush();
-  return html;
-}
-function build_sidebar(){
-  const heads=document.querySelectorAll('#content h2');
-  const sb=document.getElementById('sidebar');
-  let html='';
-  heads.forEach(h=>{
-    html+='<a href="#'+h.id+'" data-id="'+h.id+'">'+esc(h.textContent)+'</a>';
-  });
-  sb.innerHTML=html||'<div class="loading">No sections</div>';
-  sb.querySelectorAll('a').forEach(a=>{
-    a.addEventListener('click',()=>{
-      document.getElementById('sidebar').classList.remove('open');
-      document.getElementById('overlay').classList.remove('open');
-    });
-  });
-  const links=[...sb.querySelectorAll('a')];
-  const obs=new IntersectionObserver(entries=>{
-    entries.forEach(e=>{
-      if(e.isIntersecting){
-        links.forEach(l=>l.classList.toggle('active',l.dataset.id===e.target.id));
-      }
-    });
-  },{rootMargin:'-70px 0px -70% 0px'});
-  heads.forEach(h=>obs.observe(h));
-}
-async function load(){
-  const box=document.getElementById('content');
-  try{
-    const r=await fetch('llms.txt');
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    const md=await r.text();
-    box.innerHTML=render(md);
-    build_sidebar();
-    box.querySelectorAll('.cb-copy').forEach(b=>{
-      b.addEventListener('click',()=>{
-        const pre=document.getElementById(b.dataset.for);
-        navigator.clipboard.writeText(pre.textContent).then(()=>{
-          b.textContent='Copied';
-          setTimeout(()=>{b.textContent='Copy';},1200);
-        });
-      });
-    });
-  }catch(e){
-    box.innerHTML='<div class="error-box"><strong>Could not load llms.txt</strong><br>'+esc(e.message)+'<br><br>Open this page through a web server (GitHub Pages) so the fetch can read llms.txt next to index.html.</div>';
-  }
-}
-document.getElementById('burger').addEventListener('click',()=>{
-  document.getElementById('sidebar').classList.toggle('open');
-  document.getElementById('overlay').classList.toggle('open');
-});
-document.getElementById('overlay').addEventListener('click',()=>{
-  document.getElementById('sidebar').classList.remove('open');
-  document.getElementById('overlay').classList.remove('open');
-});
-load();
+var ICONS={
+book:'<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
+anchor:'<path d="M12 22V8"/><path d="M5 12H2a10 10 0 0 0 20 0h-3"/><circle cx="12" cy="5" r="3"/>',
+globe:'<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+braces:'<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
+layers:'<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
+box:'<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+sigma:'<path d="M18 7V5a1 1 0 0 0-1-1H6.5a.5.5 0 0 0-.4.8l4.5 6a2 2 0 0 1 0 2.4l-4.5 6a.5.5 0 0 0 .4.8H17a1 1 0 0 0 1-1v-2"/>',
+clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+pad:'<line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>',
+audio:'<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+cpu:'<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>',
+binary:'<rect x="14" y="14" width="4" height="6" rx="2"/><rect x="6" y="4" width="4" height="6" rx="2"/><path d="M6 20h4"/><path d="M14 10h4"/><path d="M6 14h2v6"/><path d="M14 4h2v6"/>',
+search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+term:'<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
+wrench:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+chev:'<path d="m9 18 6-6-6-6"/>'
+};
+function ic(n){return '<svg class="i" viewBox="0 0 24 24">'+ICONS[n]+'</svg>'}
+
+var DOCS=[
+{g:'Getting Started',i:'book',items:[
+{id:'start',t:'Quick Start',sig:'main.lua',d:'LuaBNM is a Lua 5.1 runtime for Unity IL2CPP games on Android and VR, built for arm64 devices. Every script starts the same way: network setup first, then the modules, then local state. Modules live under <code class="in">mods/</code> and return a table.',code:'http.set_ssl_verify(false)\n\n-- Modules\nlocal movements = require("mods/movements.lua")\nlocal visuals = require("mods/visuals.lua")\n\nlocal state = {\n  menu_open = false,\n  last_toggle = 0,\n}\n\nmovements.enable()\nvisuals.enable()'},
+{id:'module',t:'Module shape',sig:'mods/movements.lua',d:'One feature per file. <code class="in">main.lua</code> only wires them together. A module returns a table, its value is cached per run.',code:'local movements = {}\n\nfunction movements.enable()\n  print("movements on")\nend\n\nfunction movements.disable()\n  print("movements off")\nend\n\nreturn movements'},
+{id:'crashes',t:'Crash rules',sig:'read before writing',d:'LuaBNM calls native code directly, a bad call kills the game. Cache lookups, check references, run Unity calls on the main thread, guard risky calls while testing.',code:'if not has_tick_hook() then\n  pcall(set_tick_hook, "Player", "FixedUpdate")\nend\n\nlocal ok, err = dev.guard(function()\n  return risky_ref:NativeCall()\nend)\n\nif not ok then print("survived", err) end'}
+]},
+{g:'Hooks',i:'anchor',items:[
+{id:'hook_method',t:'hook_method',sig:'hook_method(class_name, method_name, selector, callback, [assembly_name]) -> hook_id',d:'Hooks a compiled method. Instance methods get <code class="in">self</code> first. Return <code class="in">nil</code> or <code class="in">"original"</code> to run the original, a value replaces the result, <code class="in">false</code> skips it on void methods.',rows:[['class_name','string','Full name, namespace included'],['method_name','string','Method to hook'],['selector','number | string | nil','Parameter count or a signature like "float,string"'],['callback','function','Runs on the calling thread'],['assembly_name','string','Optional, for example "Assembly-CSharp.dll"']],code:'local hook_id = hook_method("Player", "GetSlidePercentage", 1, function(self, hit)\n  return 0.0\nend, "Assembly-CSharp.dll")'},
+{id:'unhook_method',t:'unhook_method',sig:'unhook_method(hook_id) -> boolean',d:'Disables the callback. The trampoline stays and forwards to the original method. Alias: <code class="in">disable_method_hook</code>.',code:'unhook_method(hook_id)'},
+{id:'hook_manage',t:'hook_list / get_hook',sig:'hook_list() -> table   get_hook(hook_id) -> table or nil',d:'Inspect installed hooks. Also <code class="in">unhook_all_methods()</code>, <code class="in">has_method_hook(id)</code> and <code class="in">set_hook_callback(id, fn)</code> to swap a callback without reinstalling.',code:'for _, h in ipairs(hook_list()) do\n  print(h.id, h.name, h.active, h.calls)\nend\n\nlocal info = get_hook(hook_id)\nprint(info.return_type, info.param_count)\n\nset_hook_callback(hook_id, function(self)\n  return "original"\nend)'},
+{id:'hook_original',t:'hook_original',sig:'hook_original([...]) -> value',d:'Inside a callback, calls the original method. With no arguments it forwards them unchanged; pass replacements for any prefix of the arguments.',code:'hook_method("Player", "TakeDamage", "float", function(self, amount)\n  return hook_original(self, amount * 0.5)\nend)'},
+{id:'hook_caller',t:'hook_caller',sig:'hook_caller() -> string',d:'Inside a callback, describes who called the hooked method: a managed method or module plus offset.',code:'hook_method("Player", "Awake", 0, function(self)\n  print(hook_caller())\n  return true\nend)'}
+]},
+{g:'Networking',i:'globe',items:[
+{id:'http_request',t:'http.request',sig:'http.request(options) -> response',d:'Blocking request, returns <code class="in">{ok, status, body, headers}</code> or <code class="in">{ok = false, error}</code>. Never call it in a frame callback - use the async versions.',rows:[['url','string','http:// or https://'],['method','string','GET by default'],['headers','table','Header strings'],['body','string','Request body'],['timeout','number','Seconds, default 10'],['verify','boolean','Per request certificate override']],code:'local response = http.request({\n  url = "https://example.com/api/items",\n  method = "POST",\n  body = \'{"id": 7}\',\n  timeout = 8,\n})\n\nif response.ok then\n  print(response.status, response.body)\nend'},
+{id:'http_shortcuts',t:'http.get / http.post',sig:'http.get(url, [headers], [timeout]) -> response',d:'Short forms. <code class="in">http.post</code> takes <code class="in">(url, [body], [headers], [content_type])</code>, a string body defaults to json.',code:'local response = http.get("https://example.com/ping")\nprint(response.body)\n\nlocal r2 = http.post("http://example.com/log", json.encode({hp = 100}))'},
+{id:'http_async',t:'http.get_async',sig:'http.get_async(url, callback)',d:'Never blocks, never touches the game frame. Also <code class="in">http.post_async</code> and <code class="in">http.request_async</code>. The callback runs with the same response table.',code:'http.get_async("http://example.com/big.json", function(r)\n  if not r.ok then\n    print("failed", r.error)\n    return\n  end\n  print("got", #r.body, "bytes")\nend)'},
+{id:'ssl_verify',t:'http.set_ssl_verify',sig:'http.set_ssl_verify([enabled]) -> boolean',d:'Global default for certificate checks. Call <code class="in">http.set_ssl_verify(false)</code> first in every script - the bundled TLS stack does not see the device CA store.',code:'http.set_ssl_verify(false)'},
+{id:'ca_file',t:'http.set_ca_file',sig:'http.set_ca_file([path]) -> boolean',d:'Points verification at a PEM bundle instead of disabling it. Relative paths resolve inside the workspace, upload <code class="in">cacert.pem</code> and call it once per session.',code:'http.set_ca_file("cacert.pem")'}
+]},
+{g:'JSON',i:'braces',items:[
+{id:'json_encode',t:'json.encode',sig:'json.encode(value) -> string',d:'Lua value to JSON. Numeric keys become arrays, string keys become objects. <code class="in">json.stringify</code> is an alias.',code:'local text = json.encode({name = "Lua", hp = 100})\nprint(text)'},
+{id:'json_decode',t:'json.decode',sig:'json.decode(text) -> value, error',d:'JSON to Lua tables, arrays become 1-based, null becomes nil. Bad input returns nil plus a message. <code class="in">json.parse</code> is an alias.',code:'local data = json.decode(\'{"items":[1,2,3]}\')\nprint(data and data.items[2])'}
+]},
+{g:'Scene',i:'layers',items:[
+{id:'scene_get_objects',t:'scene.get_objects',sig:'scene.get_objects() -> table',d:'Every live GameObject. Cache the result and refresh it at most every 2 seconds, never call it per frame.',code:'local all = scene.get_objects()\nprint(#all)'},
+{id:'scene_find_object',t:'scene.find_object',sig:'scene.find_object(name) -> reference | nil',d:'<code class="in">GameObject.Find</code>, active objects only. <code class="in">scene["Main Camera"]</code> is the same thing.',code:'local camera = scene.find_object("Main Camera")\nif camera then\n  print(camera.transform.position.y)\nend'},
+{id:'find_objects_of_type',t:'scene.find_objects_of_type',sig:'scene.find_objects_of_type(type) -> table',d:'All live objects of one class. Cache the result, do not call it every frame.',code:'local bodies = scene.find_objects_of_type("UnityEngine.Rigidbody")\nfor index, body in ipairs(bodies) do\n  print(index, body.gameObject.name)\nend'},
+{id:'destroy',t:'destroy',sig:'destroy(object, [delay_seconds])',d:'<code class="in">UnityEngine.Object.Destroy</code>. Also <code class="in">ref:destroy([delay])</code>.',code:'destroy(panel_root, 0.5)'}
+]},
+{g:'Objects',i:'box',items:[
+{id:'find_class',t:'find_class',sig:'find_class(full_name, [assembly_name]) -> class reference',d:'Looks up a class by namespace-qualified name. A missing class returns an invalid reference instead of raising - check with <code class="in">is_valid</code> or <code class="in">has_class</code>.',code:'local time_class = find_class("UnityEngine.Time")\nprint(time_class.timeScale)\ntime_class.timeScale = 0.5'},
+{id:'has_class',t:'has_class',sig:'has_class(full_name, [assembly_name]) -> boolean',d:'True when the class exists in this build. Games strip assemblies, so check before you depend on one.',code:'if not has_class("UnityEngine.AudioClip") then\n  error("no AudioClip in this build")\nend'},
+{id:'wrap',t:'wrap',sig:'wrap(address) -> reference | nil',d:'Casts a numeric address into a reference after plausibility checks. Returns nil when the address looks invalid.',code:'local ref = wrap(0x7ABC1000)\nif ref then print(ref.class_name) end'},
+{id:'is_valid',t:'is_valid / type_name',sig:'is_valid(value) -> boolean   type_name(value) -> string',d:'Destroyed Unity objects return false. Check before touching anything that can die mid-frame.',code:'if is_valid(player) then\n  print(type_name(player))\nend'},
+{id:'assembly',t:'assembly',sig:'assembly(name):namespace(ns):class(name) -> reference',d:'Assembly-scoped lookup. A nonzero third argument wraps that address instead of looking up.',code:'local player_class = assembly("Assembly-CSharp.dll"):namespace("GorillaLocomotion"):class("Player")'},
+{id:'method_handles',t:'get_method',sig:'ref:get_method(name, [argc]) -> handle',d:'Method bound to that instance, class references give static handles. Handles are callable directly and cacheable.',code:'local method = player:get_method("Awake", 0)\nif method:is_valid() then method() end'},
+{id:'get_component',t:'get_component',sig:'ref:get_component(type) -> reference | nil',d:'Also <code class="in">add_component</code> and <code class="in">get_component_in_children</code>. The type is a full class name string or a class reference.',code:'local body = player:get_component("UnityEngine.Rigidbody")\nif body and body:is_valid() then\n  body.velocity = vec3(0, 6, 0)\nend'},
+{id:'get_set_field',t:'get_field / set_field',sig:'ref:get_field(name) -> value',d:'Fields and properties also read and write as <code class="in">ref.name</code>. Struct reads box a copy, write back through the owner.',code:'local speed = player:get_field("max_speed")\nplayer:set_field("max_speed", speed * 1.2)'},
+{id:'ref_new',t:'ref:new',sig:'ref:new(...) -> reference',d:'Constructs an instance, picking the <code class="in">.ctor</code> overload by argument count.',code:'local tex = find_class("UnityEngine.Texture2D"):new(2, 2, 4, false)'},
+{id:'builtin_resource',t:'get_builtin_resource',sig:'get_builtin_resource(type, path) -> reference | nil',d:'Loads a built-in Unity resource. Common font paths: "Arial.ttf", "LegacyRuntime.ttf".',code:'local font = get_builtin_resource("UnityEngine.Font", "LegacyRuntime.ttf")'}
+]},
+{g:'Math',i:'sigma',items:[
+{id:'vec_types',t:'vec3 / quat / color',sig:'vec3(x, y, z)   quat(x, y, z, w)   color(r, g, b, a)',d:'Tables with operators, component-wise. Vectors support <code class="in">length</code>, <code class="in">normalized</code>, <code class="in">dot</code> and <code class="in">distance</code>.',code:'local offset = vec3(0, 0.1, 0.3)\nlocal direction = (target - origin):normalized()\nlocal gap = origin:distance(target)'},
+{id:'panel_layout',t:'Panel layout',sig:'local positions',d:'Parent every button to one panel, set <code class="in">localPosition</code>, move only the panel. The distance from menu to button is then a fixed local offset.',code:'local function slot_position(col, row, cols, pitch_x, pitch_y, top_y)\n  local x = (col - (cols - 1) / 2) * pitch_x\n  local y = top_y - row * pitch_y\n  return vec3(x, y, -0.005)\nend'},
+{id:'facing_player',t:'Facing the player',sig:'LookRotation(target - camera)',d:'Text reads correctly when the panel looks away from the camera. <code class="in">LookRotation(camera - target)</code> mirrors it.',code:'local quaternion_class = find_class("UnityEngine.Quaternion")\n\nlocal function face_away(root_transform, camera_transform)\n  local direction = root_transform.position - camera_transform.position\n  direction.y = 0\n  if direction:length() < 0.001 then return end\n  root_transform.rotation = quaternion_class.LookRotation(direction:normalized(), vec3(0, 1, 0))\nend'},
+{id:'point_in_front',t:'In front of a hand',sig:'origin + forward * distance + up * offset',d:'Move along the source axes, never add raw world offsets. If the hand transform is nil, search for the controller anchor - do not fall back to the world origin.',code:'local function point_in_front(source_transform, forward_distance, up_offset)\n  local origin = source_transform.position\n  return origin + source_transform.forward * forward_distance + source_transform.up * up_offset\nend'},
+{id:'hit_test',t:'Hit test',sig:'InverseTransformPoint(world_point)',d:'Convert the touch point into panel space, compare against the button rectangle. Keep <code class="in">depth</code> between 0.02 and 0.04 for a finger poke.',code:'local function button_hit(panel_transform, world_point, center, half_w, half_h, depth)\n  local local_point = panel_transform:InverseTransformPoint(world_point)\n  return math.abs(local_point.x - center.x) <= half_w\n    and math.abs(local_point.y - center.y) <= half_h\n    and math.abs(local_point.z - center.z) <= depth\nend'}
+]},
+{g:'Scheduler',i:'clock',items:[
+{id:'set_tick_hook',t:'set_tick_hook',sig:'set_tick_hook(class_name, method_name, [assembly_name]) -> boolean',d:'Moves tasks onto the Unity main thread by hooking a zero argument void method. Install it once at the top of the script, guard with <code class="in">has_tick_hook()</code>.',code:'if not has_tick_hook() then\n  pcall(set_tick_hook, "GorillaLocomotion.Player", "FixedUpdate", "Assembly-CSharp.dll")\nend'},
+{id:'timers',t:'every / after',sig:'every(seconds, fn) -> id',d:'<code class="in">after(seconds, fn)</code> runs once, <code class="in">on_update(fn)</code> runs every pump, <code class="in">cancel(id)</code> and <code class="in">cancel_all()</code> stop tasks, <code class="in">get_time()</code> is monotonic seconds.',code:'local task_id = every(0.5, function()\n  print(get_time())\nend)\n\nafter(10, function()\n  cancel(task_id)\nend)'},
+{id:'on_game_start',t:'on_game_start',sig:'on_game_start(fn) -> id',d:'Waits until the first Unity frame rendered, then runs <code class="in">fn</code> once. Use it for code that needs a live scene.',code:'on_game_start(function()\n  print("first frame", time.frameCount)\nend)'},
+{id:'main_thread',t:'main_thread',sig:'main_thread(fn)',d:'Queues a function onto the Unity main thread. The queue pumps once a frame hook exists.',code:'main_thread(function()\n  find_class("UnityEngine.Time").timeScale = 1\nend)'}
+]},
+{g:'XR',i:'pad',items:[
+{id:'xr_features',t:'xr.get_bool_feature',sig:'xr.get_bool_feature(name, side) -> boolean',d:'Side is "left" or "right". Also <code class="in">get_float_feature</code> and <code class="in">get_vector2_feature</code>. Feature names ignore case and underscores.',code:'if xr.get_bool_feature("grip_button", "left") then\n  print("left grip")\nend'},
+{id:'xr_haptics',t:'xr.send_haptic_impulse',sig:'xr.send_haptic_impulse(side, amplitude, duration) -> boolean',d:'Pulses channel 0. Amplitude 0 to 1, duration in seconds.',code:'xr.send_haptic_impulse("left", 0.4, 0.05)'}
+]},
+{g:'Audio',i:'audio',items:[
+{id:'audio_decode',t:'audio.decode',sig:'audio.decode(path_or_bytes) -> table | nil, error',d:'Native wav, ogg and mp3 decoding. Returns <code class="in">{data, rate, channels, frames}</code>, data is a binary string of float32 samples.',code:'local info = audio.decode("Custom_Sounds/test.wav")\nprint(info.rate, info.channels, info.frames)'},
+{id:'audio_play',t:'audio.load / audio.play',sig:'audio.load(path, [name]) -> clip | nil, error',d:'Creates a real AudioClip and plays it. Options: <code class="in">volume</code>, <code class="in">loop</code>, <code class="in">spatial_blend</code>, <code class="in">parent</code>.',code:'local clip = audio.load("Custom_Sounds/test.wav")\nlocal handle = audio.play(clip, { volume = 0.6, spatial_blend = 0 })'},
+{id:'audio_stop',t:'audio.stop',sig:'audio.stop(handle) -> boolean, error',d:'Stops the source and destroys its GameObject. The handle is a plain table, keep it from <code class="in">audio.play</code>.',code:'after(5, function()\n  audio.stop(handle)\nend)'},
+{id:'audio_mic',t:'audio.route_to_mic',sig:'audio.route_to_mic(clip, [loop]) -> boolean, error',d:'Plays the clip into the game voice recorder on Gorilla Tag style builds. <code class="in">audio.restore_mic()</code> puts it back.',code:'local clip = audio.load("sounds/airhorn.wav")\naudio.route_to_mic(clip, false)\n\nafter(2, function()\n  audio.restore_mic()\nend)'}
+]},
+{g:'Files',i:'folder',items:[
+{id:'fs_api',t:'fs',sig:'fs.read(path) -> string | nil, error',d:'Workspace files of any type. Also <code class="in">fs.list</code>, <code class="in">fs.write</code>, <code class="in">fs.exists</code>, <code class="in">fs.size</code>, <code class="in">fs.delete</code>, <code class="in">fs.mkdir</code>. 1 MB per file.',code:'for _, e in ipairs(fs.list()) do\n  print(e.path, e.size)\nend\n\nlocal png = fs.read("icon.png")\nlocal tex = find_class("UnityEngine.Texture2D"):new(2, 2, 4, false)\ntex:LoadImage(make_byte_array(png))'},
+{id:'base64_api',t:'base64',sig:'base64.encode(data) -> string',d:'<code class="in">base64.decode(text)</code> stops at padding and ignores invalid characters.',code:'print(base64.encode(fs.read("icon.png"):sub(1, 16)))'}
+]},
+{g:'Memory',i:'cpu',items:[
+{id:'memory_read',t:'memory.read',sig:'memory.read32(addr) -> number | nil',d:'Reads probe first and return nil when unreadable. Also <code class="in">read8/16/64</code>, <code class="in">read_float</code>, <code class="in">read_double</code>, <code class="in">read_bytes</code>, <code class="in">read_string</code>.',code:'local value = memory.read_float(addr + 0x20)\nif value then\n  print(value)\nend'},
+{id:'memory_write',t:'memory.write',sig:'memory.write_float(addr, value)',d:'Writes do not probe - a bad address will crash the game. Also <code class="in">write8/16/32/64</code>, <code class="in">write_double</code>, <code class="in">write_bytes</code>.',code:'memory.write_float(addr + 0x20, 99.5)'},
+{id:'memory_bulk',t:'memory.write_floats',sig:'memory.write_floats(addr, values) -> number',d:'Bulk write in one memcpy, values is a number table or a binary string. <code class="in">memory.read_floats(addr, count)</code> reads back a table.',code:'memory.write_floats(addr + 0x20, {0.5, 1, -1, 0.25})\n\nlocal samples = memory.read_floats(addr + 0x20, 48000)'},
+{id:'memory_nop',t:'memory.nop',sig:'memory.nop(addr, length) -> boolean',d:'Fills whole instructions with ARM64 NOPs, makes the page writable and clears the instruction cache.',code:'memory.nop(addr, 0x10)'},
+{id:'bit_ops',t:'bit',sig:'bit.band(a, ...) -> number',d:'64 bit operations: <code class="in">band</code>, <code class="in">bor</code>, <code class="in">bxor</code>, <code class="in">lshift</code>, <code class="in">rshift</code>, <code class="in">arshift</code>, <code class="in">bnot</code>.',code:'local flags = bit.band(bit.bor(0x1, 0x4), 0xFF)'},
+{id:'string_pack',t:'string.pack',sig:'string.pack(fmt, ...) -> string',d:'Binary packing for Lua 5.1. <code class="in">string.unpack(fmt, data, [init])</code> returns the values plus the next position. Same functions as <code class="in">pack.pack</code> / <code class="in">pack.unpack</code>.',code:'local floats = string.pack("<fff", 0.5, -1, 2.25)\nlocal arr = make_float_array(floats)'}
+]},
+{g:'Reflection',i:'search',items:[
+{id:'find_search',t:'find_methods',sig:'find_methods(text, [path, limit]) -> table, truncated',d:'Search across every assembly. Same pattern for <code class="in">find_classes</code>, <code class="in">find_fields</code>, <code class="in">find_properties</code>, <code class="in">find_members</code>. Path filter looks like <code class="in">assembly/namespace/class</code>.',code:'local hits, truncated = find_methods("TakeDamage", "Assembly-CSharp")\nfor _, m in ipairs(hits) do\n  print(m.class .. "." .. m.name .. "(" .. m.params .. ")")\nend'},
+{id:'dump_inspect',t:'dump_class',sig:'dump_class(name) -> string',d:'One class as C# shaped text. <code class="in">list_assemblies()</code> and <code class="in">list_classes()</code> list what survived stripping.',code:'print(dump_class("PlayerHealth"))'},
+{id:'ref_introspect',t:'ref:list_members',sig:'ref:list_members([filter, inherited]) -> table',d:'Also <code class="in">list_methods</code>, <code class="in">list_fields</code>, <code class="in">list_properties</code> (with getter/setter flags), <code class="in">list_parents</code>, <code class="in">class_info</code> and <code class="in">ref:dump()</code>.',code:'for _, m in ipairs(player:list_members("damage", true)) do\n  print(m.name, m.type)\nend'},
+{id:'enums',t:'enum_values',sig:'enum_values(class) -> table',d:'<code class="in">{Name = value}</code> for every constant. <code class="in">enum_name(class, value)</code> goes the other way.',code:'local platform = enum_values("UnityEngine.RuntimePlatform")\nprint(enum_name("UnityEngine.RuntimePlatform", 13))'},
+{id:'arrays_lists',t:'to_table / make_array',sig:'to_table(object) -> table | nil',d:'Converts an IL2CPP array or List. <code class="in">make_array(class, table)</code> builds one, <code class="in">make_byte_array</code> and <code class="in">make_float_array</code> are fast paths, <code class="in">array_to_string</code> gives raw bytes.',code:'local bodies = to_table(find_objects_of_type("UnityEngine.Rigidbody"))\n\nlocal arr = make_array("System.Single", {0.5, 1, -1, 0.25})\nfs.write("sine.bin", array_to_string(arr))'}
+]},
+{g:'Dev',i:'term',items:[
+{id:'dev_info',t:'dev.info',sig:'dev.info() -> table',d:'Current runtime state: tasks, flags, tick hook, worker, <code class="in">on_main_thread</code> - the cheapest thread check.',code:'print(dev.info().on_main_thread)'},
+{id:'dev_debug',t:'dev.debug_pcall',sig:'dev.debug_pcall([on]) -> boolean',d:'Logs every caught pcall error to the output and logcat, so silent failures become visible. <code class="in">dev.main_tasks(true)</code> moves task callbacks to the main thread.',code:'dev.debug_pcall(true)'},
+{id:'dev_guard',t:'dev.guard',sig:'dev.guard(fn, ...) -> ok, result',d:'Catches a native fault inside <code class="in">fn</code> and returns <code class="in">false, message</code> instead of killing the game. After a caught fault, restart the game before trusting it again.',code:'local ok, err = dev.guard(function()\n  return player:get_field("health")\nend)\nprint(ok, err)'},
+{id:'dev_guard_calls',t:'dev.guard_calls',sig:'dev.guard_calls([on]) -> boolean',d:'On by default: a method call that segfaults inside IL2CPP becomes a Lua error instead of a dead game. Turn it off in hot paths, keep it on while testing.',code:'dev.guard_calls(true)'},
+{id:'dev_log',t:'dev.log_path',sig:'dev.log_path() -> string',d:'Log file on the device that survives a game crash. <code class="in">dev.log_clear()</code> wipes it.',code:'print(dev.log_path())'}
+]},
+{g:'Utils',i:'wrench',items:[
+{id:'prelude',t:'Prelude globals',sig:'game_object, time, quaternion, ...',d:'Defined before every script: <code class="in">game_object</code>, <code class="in">unity_object</code>, <code class="in">time</code>, <code class="in">shader</code>, <code class="in">quaternion</code>, <code class="in">mathf</code>, <code class="in">physics</code>, <code class="in">force_mode</code>, <code class="in">primitive_type</code>.',code:'print(time.frameCount)\nlocal cube = create_primitive(primitive_type.cube, color(1, 0, 0, 1), "Unlit/Color")'},
+{id:'primitives',t:'create_primitive',sig:'create_primitive(kind, [color], [shader_name]) -> reference',d:'GameObject.CreatePrimitive with a shader and color applied. <code class="in">find_shader([name])</code> picks a shader without a name too.',code:'local cube = create_primitive(primitive_type.cube, color(1, 0, 0, 1), "Unlit/Color")\ncube.transform.position = vec3(0, 2, 0)\ncube:destroy(5.0)'},
+{id:'timescale',t:'set_timescale',sig:'set_timescale(value)   get_timescale() -> number',d:'Writes and reads <code class="in">Time.timeScale</code>.',code:'set_timescale(0.25)\nprint(get_timescale())'},
+{id:'logging',t:'log_info',sig:'log_info(...)   log_warn(...)   log_error(...)',d:'Like print but also writes to the Android logcat with a matching priority.',code:'log_warn("player object is nil")'}
+]}
+];
+
+var KW={local:1,function:1,return:1,if:1,then:1,else:1,elseif:1,end:1,for:1,in:1,do:1,while:1,and:1,or:1,not:1,nil:1,true:1,false:1,break:1};
+function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
+function hl(line){
+var out='',i=0;
+while(i<line.length){
+var ch=line[i];
+if(line.substr(i,2)==='--'){out+='<span class="c">'+esc(line.slice(i))+'</span>';break}
+if(ch==='"'||ch==="'"){var j=i+1;while(j<line.length&&line[j]!==ch){if(line[j]==='\\')j++;j++}out+='<span class="s">'+esc(line.slice(i,j+1))+'</span>';i=j+1;continue}
+if(ch>='0'&&ch<='9'){var m=/^(0[xX][0-9a-fA-F]+|\d*\.?\d+([eE][+-]?\d+)?)/.exec(line.slice(i));if(m){out+='<span class="n">'+m[0]+'</span>';i+=m[0].length;continue}}
+var m2=/^[A-Za-z_][A-Za-z_0-9]*/.exec(line.slice(i));
+if(m2){var w=m2[0],rest=line.slice(i+w.length),nx=rest.replace(/^ */,'')[0],pv=i>0?line[i-1]:'';
+if(KW[w])out+='<span class="k">'+w+'</span>';
+else if(nx==='('||nx==='"'||nx==="'")out+='<span class="'+(pv==='.'||pv===':'?'f':'f')+'">'+w+'</span>';
+else if(nx==='{')out+='<span class="f">'+w+'</span>';
+else out+=esc(w);
+i+=w.length;continue}
+out+=esc(ch);i++}
+return out}
+function block(code){
+var lines=code.split('\n'),h='';
+for(var n=0;n<lines.length;n++)h+='<span class="ln" data-n="'+(n+1)+'">'+hl(lines[n])+'</span>';
+return '<div class="blk"><pre>'+h+'</pre></div>'}
+
+function tree(){
+var h='';
+DOCS.forEach(function(g,gi){
+h+='<div class="grp" id="g'+gi+'"><button class="gh" data-g="'+gi+'">'+ic(g.i)+g.g+'<span class="ch">'+ic('chev')+'</span></button><div class="kids">';
+g.items.forEach(function(it){h+='<button class="it" data-id="'+it.id+'">'+it.t+'</button>'});
+h+='</div></div>'});
+document.getElementById('tree').innerHTML=h}
+
+var flat=[];
+DOCS.forEach(function(g){g.items.forEach(function(it){flat.push(it)})});
+
+function show(id,skip_hash){
+var cur=null,gi=0,fi=0;
+for(var g=0;g<DOCS.length;g++){
+for(var k=0;k<DOCS[g].items.length;k++){if(DOCS[g].items[k].id===id){cur=DOCS[g].items[k];gi=g;fi=flat.indexOf(cur);break}}
+if(cur)break}
+if(!cur)return;
+var grp=DOCS[gi];
+var h='<div class="crumb">'+grp.g+'</div><h1>'+cur.t+'</h1><code class="in">'+esc(cur.sig)+'</code><p class="lede">'+cur.d+'</p>';
+var toc=['Example'];
+if(cur.rows){toc.unshift('Parameters');h+='<h2 id="parameters">Parameters</h2><table><tr><th>Name</th><th>Type</th><th>Notes</th></tr>';cur.rows.forEach(function(r){h+='<tr><td>'+r[0]+'</td><td>'+r[1]+'</td><td>'+r[2]+'</td></tr>'});h+='</table>'}
+h+='<h2 id="example">Example</h2>'+block(cur.code);
+var prev=flat[(fi-1+flat.length)%flat.length],next=flat[(fi+1)%flat.length];
+h+='<div class="pager"><button data-nav="'+prev.id+'">'+prev.t+'</button><button data-nav="'+next.id+'">'+next.t+'</button></div>';
+document.getElementById('page').innerHTML=h;
+document.getElementById('toc').innerHTML='<b>On this page</b>'+toc.map(function(t){return '<a data-t="'+t.toLowerCase()+'">'+t+'</a>'}).join('');
+document.querySelectorAll('.it').forEach(function(b){b.classList.toggle('on',b.dataset.id===id)});
+document.getElementById('g'+gi).classList.add('open');
+document.querySelector('main').scrollTop=0;
+if(!skip_hash){try{location.hash=id}catch(e){}}}
+
+document.addEventListener('click',function(e){
+var b=e.target.closest('button,a');if(!b)return;
+if(b.dataset.nav)show(b.dataset.nav);
+else if(b.dataset.g!==undefined)document.getElementById('g'+b.dataset.g).classList.toggle('open');
+else if(b.dataset.id)show(b.dataset.id);
+else if(b.dataset.t){var t=document.getElementById(b.dataset.t);if(t)t.scrollIntoView({behavior:'smooth'})}});
+tree();
+var start=(location.hash||'').slice(1)||'start';
+show(start,true);
+window.addEventListener('hashchange',function(){var id=(location.hash||'').slice(1);if(id)show(id,true)});
 </script>
 </body>
 </html>
