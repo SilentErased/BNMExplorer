@@ -316,7 +316,7 @@ namespace BNM_APP_NAMESPACE {
         if (!resources_cls.IsValid()) return {};
         for (auto& candidate : resources_cls.GetMethods(false)) {
             auto* info = candidate.GetInfo();
-            if (!info || !is_valid_pointer(info) || !info->name || !is_valid_pointer(info->name) ||
+            if (!info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name) ||
                 strcmp(info->name, "FindObjectsOfTypeAll") != 0 || info->parameters_count != 1 ||
                 info->is_generic || !method_has_pointer(candidate)) continue;
             std::string parameter = get_param_type_name(info, 0);
@@ -336,7 +336,7 @@ namespace BNM_APP_NAMESPACE {
         if (!object_cls.IsValid()) return {};
         for (auto& candidate : object_cls.GetMethods(false)) {
             auto* info = candidate.GetInfo();
-            if (!info || !is_valid_pointer(info) || !info->name || !is_valid_pointer(info->name) ||
+            if (!info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name) ||
                 strcmp(info->name, "Destroy") != 0 || info->parameters_count != 1 ||
                 info->is_generic || !method_has_pointer(candidate)) continue;
             std::string parameter = get_param_type_name(info, 0);
@@ -2005,7 +2005,7 @@ namespace BNM_APP_NAMESPACE {
             MethodBase public_get_components;
             for (auto& candidate : go_cls.GetMethods(true)) {
                 auto* info = candidate.GetInfo();
-                if (!info || !is_valid_pointer(info) || !info->name || !is_valid_pointer(info->name) ||
+                if (!info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name) ||
                     strcmp(info->name, "GetComponents") != 0 || info->parameters_count != 1 ||
                     info->is_generic || !method_has_pointer(candidate)) continue;
                 std::string parameter_type = get_param_type_name(info, 0);
@@ -2296,6 +2296,7 @@ namespace BNM_APP_NAMESPACE {
 #define BNM_APP_NAMESPACE_OPEN
 #include "explorer/main_thread.hpp"
 #include "explorer/scene_dump.hpp"
+#include "explorer/dummy_dll.hpp"
 #include "explorer/calls.hpp"
 #include "explorer/freeze.hpp"
 #include "explorer/search.hpp"
@@ -2976,64 +2977,123 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Get("/api/dump",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/dump/assemblies",[](const httplib::Request&, httplib::Response& res) {
+            attach_thread();
+            nlohmann::json result = nlohmann::json::array();
+            try {
+                for (auto& image : Image::GetImages()) {
+                    Il2CppImage* info = image.GetInfo();
+                    if (!image.IsValid() || !info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name)) continue;
+                    nlohmann::json item;
+                    item["name"] = dummy_dll_builder::image_file_name(info);
+                    item["included_by_default"] = !dummy_is_core_assembly(info->name);
+                    item["class_count"] = info->typeCount;
+                    item["assembly"] = dummy_dll_builder::image_assembly_name(info);
+                    result.push_back(std::move(item));
+                }
+            } catch (...) {
+                res.status = 500;
+                result = nlohmann::json::object({{"error", "assembly enumeration failed"}});
+            }
+            res.set_content(result.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+        });
+
+        svr.Get("/api/dump",[](const httplib::Request& req, httplib::Response& res) {
             attach_thread();
             std::ostringstream out;
-            for (auto& img : Image::GetImages()) {
-                auto* d = img.GetInfo();
-                if (!img.IsValid() || !d || !is_valid_pointer(d) || !d->name || !is_valid_pointer(d->name)) continue;
-                out << "// Assembly: " << d->name << "\n";
-                for (auto& cls : img.GetClasses(false)) {
-                    auto* r = cls.GetClass();
-                    if (!cls.IsValid() || !r || !is_valid_pointer(r) || !r->name || !is_valid_pointer(r->name)) continue;
-                    std::string cls_kw = "class";
-                    if (r->enumtype) cls_kw = "enum";
-                    else if (bnm_class_is_value_type(r)) cls_kw = "struct";
-                    else if (r->flags & 0x20) cls_kw = "interface";
-                    if (r->namespaze && is_valid_pointer(r->namespaze) && strlen(r->namespaze) > 0) {
-                        out << "namespace " << r->namespaze << " {\n";
-                    }
-                    std::string indent = (r->namespaze && is_valid_pointer(r->namespaze) && strlen(r->namespaze) > 0) ? "    " : "";
-                    std::string parent = "";
-                    if (r->parent && is_valid_pointer(r->parent) && r->parent->name && is_valid_pointer(r->parent->name) && strcmp(r->parent->name, "Object") != 0 && strcmp(r->parent->name, "ValueType") != 0)
-                        parent = " : " + std::string(r->parent->namespaze && is_valid_pointer(r->parent->namespaze) && strlen(r->parent->namespaze) > 0 ? std::string(r->parent->namespaze) + "." : "") + r->parent->name;
-                    out << indent << "public " << cls_kw << " " << r->name << parent << " {\n";
-                    for (auto& f : cls.GetFields(false)) {
-                        auto* fi = f.GetInfo();
-                        if (!fi || !is_valid_pointer(fi) || !fi->name || !is_valid_pointer(fi->name)) continue;
-                        std::string tn = (fi->type && is_valid_pointer(fi->type)) ? type_name(fi->type) : "?";
-                        bool is_static = fi->type && is_valid_pointer(fi->type) && (fi->type->attrs & 0x10);
-                        out << indent << "    public " << (is_static ? "static " : "") << tn << " " << fi->name << "; // 0x" << std::hex << fi->offset << std::dec << "\n";
-                    }
-                    for (auto& p : cls.GetProperties(false)) {
-                        auto* pi = p._data;
-                        if (!pi || !is_valid_pointer(pi) || !pi->name || !is_valid_pointer(pi->name)) continue;
-                        std::string tn = (pi->get && is_valid_pointer(pi->get) && pi->get->return_type && is_valid_pointer(pi->get->return_type)) ? type_name(pi->get->return_type) : "?";
-                        out << indent << "    public " << tn << " " << pi->name << " {";
-                        if (pi->get) out << " get;";
-                        if (pi->set) out << " set;";
-                        out << " }\n";
-                    }
-                    for (auto& m : cls.GetMethods(false)) {
-                        auto* mi = m.GetInfo();
-                        if (!mi || !is_valid_pointer(mi) || !mi->name || !is_valid_pointer(mi->name)) continue;
-                        std::string ret = (mi->return_type && is_valid_pointer(mi->return_type)) ? type_name(mi->return_type) : "?";
-                        bool is_static = mi->flags & 0x10;
-                        char ab[32] = {};
-                        if (mi->methodPointer) snprintf(ab, sizeof(ab), " // %llX", (unsigned long long)(uintptr_t)mi->methodPointer);
-                        out << indent << "    public " << (is_static ? "static " : "") << ret << " " << mi->name << "(";
-                        int pcount = (int)mi->parameters_count;
-                        for (int i = 0; i < pcount; i++) {
-                            if (i > 0) out << ", ";
-                            out << get_param_type_name(mi, i) << " " << get_param_name(mi, i);
-                        }
-                        out << ") {}" << ab << "\n";
-                    }
-                    out << indent << "}\n";
-                    if (r->namespaze && is_valid_pointer(r->namespaze) && strlen(r->namespaze) > 0) out << "}\n";
+            std::set<std::string> include_names = dummy_parse_name_set(req.get_param_value("include"));
+            std::set<std::string> exclude_names = dummy_parse_name_set(req.get_param_value("exclude"));
+            bool include_all = req.has_param("all") && req.get_param_value("all") == "1";
+            try {
+                for (auto& image : Image::GetImages()) {
+                    Il2CppImage* info = image.GetInfo();
+                    if (!image.IsValid() || !info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name)) continue;
+                    std::string file_name = dummy_dll_builder::image_file_name(info);
+                    std::string normalized_name = dummy_lower(file_name);
+                    std::string assembly_name = dummy_lower(dummy_dll_builder::image_assembly_name(info));
+                    if (exclude_names.count(normalized_name) || exclude_names.count(assembly_name)) continue;
+                    if (!include_names.empty() && !include_names.count(normalized_name) && !include_names.count(assembly_name)) continue;
+                    if (include_names.empty() && !include_all && dummy_is_core_assembly(file_name)) continue;
+                    out << dummy_build_dump_cs(info) << "\n";
                 }
+            } catch (...) {
+                res.status = 500;
+                out.str(std::string());
+                out.clear();
+                out << "namespace BNMExplorerDump\n{\n    class DumpFailed {}\n}\n";
             }
-            res.set_content(out.str(), "text/plain");
+            res.set_header("Content-Disposition", "attachment; filename=\"dump.cs\"");
+            res.set_content(out.str(), "text/plain; charset=utf-8");
+        });
+
+        svr.Get("/api/dump/dummy.zip",[](const httplib::Request& req, httplib::Response& res) {
+            attach_thread();
+            std::set<std::string> include_names = dummy_parse_name_set(req.get_param_value("include"));
+            std::set<std::string> exclude_names = dummy_parse_name_set(req.get_param_value("exclude"));
+            bool include_all = req.has_param("all") && req.get_param_value("all") == "1";
+            std::vector<std::pair<std::string, std::vector<uint8_t>>> package_files;
+            std::vector<Il2CppImage*> loaded_images;
+            std::vector<Il2CppImage*> selected_images;
+            nlohmann::json manifest;
+            manifest["format"] = "BNMExplorer DummyDll";
+            manifest["version"] = 1;
+            manifest["architecture"] = "arm64-v8a";
+            manifest["assemblies"] = nlohmann::json::array();
+            manifest["failed"] = nlohmann::json::array();
+            std::ostringstream combined_dump;
+            try {
+                for (auto& image : Image::GetImages()) {
+                    Il2CppImage* info = image.GetInfo();
+                    if (!image.IsValid() || !info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name)) continue;
+                    loaded_images.push_back(info);
+                    std::string file_name = dummy_dll_builder::image_file_name(info);
+                    std::string normalized_name = dummy_lower(file_name);
+                    std::string assembly_name = dummy_lower(dummy_dll_builder::image_assembly_name(info));
+                    if (exclude_names.count(normalized_name) || exclude_names.count(assembly_name)) continue;
+                    if (!include_names.empty() && !include_names.count(normalized_name) && !include_names.count(assembly_name)) continue;
+                    if (include_names.empty() && !include_all && dummy_is_core_assembly(file_name)) continue;
+                    selected_images.push_back(info);
+                }
+                for (Il2CppImage* info : selected_images) {
+                    std::string file_name = dummy_dll_builder::image_file_name(info);
+                    try {
+                        dummy_dll_builder builder;
+                        builder.initialize(info, loaded_images);
+                        std::vector<uint8_t> image_bytes = builder.build_pe();
+                        if (image_bytes.empty() || image_bytes.size() > 64u * 1024u * 1024u) throw std::runtime_error("invalid or oversized output");
+                        package_files.emplace_back("DummyDll/" + file_name, std::move(image_bytes));
+                        nlohmann::json item;
+                        item["name"] = file_name;
+                        item["types"] = builder.classes.size();
+                        item["fields"] = builder.fields.size();
+                        item["methods"] = builder.methods.size();
+                        item["properties"] = builder.properties.size();
+                        item["events"] = builder.events.size();
+                        manifest["assemblies"].push_back(std::move(item));
+                    } catch (const std::exception& error) {
+                        manifest["failed"].push_back({{"name", file_name}, {"error", error.what()}});
+                    } catch (...) {
+                        manifest["failed"].push_back({{"name", file_name}, {"error", "assembly export failed"}});
+                    }
+                    try {
+                        combined_dump << dummy_build_dump_cs(info) << "\n";
+                    } catch (...) {}
+                }
+            } catch (...) {
+                manifest["error"] = "assembly enumeration failed";
+            }
+            std::string dump_text = combined_dump.str();
+            package_files.emplace_back("dump.cs", std::vector<uint8_t>(dump_text.begin(), dump_text.end()));
+            std::string manifest_text = manifest.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+            package_files.emplace_back("manifest.json", std::vector<uint8_t>(manifest_text.begin(), manifest_text.end()));
+            std::vector<uint8_t> zip = dummy_build_zip(package_files);
+            if (zip.empty() || zip.size() > 128u * 1024u * 1024u) {
+                res.status = 413;
+                res.set_content("DummyDll archive exceeds the export size limit", "text/plain; charset=utf-8");
+                return;
+            }
+            res.set_header("Content-Disposition", "attachment; filename=\"BNMExplorer-DummyDll.zip\"");
+            res.set_content(reinterpret_cast<const char*>(zip.data()), zip.size(), "application/zip");
         });
 
         svr.Get("/api/scene/addable",[](const httplib::Request&, httplib::Response& res) {

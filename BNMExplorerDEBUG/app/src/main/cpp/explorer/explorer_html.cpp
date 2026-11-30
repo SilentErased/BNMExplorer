@@ -358,6 +358,7 @@ const char k_html_b[] = R"HTML( asm</span></div>
   <span style="flex:1;"></span>
   <input type="text" class="srch" id="gSearch" placeholder="Search classes and members, Enter" onkeyup="do_search(event)">
   <button class="btn" onclick="download_dump()" title="Download dump.cs"><svg class=i><use href=#i-download></use></svg> Dump</button>
+  <button class="btn" onclick="download_dummy_dlls()" title="Download DummyDll assemblies for dnSpyEx and ILSpy"><svg class=i><use href=#i-package></use></svg> Dummy DLLs</button>
 </div>
 <div class="workspace">
   <div class="sidebar" id="app-sidebar">
@@ -1449,6 +1450,71 @@ async function remove_all_loops(){
 function download_dump(){
   let a=document.createElement('a');
   a.href='/api/dump';a.download='dump.cs';a.click();
+}
+
+async function download_dummy_dlls(){
+  let response;
+  try{response=await fetch('/api/dump/assemblies');}catch(e){alert('Cannot read loaded assemblies: '+e.message);return;}
+  if(!response.ok){alert('Cannot read loaded assemblies');return;}
+  let assemblies;
+  try{assemblies=await response.json();}catch(e){alert('Invalid assembly list');return;}
+  if(!Array.isArray(assemblies)||!assemblies.length){alert('No loaded assemblies found');return;}
+  const overlay=document.createElement('div');
+  Object.assign(overlay.style,{position:'fixed',inset:'0',zIndex:'10000',background:'rgba(0,0,0,.72)',display:'flex',alignItems:'center',justifyContent:'center',padding:'12px'});
+  const panel=document.createElement('div');
+  Object.assign(panel.style,{width:'min(620px,100%)',maxHeight:'88vh',display:'flex',flexDirection:'column',background:'var(--bg2)',color:'var(--fg)',border:'1px solid var(--brd)',borderRadius:'var(--rad-md)',boxShadow:'0 16px 48px rgba(0,0,0,.55)',overflow:'hidden'});
+  const header=document.createElement('div');
+  Object.assign(header.style,{display:'flex',alignItems:'center',gap:'10px',padding:'12px',borderBottom:'1px solid var(--brd)'});
+  const heading=document.createElement('div');
+  heading.textContent='DummyDll assemblies';
+  heading.style.cssText='font-size:13px;font-weight:700;flex:1';
+  const close=document.createElement('button');
+  close.className='btn btn-ic';close.textContent='×';close.onclick=()=>overlay.remove();
+  header.append(heading,close);
+  const note=document.createElement('div');
+  note.textContent='По умолчанию выбраны игровые и Unity-сборки. System, Microsoft и Mono исключены.';
+  note.style.cssText='padding:8px 12px;color:var(--fg-dim);font-size:10px;border-bottom:1px solid var(--brd)';
+  const tools=document.createElement('div');
+  tools.style.cssText='display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--brd);flex-wrap:wrap';
+  const search=document.createElement('input');
+  search.className='inp';search.placeholder='Filter assemblies...';search.style.cssText='flex:1;min-width:150px';
+  const recommended=document.createElement('button');recommended.className='btn';recommended.textContent='Recommended';
+  const all=document.createElement('button');all.className='btn';all.textContent='All';
+  const none=document.createElement('button');none.className='btn';none.textContent='None';
+  tools.append(search,recommended,all,none);
+  const list=document.createElement('div');
+  Object.assign(list.style,{overflowY:'auto',padding:'4px 12px',minHeight:'120px',maxHeight:'55vh'});
+  const rows=[];
+  const updateCount=()=>{count.textContent=rows.filter(x=>x.check.checked).length+' / '+rows.length+' selected';};
+  const count=document.createElement('span');
+  count.style.cssText='color:var(--fg-dim);font-size:10px;margin-right:auto';
+  for(const assembly of assemblies){
+    const label=document.createElement('label');
+    label.style.cssText='display:flex;align-items:center;gap:8px;padding:6px 2px;border-bottom:1px solid var(--brd);cursor:pointer;min-height:28px';
+    const check=document.createElement('input');check.type='checkbox';check.checked=!!assembly.included_by_default;check.addEventListener('change',updateCount);
+    const name=document.createElement('span');name.textContent=String(assembly.name||assembly.assembly||'Unknown.dll');name.style.cssText='flex:1;overflow-wrap:anywhere';
+    const meta=document.createElement('span');meta.textContent=String(assembly.class_count||0)+' types';meta.style.cssText='color:var(--fg-dim);font-size:10px;white-space:nowrap';
+    label.append(check,name,meta);list.appendChild(label);rows.push({label,check,name,defaultChecked:!!assembly.included_by_default});
+  }
+  search.addEventListener('input',()=>{const q=search.value.trim().toLowerCase();for(const row of rows)row.label.style.display=row.name.textContent.toLowerCase().includes(q)?'flex':'none';});
+  recommended.onclick=()=>{for(const row of rows)row.check.checked=row.defaultChecked;updateCount();};
+  all.onclick=()=>{for(const row of rows)row.check.checked=true;updateCount();};
+  none.onclick=()=>{for(const row of rows)row.check.checked=false;updateCount();};
+  const footer=document.createElement('div');
+  footer.style.cssText='display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--brd)';
+  const cancel=document.createElement('button');cancel.className='btn';cancel.textContent='Cancel';cancel.onclick=()=>overlay.remove();
+  const download=document.createElement('button');download.className='btn btn-grn';download.textContent='Download ZIP';
+  download.onclick=()=>{
+    const selected=rows.filter(x=>x.check.checked).map(x=>x.name.textContent);
+    if(!selected.length){alert('Select at least one assembly');return;}
+    const link=document.createElement('a');
+    link.href='/api/dump/dummy.zip?include='+encodeURIComponent(selected.join(','));
+    link.download='BNMExplorer-DummyDll.zip';document.body.appendChild(link);link.click();link.remove();overlay.remove();
+  };
+  footer.append(count,cancel,download);
+  panel.append(header,note,tools,list,footer);overlay.appendChild(panel);
+  overlay.addEventListener('click',event=>{if(event.target===overlay)overlay.remove();});
+  document.body.appendChild(overlay);updateCount();search.focus();
 }
 
 function clear_console(){document.getElementById('lua-output').textContent='';}
