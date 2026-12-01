@@ -125,6 +125,7 @@ struct dump_job {
     std::vector<dump_frame> stack;
     std::string out;
     std::string error;
+    std::string scene_snapshot;
 };
 
 static void dump_finish(const std::shared_ptr<dump_job>& job) {
@@ -137,7 +138,7 @@ static void dump_finish(const std::shared_ptr<dump_job>& job) {
 }
 
 static bool dump_init(const std::shared_ptr<dump_job>& job) {
-    nlohmann::json list = nlohmann::json::parse(scene_json(), nullptr, false);
+    nlohmann::json list = nlohmann::json::parse(job->scene_snapshot, nullptr, false);
     if (!list.is_array()) {
         job->error = "could not read the scene";
         return false;
@@ -173,6 +174,8 @@ static bool dump_init(const std::shared_ptr<dump_job>& job) {
     for (auto& c : job->children) std::stable_sort(c.begin(), c.end(), by_name);
     job->visited.assign((size_t)n, false);
     for (auto it = roots.rbegin(); it != roots.rend(); ++it) job->stack.push_back({*it, 0});
+    job->scene_snapshot.clear();
+    job->scene_snapshot.shrink_to_fit();
     job->inited = true;
     return true;
 }
@@ -180,11 +183,9 @@ static bool dump_init(const std::shared_ptr<dump_job>& job) {
 static bool dump_step(const std::shared_ptr<dump_job>& job) {
     try {
         if (!job->inited) {
-            if (!dump_init(job)) {
-                dump_finish(job);
-                return true;
-            }
-            return false;
+            job->error = "dump snapshot is not initialized";
+            dump_finish(job);
+            return true;
         }
         auto t0 = std::chrono::steady_clock::now();
         bool stop = false;
@@ -253,7 +254,31 @@ static void register_dump_routes(httplib::Server& svr) {
             g_dump.text.clear();
             g_dump.error.clear();
         }
+
+        if (!mt_on_main_thread() && !mt_install()) {
+            std::lock_guard<std::mutex> lk(g_dump.mtx);
+            g_dump.running = false;
+            g_dump.done = true;
+            g_dump.error = "main thread dispatcher unavailable";
+            res.status = 503;
+            j["error"] = g_dump.error;
+            res.set_content(j.dump(), "application/json");
+            return;
+        }
+
         auto job = std::make_shared<dump_job>();
+        job->scene_snapshot = scene_json();
+        if (!dump_init(job)) {
+            std::lock_guard<std::mutex> lk(g_dump.mtx);
+            g_dump.running = false;
+            g_dump.done = true;
+            g_dump.error = job->error.empty() ? "could not prepare scene dump" : job->error;
+            res.status = 503;
+            j["error"] = g_dump.error;
+            res.set_content(j.dump(), "application/json");
+            return;
+        }
+
         mt_post([job]() { return dump_step(job); }, false);
         j["ok"] = true;
         res.set_content(j.dump(), "application/json");
