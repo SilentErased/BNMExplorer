@@ -200,6 +200,7 @@ static std::string mcp_filter_dump(const std::string& dump, const std::string& a
     std::string out;
     std::string names;
     size_t pos = dump.find(marker);
+    std::string prefix = pos == std::string::npos ? std::string() : dump.substr(0, pos);
     while (pos != std::string::npos) {
         size_t next = dump.find(marker, pos + marker.size());
         size_t line_end = dump.find('\n', pos);
@@ -210,11 +211,13 @@ static std::string mcp_filter_dump(const std::string& dump, const std::string& a
         pos = next;
     }
     if (out.empty()) return "assembly not found: " + assembly + "\navailable: " + names;
-    return out;
+    return prefix + out;
 }
 
 static mcp_result mcp_dump_assemblies(const mcp_json& args) {
-    mcp_http_reply r = mcp_http_get("/api/dump", {}, 180);
+    httplib::Params params;
+    if (mcp_arg_bool(args, "advanced", false)) params.emplace("advanced", "1");
+    mcp_http_reply r = mcp_http_get("/api/dump", params, 180);
     if (!r.ok) return {true, r.error};
     if (r.status >= 400) return {true, r.body};
     return {false, mcp_page(mcp_filter_dump(r.body, mcp_arg_string(args, "assembly")), args)};
@@ -342,8 +345,9 @@ static const std::vector<mcp_tool>& mcp_tools() {
         });
 
     mcp_add(tools, "dump_assemblies_cs",
-        "Dump game assemblies as C#-like source stubs (classes, fields, properties, method signatures with native addresses). Pass assembly to limit to one, e.g. Assembly-CSharp. Large: use offset to page.",
-        {{"assembly", "string", "Optional assembly name, e.g. Assembly-CSharp or Assembly-CSharp.dll", false}}, true, false, true,
+        "Dump game assemblies as C#-like source: classes, fields, properties, method signatures and native method pseudocode. Advanced mode also reads current static and reachable singleton/player object fields plus cached live component snapshots; it is slower and requires the Unity main thread.",
+        {{"assembly", "string", "Optional assembly name, e.g. Assembly-CSharp or Assembly-CSharp.dll", false},
+         {"advanced", "boolean", "Include runtime field snapshots and method pseudocode (default false)", false}}, true, false, true,
         [](const mcp_json& a) { return mcp_dump_assemblies(a); });
 
     mcp_add(tools, "find_instances",

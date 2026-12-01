@@ -170,6 +170,8 @@ select.inp{padding:0 4px;}
 .btn-freeze.active{background:var(--red);border-color:var(--red2);color:#f0d6b8;}
 .btn-dump{background:var(--blu);border-color:var(--blu2);color:#dcecee;}
 .btn-dump:hover{background:var(--blu2);}
+.dump-advanced-toggle{display:flex;align-items:center;gap:5px;color:var(--fg-dim);font-size:10px;white-space:nowrap;cursor:pointer;user-select:none;}
+.dump-advanced-toggle input{margin:0;accent-color:var(--org);}
 .hier-btns{display:flex;gap:3px;flex-wrap:wrap;}
 .dump-pre{margin:0;white-space:pre;font-family:var(--mono);font-size:10px;color:var(--fg);overflow:auto;flex:1;padding:6px;background:var(--bg);}
 .calls-row{display:flex;gap:6px;align-items:baseline;padding:2px 8px;border-bottom:1px solid var(--brd-light);font-family:var(--mono);font-size:10px;white-space:nowrap;}
@@ -357,6 +359,7 @@ select.inp{padding:0 4px;}
 const char k_html_b[] = R"HTML( asm</span></div>
   <span style="flex:1;"></span>
   <input type="text" class="srch" id="gSearch" placeholder="Search classes and members, Enter" onkeyup="do_search(event)">
+  <label class="dump-advanced-toggle" title="Collect live field snapshots and generate method pseudocode; requires the Unity main thread"><input type="checkbox" id="dump-advanced"> Advanced Dump</label>
   <button class="btn" onclick="download_dump()" title="Download dump.cs"><svg class=i><use href=#i-download></use></svg> Dump</button>
   <button class="btn" onclick="download_dummy_dlls()" title="Download DummyDll assemblies for dnSpyEx and ILSpy"><svg class=i><use href=#i-package></use></svg> Dummy DLLs</button>
 </div>
@@ -1447,9 +1450,26 @@ async function remove_all_loops(){
   refresh_loops_ui();
 }
 
-function download_dump(){
-  let a=document.createElement('a');
-  a.href='/api/dump';a.download='dump.cs';a.click();
+async function download_dump(){
+  const advanced=!!document.getElementById('dump-advanced')?.checked;
+  const endpoint=advanced?'/api/dump?advanced=1':'/api/dump';
+  try{
+    const response=await fetch(endpoint);
+    if(!response.ok){
+      const message=await response.text();
+      alert(message||('Dump failed: HTTP '+response.status));
+      return;
+    }
+    const blob=await response.blob();
+    const object_url=URL.createObjectURL(blob);
+    const link=document.createElement('a');
+    link.href=object_url;
+    link.download='dump.cs';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(object_url),1000);
+  }catch(error){
+    alert('Dump failed: '+error.message);
+  }
 }
 
 async function download_dummy_dlls(){
@@ -1472,8 +1492,24 @@ async function download_dummy_dlls(){
   close.className='btn btn-ic';close.textContent='×';close.onclick=()=>overlay.remove();
   header.append(heading,close);
   const note=document.createElement('div');
-  note.textContent='По умолчанию выбраны игровые и Unity-сборки. System, Microsoft и Mono исключены.';
+  note.textContent='Choose DLLS.';
   note.style.cssText='padding:8px 12px;color:var(--fg-dim);font-size:10px;border-bottom:1px solid var(--brd)';
+  const advancedRow=document.createElement('label');
+  advancedRow.style.cssText='display:flex;align-items:flex-start;gap:8px;padding:9px 12px;border-bottom:1px solid var(--brd);cursor:pointer';
+  const advancedCheck=document.createElement('input');
+  advancedCheck.type='checkbox';
+  advancedCheck.checked=!!document.getElementById('dump-advanced')?.checked;
+  advancedCheck.style.cssText='margin:2px 0 0;accent-color:var(--org)';
+  const advancedText=document.createElement('span');
+  advancedText.style.cssText='display:flex;flex-direction:column;gap:3px';
+  const advancedTitle=document.createElement('strong');
+  advancedTitle.textContent='Advanced Dump';
+  advancedTitle.style.cssText='font-size:11px;color:var(--fg)';
+  const advancedHint=document.createElement('span');
+  advancedHint.textContent='Not ready feature yet, trying to recover code and fields (ig) default values.';
+  advancedHint.style.cssText='font-size:10px;line-height:1.4;color:var(--fg-dim)';
+  advancedText.append(advancedTitle,advancedHint);
+  advancedRow.append(advancedCheck,advancedText);
   const tools=document.createElement('div');
   tools.style.cssText='display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--brd);flex-wrap:wrap';
   const search=document.createElement('input');
@@ -1508,11 +1544,12 @@ async function download_dummy_dlls(){
     const selected=rows.filter(x=>x.check.checked).map(x=>x.name.textContent);
     if(!selected.length){alert('Select at least one assembly');return;}
     const link=document.createElement('a');
-    link.href='/api/dump/dummy.zip?include='+encodeURIComponent(selected.join(','));
-    link.download='BNMExplorer-DummyDll.zip';document.body.appendChild(link);link.click();link.remove();overlay.remove();
+    const advanced=advancedCheck.checked;
+    link.href='/api/dump/dummy.zip?include='+encodeURIComponent(selected.join(','))+(advanced?'&advanced=1':'');
+    link.download=advanced?'BNMExplorer-DummyDll-Advanced.zip':'BNMExplorer-DummyDll.zip';document.body.appendChild(link);link.click();link.remove();overlay.remove();
   };
   footer.append(count,cancel,download);
-  panel.append(header,note,tools,list,footer);overlay.appendChild(panel);
+  panel.append(header,note,advancedRow,tools,list,footer);overlay.appendChild(panel);
   overlay.addEventListener('click',event=>{if(event.target===overlay)overlay.remove();});
   document.body.appendChild(overlay);updateCount();search.focus();
 }

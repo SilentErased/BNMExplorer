@@ -36,6 +36,7 @@
 #include <cstdint>
 #include <utility>
 #include <sys/syscall.h>
+#include <sys/uio.h>
 #include <dobby.h>
 #include <android/log.h>
 #include "Include/BNMResolve.hpp"
@@ -2999,29 +3000,73 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Get("/api/dump",[](const httplib::Request& req, httplib::Response& res) {
-            attach_thread();
-            std::ostringstream out;
             std::set<std::string> include_names = dummy_parse_name_set(req.get_param_value("include"));
             std::set<std::string> exclude_names = dummy_parse_name_set(req.get_param_value("exclude"));
             bool include_all = req.has_param("all") && req.get_param_value("all") == "1";
+            bool advanced = req.has_param("advanced") && req.get_param_value("advanced") == "1";
+
+            attach_thread();
+            std::vector<Il2CppImage*> selected_images;
             try {
                 for (auto& image : Image::GetImages()) {
                     Il2CppImage* info = image.GetInfo();
-                    if (!image.IsValid() || !info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name)) continue;
+                    if (!image.IsValid() || !info || !is_valid_pointer(info) ||
+                        !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name)) continue;
                     std::string file_name = dummy_dll_builder::image_file_name(info);
                     std::string normalized_name = dummy_lower(file_name);
                     std::string assembly_name = dummy_lower(dummy_dll_builder::image_assembly_name(info));
                     if (exclude_names.count(normalized_name) || exclude_names.count(assembly_name)) continue;
                     if (!include_names.empty() && !include_names.count(normalized_name) && !include_names.count(assembly_name)) continue;
                     if (include_names.empty() && !include_all && dummy_is_core_assembly(file_name)) continue;
-                    out << dummy_build_dump_cs(info) << "\n";
+                    selected_images.push_back(info);
                 }
             } catch (...) {
                 res.status = 500;
+                res.set_content("Assembly enumeration failed", "text/plain; charset=utf-8");
+                return;
+            }
+
+            auto runtime_values = std::make_shared<dummy_runtime_snapshot_context>();
+            if (advanced) {
+                std::unordered_set<const Il2CppImage*> selected_set;
+                selected_set.reserve(selected_images.size());
+                for (Il2CppImage* selected_image : selected_images) selected_set.insert(selected_image);
+                auto collect_runtime_values = [selected_set, runtime_values]() -> std::string {
+                    attach_thread();
+                    dummy_collect_runtime_values(selected_set, *runtime_values);
+                    return "ok";
+                };
+                if (!mt_on_main_thread()) {
+                    if (!mt_install()) {
+                        res.status = 503;
+                        res.set_content("Advanced Dump requires the Unity main-thread dispatcher", "text/plain; charset=utf-8");
+                        return;
+                    }
+                    std::string collect_result;
+                    if (!mt_call_string(collect_runtime_values, collect_result, 15000)) {
+                        res.status = 504;
+                        res.set_content("Advanced Dump timed out while collecting runtime snapshots", "text/plain; charset=utf-8");
+                        return;
+                    }
+                } else {
+                    collect_runtime_values();
+                }
+            }
+
+            std::ostringstream out;
+            try {
+                if (advanced) {
+                    out << dummy_runtime_snapshot_attribute_source();
+                    out << dummy_arm64_method_analysis_attribute_source();
+                }
+                for (Il2CppImage* info : selected_images)
+                    out << dummy_build_dump_cs(info, advanced, advanced ? runtime_values.get() : nullptr) << "\n";
+            } catch (...) {
                 out.str(std::string());
                 out.clear();
                 out << "namespace BNMExplorerDump\n{\n    class DumpFailed {}\n}\n";
             }
+
             res.set_header("Content-Disposition", "attachment; filename=\"dump.cs\"");
             res.set_content(out.str(), "text/plain; charset=utf-8");
         });
@@ -3031,13 +3076,16 @@ namespace BNM_APP_NAMESPACE {
             std::set<std::string> include_names = dummy_parse_name_set(req.get_param_value("include"));
             std::set<std::string> exclude_names = dummy_parse_name_set(req.get_param_value("exclude"));
             bool include_all = req.has_param("all") && req.get_param_value("all") == "1";
+            bool advanced = req.has_param("advanced") && req.get_param_value("advanced") == "1";
             std::vector<std::pair<std::string, std::vector<uint8_t>>> package_files;
             std::vector<Il2CppImage*> loaded_images;
             std::vector<Il2CppImage*> selected_images;
             nlohmann::json manifest;
             manifest["format"] = "BNMExplorer DummyDll";
-            manifest["version"] = 1;
+            manifest["version"] = 2;
             manifest["architecture"] = "arm64-v8a";
+            manifest["advanced_dump"] = advanced;
+            manifest["reconstruction"] = advanced ? "partial ARM64-derived method metadata and verified accessor IL" : "metadata stubs";
             manifest["assemblies"] = nlohmann::json::array();
             manifest["failed"] = nlohmann::json::array();
             std::ostringstream combined_dump;
@@ -3054,11 +3102,45 @@ namespace BNM_APP_NAMESPACE {
                     if (include_names.empty() && !include_all && dummy_is_core_assembly(file_name)) continue;
                     selected_images.push_back(info);
                 }
+                auto runtime_values = std::make_shared<dummy_runtime_snapshot_context>();
+                if (advanced) {
+                    std::unordered_set<const Il2CppImage*> selected_set;
+                    selected_set.reserve(selected_images.size());
+                    for (Il2CppImage* selected_image : selected_images) selected_set.insert(selected_image);
+                    auto collect_runtime_values = [selected_set, runtime_values]() -> std::string {
+                        attach_thread();
+                        dummy_collect_runtime_values(selected_set, *runtime_values);
+                        return "ok";
+                    };
+                    if (!mt_on_main_thread()) {
+                        if (!mt_install()) {
+                            res.status = 503;
+                            res.set_content("Advanced DummyDll export requires the Unity main-thread dispatcher", "text/plain; charset=utf-8");
+                            return;
+                        }
+                        std::string collect_result;
+                        if (!mt_call_string(collect_runtime_values, collect_result, 15000)) {
+                            res.status = 504;
+                            res.set_content("Advanced DummyDll export timed out while collecting runtime snapshots", "text/plain; charset=utf-8");
+                            return;
+                        }
+                    } else {
+                        collect_runtime_values();
+                    }
+                    combined_dump << dummy_runtime_snapshot_attribute_source();
+                    combined_dump << dummy_arm64_method_analysis_attribute_source();
+                }
+
                 for (Il2CppImage* info : selected_images) {
                     std::string file_name = dummy_dll_builder::image_file_name(info);
                     try {
                         dummy_dll_builder builder;
                         builder.initialize(info, loaded_images);
+                        if (advanced) {
+                            builder.advanced_dump = true;
+                            dummy_prepare_advanced_method_sources(builder);
+                            dummy_prepare_runtime_field_descriptions(builder, *runtime_values);
+                        }
                         std::vector<uint8_t> image_bytes = builder.build_pe();
                         if (image_bytes.empty() || image_bytes.size() > 64u * 1024u * 1024u) throw std::runtime_error("invalid or oversized output");
                         package_files.emplace_back("DummyDll/" + file_name, std::move(image_bytes));
@@ -3069,6 +3151,9 @@ namespace BNM_APP_NAMESPACE {
                         item["methods"] = builder.methods.size();
                         item["properties"] = builder.properties.size();
                         item["events"] = builder.events.size();
+                        item["reconstructed_methods"] = builder.recovered_method_sources.size();
+                        item["runtime_snapshot_fields"] = builder.runtime_field_descriptions.size();
+                        item["advanced_dump"] = advanced;
                         manifest["assemblies"].push_back(std::move(item));
                     } catch (const std::exception& error) {
                         manifest["failed"].push_back({{"name", file_name}, {"error", error.what()}});
@@ -3076,7 +3161,18 @@ namespace BNM_APP_NAMESPACE {
                         manifest["failed"].push_back({{"name", file_name}, {"error", "assembly export failed"}});
                     }
                     try {
-                        combined_dump << dummy_build_dump_cs(info) << "\n";
+                        std::string source = dummy_build_dump_cs(info, advanced, advanced ? runtime_values.get() : nullptr);
+                        combined_dump << source << "\n";
+                        if (advanced) {
+                            std::string sidecar_name = file_name;
+                            if (sidecar_name.size() >= 4 && sidecar_name.substr(sidecar_name.size() - 4) == ".dll")
+                                sidecar_name.resize(sidecar_name.size() - 4);
+                            std::string sidecar_source = dummy_runtime_snapshot_attribute_source();
+                            sidecar_source += dummy_arm64_method_analysis_attribute_source();
+                            sidecar_source += source;
+                            std::vector<uint8_t> sidecar(sidecar_source.begin(), sidecar_source.end());
+                            package_files.emplace_back("Reconstructed/" + sidecar_name + ".cs", std::move(sidecar));
+                        }
                     } catch (...) {}
                 }
             } catch (...) {
@@ -3092,7 +3188,9 @@ namespace BNM_APP_NAMESPACE {
                 res.set_content("DummyDll archive exceeds the export size limit", "text/plain; charset=utf-8");
                 return;
             }
-            res.set_header("Content-Disposition", "attachment; filename=\"BNMExplorer-DummyDll.zip\"");
+            res.set_header("Content-Disposition", advanced
+                ? "attachment; filename=\"BNMExplorer-DummyDll-Advanced.zip\""
+                : "attachment; filename=\"BNMExplorer-DummyDll.zip\"");
             res.set_content(reinterpret_cast<const char*>(zip.data()), zip.size(), "application/zip");
         });
 
@@ -3215,27 +3313,41 @@ namespace BNM_APP_NAMESPACE {
         if (!name) return;
         std::lock_guard<std::mutex> lock(method_finder_log_mutex);
         if (!method_finder_logged_names.emplace(name).second) return;
-        if (runtime_name) LOGW("IL2CPP method lookup failed for %s (mapped runtime name: %s).", name, runtime_name);
-        else LOGW("IL2CPP method lookup failed for %s: no runtime-name mapping exists and the canonical name is not used with a renamed export table.", name);
+        if (runtime_name) {
+            LOGW("IL2CPP method lookup failed for %s: mapped export %s and canonical export were not found in libil2cpp.so.", name, runtime_name);
+        } else {
+            LOGW("IL2CPP method lookup failed for %s: neither a mapped export nor the exact canonical ELF export exists in libil2cpp.so.", name);
+        }
     }
 
     static void* il2cpp_name_map_finder(const char* name, void*) {
         void* handle = BNM::Loading::GetIl2CppLibraryHandle();
-        if (!handle || !name) return nullptr;
+        if (!handle || !name || !*name) return nullptr;
+
         std::string runtime_name;
-        if (il2cpp_autodetect::find_runtime_name(name, runtime_name)) {
+        const bool has_mapping = il2cpp_autodetect::find_runtime_name(name, runtime_name);
+        if (has_mapping) {
             void* mapped = BNM_dlsym(handle, runtime_name.c_str());
-            if (!mapped) log_method_finder_failure_once(name, runtime_name.c_str());
-            else log_method_finder_resolved_once(name, runtime_name.c_str(), mapped);
-            return mapped;
+            if (mapped) {
+                log_method_finder_resolved_once(name, runtime_name.c_str(), mapped);
+                return mapped;
+            }
         }
-        if (il2cpp_autodetect::runtime_name_count() > 0) {
-            log_method_finder_failure_once(name, nullptr);
-            return nullptr;
-        }
+
+        // The resolver only sees the names referenced by libunity. Some runtime APIs,
+        // including il2cpp_init in some Unity builds, may not have such a reference.
+        // An exact ELF lookup is safe and must remain available for those APIs.
         void* canonical = BNM_dlsym(handle, name);
-        if (!canonical) log_method_finder_failure_once(name, nullptr);
-        return canonical;
+        if (canonical) {
+            if (has_mapping && runtime_name != name) {
+                LOGW("IL2CPP finder: mapped export %s for %s was absent; using exact canonical export.", runtime_name.c_str(), name);
+            }
+            log_method_finder_resolved_once(name, name, canonical);
+            return canonical;
+        }
+
+        log_method_finder_failure_once(name, has_mapping ? runtime_name.c_str() : nullptr);
+        return nullptr;
     }
 
     static std::atomic<bool> bnm_loaded_flag{false};

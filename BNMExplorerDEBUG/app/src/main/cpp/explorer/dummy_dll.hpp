@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <chrono>
 #include <cstdio>
 #include <cctype>
 #include <cstdlib>
@@ -16,6 +17,7 @@
 #include <tuple>
 #include <unordered_set>
 #include <vector>
+#include "json.hpp"
 #include <dlfcn.h>
 #include "autodetect/variant_namespace.hpp"
 #ifndef BNM_APP_NAMESPACE_OPEN
@@ -46,6 +48,7 @@ struct dummy_method_row {
     uint32_t param_list = 1;
     uint32_t rid = 0;
     const MethodInfo* source = nullptr;
+    Il2CppClass* owner = nullptr;
 };
 
 struct dummy_property_row {
@@ -79,6 +82,18 @@ struct dummy_typeref_row {
     uint32_t scope = 0;
     uint32_t name = 0;
     uint32_t namespaze = 0;
+};
+
+struct dummy_memberref_row {
+    uint32_t parent = 0;
+    uint32_t name = 0;
+    uint32_t signature = 0;
+};
+
+struct dummy_custom_attribute_row {
+    uint32_t parent = 0;
+    uint32_t type = 0;
+    uint32_t value = 0;
 };
 
 struct dummy_assemblyref_row {
@@ -177,12 +192,17 @@ static uint32_t dummy_crc32(const uint8_t* data, size_t size) {
     return ~crc;
 }
 
+struct dummy_dll_builder;
+static void dummy_apply_advanced_content(dummy_dll_builder& builder);
+
 struct dummy_dll_builder {
     Il2CppImage* image = nullptr;
     std::vector<Il2CppClass*> classes;
     std::vector<Il2CppImage*> loaded_images;
     std::vector<dummy_typedef_row> type_defs;
     std::vector<dummy_typeref_row> type_refs;
+    std::vector<dummy_memberref_row> member_refs;
+    std::vector<dummy_custom_attribute_row> custom_attributes;
     std::vector<dummy_assemblyref_row> assembly_refs;
     std::vector<dummy_field_row> fields;
     std::vector<dummy_method_row> methods;
@@ -197,7 +217,12 @@ struct dummy_dll_builder {
     std::vector<std::tuple<uint32_t, uint32_t, uint32_t>> constants;
     std::vector<std::tuple<uint16_t, uint32_t, uint32_t>> generic_params;
     std::unordered_map<Il2CppClass*, uint32_t> class_rids;
+    std::unordered_map<const FieldInfo*, uint32_t> field_rids;
     std::unordered_map<const MethodInfo*, uint32_t> method_rids;
+    std::unordered_map<const MethodInfo*, std::string> recovered_method_sources;
+    std::unordered_map<const FieldInfo*, std::string> runtime_field_descriptions;
+    uint32_t reconstructed_attribute_ctor_rid = 0;
+    bool advanced_dump = false;
     std::map<std::string, uint32_t> assembly_ref_rids;
     std::map<std::string, uint32_t> type_ref_rids;
     dummy_string_heap strings;
@@ -285,6 +310,83 @@ struct dummy_dll_builder {
         assembly_refs.push_back(row);
         assembly_ref_rids.emplace(name, rid);
         return rid;
+    }
+
+    uint32_t ensure_reconstructed_code_attribute_ctor() {
+        if (reconstructed_attribute_ctor_rid) return reconstructed_attribute_ctor_rid;
+
+        uint32_t base_type = ensure_type_ref(nullptr, "System", "Attribute");
+        dummy_typedef_row type_row;
+        type_row.flags = 0x00100100u;
+        type_row.name = strings.add("reconstructed_code_attribute");
+        type_row.namespaze = strings.add("BNMExplorerDump");
+        type_row.extends = base_type;
+        type_row.field_list = static_cast<uint32_t>(fields.size() + 1);
+        type_row.method_list = static_cast<uint32_t>(methods.size() + 1);
+        type_row.rid = static_cast<uint32_t>(type_defs.size() + 1);
+        type_defs.push_back(type_row);
+
+        dummy_field_row field_row;
+        field_row.flags = 0x0001u;
+        field_row.name = strings.add("_code");
+        field_row.rid = static_cast<uint32_t>(fields.size() + 1);
+        field_row.signature = blobs.add(std::vector<uint8_t>{0x06, 0x0e});
+        fields.push_back(field_row);
+
+        const uint32_t base_type_rid = base_type >> 2;
+        dummy_memberref_row base_ctor;
+        base_ctor.parent = (base_type_rid << 3) | 1u;
+        base_ctor.name = strings.add(".ctor");
+        base_ctor.signature = blobs.add(std::vector<uint8_t>{0x20, 0x00, 0x01});
+        member_refs.push_back(base_ctor);
+        const uint32_t base_ctor_rid = static_cast<uint32_t>(member_refs.size());
+
+        dummy_method_row ctor_row;
+        ctor_row.impl_flags = 0;
+        ctor_row.flags = 0x1886u;
+        ctor_row.name = strings.add(".ctor");
+        ctor_row.signature = blobs.add(std::vector<uint8_t>{0x20, 0x01, 0x01, 0x0e});
+        ctor_row.param_list = static_cast<uint32_t>(params.size() + 1);
+        ctor_row.rid = static_cast<uint32_t>(methods.size() + 1);
+        const uint32_t field_rid = field_row.rid;
+        methods.push_back(ctor_row);
+        reconstructed_attribute_ctor_rid = ctor_row.rid;
+
+        dummy_param_row parameter;
+        parameter.sequence = 1;
+        parameter.name = strings.add("code");
+        params.push_back(parameter);
+
+        std::vector<uint8_t> il{0x02, 0x28};
+        dummy_put_u32(il, 0x0a000000u | base_ctor_rid);
+        il.push_back(0x02);
+        il.push_back(0x03);
+        il.push_back(0x7d);
+        dummy_put_u32(il, 0x04000000u | field_rid);
+        il.push_back(0x2a);
+        if (il.empty() || il.size() > 63) throw std::runtime_error("generated metadata attribute constructor is too large");
+        std::vector<uint8_t> body;
+        body.reserve(il.size() + 1);
+        body.push_back(static_cast<uint8_t>((il.size() << 2) | 0x02u));
+        body.insert(body.end(), il.begin(), il.end());
+        method_bodies.push_back(std::move(body));
+        return reconstructed_attribute_ctor_rid;
+    }
+
+    void add_reconstructed_code_attribute(uint32_t parent, uint32_t constructor_rid, const std::string& source) {
+        if (!parent || !constructor_rid || source.empty()) return;
+        const size_t max_text = 16000;
+        std::string value = source.substr(0, max_text);
+        std::vector<uint8_t> blob{0x01, 0x00};
+        dummy_blob_heap::append_compressed(blob, static_cast<uint32_t>(value.size()));
+        blob.insert(blob.end(), value.begin(), value.end());
+        blob.push_back(0x00);
+        blob.push_back(0x00);
+        dummy_custom_attribute_row row;
+        row.parent = parent;
+        row.type = (constructor_rid << 3) | 2u;
+        row.value = blobs.add(blob);
+        custom_attributes.push_back(row);
     }
 
     uint32_t ensure_type_ref(const Il2CppImage* target, const std::string& ns, const std::string& name) {
@@ -662,6 +764,7 @@ struct dummy_dll_builder {
         method_semantics.clear();
         constants.clear();
         generic_params.clear();
+        field_rids.clear();
         method_rids.clear();
         for (Il2CppClass* klass : classes) {
             if (!klass || !is_valid_pointer(klass) || !is_readable(klass, sizeof(Il2CppClass))) continue;
@@ -691,6 +794,7 @@ struct dummy_dll_builder {
                 row.flags = static_cast<uint16_t>(flags);
                 if (fields.size() >= 500000) throw std::runtime_error("assembly field limit exceeded");
                 fields.push_back(row);
+                field_rids[source] = row.rid;
             }
             for (uint16_t i = 0; i < klass->method_count && klass->methods && is_valid_pointer(klass->methods); ++i) {
                 if (!is_readable(&klass->methods[i], sizeof(MethodInfo*))) continue;
@@ -698,6 +802,7 @@ struct dummy_dll_builder {
                 if (!source || !is_valid_pointer(source) || !is_readable(source, sizeof(MethodInfo)) || !source->name || !is_valid_pointer(source->name)) continue;
                 dummy_method_row row;
                 row.source = source;
+                row.owner = klass;
                 row.rid = static_cast<uint32_t>(methods.size() + 1);
                 row.name = strings.add(safe_cstr(source->name, "UnknownMember"));
                 row.flags = source->flags;
@@ -843,7 +948,7 @@ struct dummy_dll_builder {
     }
 
     std::vector<uint8_t> build_tables_stream() {
-        enum : uint8_t { t_module = 0, t_typeref = 1, t_typedef = 2, t_field = 4, t_method = 6, t_param = 8, t_interface = 9, t_constant = 11, t_classlayout = 15, t_fieldlayout = 16, t_eventmap = 18, t_event = 20, t_propertymap = 21, t_property = 23, t_semantics = 24, t_assembly = 32, t_assemblyref = 35, t_nested = 41, t_genericparam = 42 };
+        enum : uint8_t { t_module = 0, t_typeref = 1, t_typedef = 2, t_field = 4, t_method = 6, t_param = 8, t_interface = 9, t_memberref = 10, t_constant = 11, t_customattribute = 12, t_classlayout = 15, t_fieldlayout = 16, t_eventmap = 18, t_event = 20, t_propertymap = 21, t_property = 23, t_semantics = 24, t_assembly = 32, t_assemblyref = 35, t_nested = 41, t_genericparam = 42 };
         uint32_t counts[45]{};
         counts[t_module] = 1;
         counts[t_typeref] = static_cast<uint32_t>(type_refs.size());
@@ -852,7 +957,9 @@ struct dummy_dll_builder {
         counts[t_method] = static_cast<uint32_t>(methods.size());
         counts[t_param] = static_cast<uint32_t>(params.size());
         counts[t_interface] = static_cast<uint32_t>(interface_impls.size());
+        counts[t_memberref] = static_cast<uint32_t>(member_refs.size());
         counts[t_constant] = static_cast<uint32_t>(constants.size());
+        counts[t_customattribute] = static_cast<uint32_t>(custom_attributes.size());
         counts[t_classlayout] = 0;
         counts[t_fieldlayout] = 0;
         counts[t_eventmap] = static_cast<uint32_t>(event_maps.size());
@@ -867,7 +974,7 @@ struct dummy_dll_builder {
         uint64_t valid = 0;
         for (uint32_t i = 0; i < 45; ++i) if (counts[i]) valid |= (1ull << i);
         uint64_t sorted = 0;
-        const uint8_t sorted_tables[] = {t_interface, t_constant, t_fieldlayout, t_eventmap, t_propertymap, t_semantics, t_nested, t_genericparam};
+        const uint8_t sorted_tables[] = {t_interface, t_constant, t_customattribute, t_fieldlayout, t_eventmap, t_propertymap, t_semantics, t_nested, t_genericparam};
         for (uint8_t id : sorted_tables) if (counts[id]) sorted |= (1ull << id);
         uint8_t heap_sizes = 0;
         if (strings.bytes.size() >= 65536) heap_sizes |= 0x01;
@@ -886,8 +993,11 @@ struct dummy_dll_builder {
         const size_t w_resolution_scope = coded_width({0, 26, t_assemblyref, t_typeref}, 2);
         const size_t w_has_constant = coded_width({t_field, t_param, t_property}, 2);
         const size_t w_has_semantics = coded_width({t_event, t_property}, 1);
-        const size_t w_method_def_or_ref = coded_width({t_method, 10}, 1);
+        const size_t w_method_def_or_ref = coded_width({t_method, t_memberref}, 1);
         const size_t w_type_or_method_def = coded_width({t_typedef, t_method}, 1);
+        const size_t w_memberref_parent = coded_width({t_typedef, t_typeref, 26, t_method, 27}, 3);
+        const size_t w_has_custom_attribute = coded_width({t_method, t_field, t_typeref, t_typedef, t_param, t_interface, t_memberref, t_module, 14, t_property, t_event, 17, 26, 27, t_assembly, t_assemblyref, 38, 39, 40, t_genericparam, 44, 43}, 5);
+        const size_t w_custom_attribute_type = coded_width({t_method, t_memberref}, 3);
         std::vector<uint8_t> out;
         dummy_put_u32(out, 0);
         dummy_put_u8(out, 2);
@@ -943,11 +1053,21 @@ struct dummy_dll_builder {
             put_index(row.first, table_width(t_typedef));
             put_index(row.second, w_type_def_or_ref);
         }
+        for (const auto& row : member_refs) {
+            put_index(row.parent, w_memberref_parent);
+            put_string(row.name);
+            put_blob(row.signature);
+        }
         for (const auto& row : constants) {
             dummy_put_u8(out, static_cast<uint8_t>(std::get<0>(row)));
             dummy_put_u8(out, 0);
             put_index(std::get<1>(row), w_has_constant);
             put_blob(std::get<2>(row));
+        }
+        for (const auto& row : custom_attributes) {
+            put_index(row.parent, w_has_custom_attribute);
+            put_index(row.type, w_custom_attribute_type);
+            put_blob(row.value);
         }
         for (const auto& row : event_maps) {
             put_index(row.first, table_width(t_typedef));
@@ -1054,6 +1174,9 @@ struct dummy_dll_builder {
     std::vector<uint8_t> build_pe() {
         class_rids.clear();
         type_refs.clear();
+        member_refs.clear();
+        custom_attributes.clear();
+        reconstructed_attribute_ctor_rid = 0;
         assembly_refs.clear();
         type_ref_rids.clear();
         assembly_ref_rids.clear();
@@ -1075,6 +1198,7 @@ struct dummy_dll_builder {
         ensure_assembly_ref(nullptr);
         collect_type_rows();
         collect_members();
+        if (advanced_dump) dummy_apply_advanced_content(*this);
         std::vector<uint8_t> section(72, 0);
         dummy_patch_u32(section, 0, 72);
         dummy_patch_u16(section, 4, 2);
@@ -1210,7 +1334,654 @@ static std::string dummy_type_access_name(uint32_t flags) {
     }
 }
 
-static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, dummy_dll_builder& types, int depth, std::unordered_set<Il2CppClass*>& visited) {
+#include "arm64_decompiler.hpp"
+
+struct dummy_runtime_snapshot_value {
+    uintptr_t instance = 0;
+    std::string value;
+};
+
+struct dummy_runtime_snapshot_context {
+    std::unordered_map<const FieldInfo*, std::vector<dummy_runtime_snapshot_value>> fields;
+    std::unordered_map<const FieldInfo*, std::string> static_fields;
+    size_t scanned_objects = 0;
+    size_t scanned_fields = 0;
+};
+
+static uintptr_t dummy_snapshot_object_address(const std::string& raw_value) {
+    nlohmann::json parsed = nlohmann::json::parse(raw_value, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_string()) return 0;
+    std::string address_text = parsed.get<std::string>();
+    if (address_text.size() < 3 || address_text[0] != '0' ||
+        (address_text[1] != 'x' && address_text[1] != 'X')) return 0;
+    char* address_end = nullptr;
+    uintptr_t address = static_cast<uintptr_t>(strtoull(address_text.c_str(), &address_end, 16));
+    if (!address_end || address_end == address_text.c_str() + 2) return 0;
+    return address;
+}
+
+static size_t dummy_field_storage_size(const Il2CppType* type) {
+    if (!type || !is_valid_pointer(type) || !is_readable(type, sizeof(Il2CppType))) return sizeof(uintptr_t);
+    switch (type->type) {
+        case IL2CPP_TYPE_BOOLEAN:
+        case IL2CPP_TYPE_I1:
+        case IL2CPP_TYPE_U1:
+            return 1;
+        case IL2CPP_TYPE_CHAR:
+        case IL2CPP_TYPE_I2:
+        case IL2CPP_TYPE_U2:
+            return 2;
+        case IL2CPP_TYPE_I4:
+        case IL2CPP_TYPE_U4:
+        case IL2CPP_TYPE_R4:
+            return 4;
+        case IL2CPP_TYPE_I8:
+        case IL2CPP_TYPE_U8:
+        case IL2CPP_TYPE_R8:
+            return 8;
+        case IL2CPP_TYPE_VALUETYPE:
+        case IL2CPP_TYPE_GENERICINST: {
+            if (!bnm_type_is_value_type(type)) return sizeof(uintptr_t);
+            try {
+                Class value_class(type);
+                Il2CppClass* value_info = value_class.IsValid() ? value_class.GetClass() : nullptr;
+                if (value_info && is_valid_pointer(value_info) && is_readable(value_info, sizeof(Il2CppClass))) {
+                    size_t value_size = value_info->actualSize ? value_info->actualSize : value_info->instance_size;
+                    if (value_size > 0 && value_size <= 1024) return value_size;
+                }
+            } catch (...) {
+            }
+            return sizeof(uintptr_t);
+        }
+        default:
+            return sizeof(uintptr_t);
+    }
+}
+
+static std::string dummy_cs_string_literal(const std::string& value) {
+    std::string out = "\"";
+    for (unsigned char ch : value) {
+        if (ch == '\\') out += "\\\\";
+        else if (ch == '"') out += "\\\"";
+        else if (ch == '\n') out += "\\n";
+        else if (ch == '\r') out += "\\r";
+        else if (ch == '\t') out += "\\t";
+        else if (ch < 0x20) {
+            char buffer[8];
+            snprintf(buffer, sizeof(buffer), "\\u%04x", ch);
+            out += buffer;
+        } else out += static_cast<char>(ch);
+    }
+    out += '"';
+    return out;
+}
+
+static std::string dummy_number_literal(const nlohmann::json& value, const std::string& type_name_value) {
+    std::string out = value.dump();
+    if (type_name_value == "System.Single" || type_name_value == "Single" || type_name_value == "float") out += "f";
+    else if (type_name_value == "System.UInt32" || type_name_value == "UInt32" || type_name_value == "uint") out += "u";
+    else if (type_name_value == "System.Int64" || type_name_value == "Int64" || type_name_value == "long") out += "L";
+    else if (type_name_value == "System.UInt64" || type_name_value == "UInt64" || type_name_value == "ulong") out += "UL";
+    return out;
+}
+
+static std::string dummy_snapshot_literal(const std::string& raw_value, const std::string& type_name_value) {
+    nlohmann::json value = nlohmann::json::parse(raw_value, nullptr, false);
+    if (value.is_discarded()) return dummy_cs_string_literal(raw_value);
+    if (value.is_null()) return "null";
+    if (value.is_boolean()) return value.get<bool>() ? "true" : "false";
+    if (value.is_number()) return dummy_number_literal(value, type_name_value);
+    if (value.is_string()) return dummy_cs_string_literal(value.get<std::string>());
+
+    auto array_literal = [&](const std::string& type_name, size_t count) -> std::string {
+        if (!value.is_array() || value.size() != count) return {};
+        std::string out = "new " + type_name + "(";
+        for (size_t i = 0; i < count; ++i) {
+            if (i) out += ", ";
+            out += dummy_number_literal(value[i], "System.Single");
+        }
+        out += ")";
+        return out;
+    };
+    if (type_name_value == "UnityEngine.Vector2" || type_name_value == "Vector2") {
+        std::string out = array_literal("UnityEngine.Vector2", 2);
+        if (!out.empty()) return out;
+    }
+    if (type_name_value == "UnityEngine.Vector2Int" || type_name_value == "Vector2Int" ||
+        type_name_value == "UnityEngine.Vector3Int" || type_name_value == "Vector3Int") {
+        size_t count = type_name_value.find("Vector2") != std::string::npos ? 2 : 3;
+        if (value.is_array() && value.size() == count) {
+            std::string result = std::string("new UnityEngine.") + (count == 2 ? "Vector2Int(" : "Vector3Int(");
+            for (size_t i = 0; i < count; ++i) {
+                if (i) result += ", ";
+                result += value[i].is_number() ? value[i].dump() : "0";
+            }
+            result += ")";
+            return result;
+        }
+    }
+    if (type_name_value == "UnityEngine.Vector3" || type_name_value == "Vector3") {
+        std::string out = array_literal("UnityEngine.Vector3", 3);
+        if (!out.empty()) return out;
+    }
+    if (type_name_value == "UnityEngine.Vector4" || type_name_value == "Vector4" ||
+        type_name_value == "UnityEngine.Quaternion" || type_name_value == "Quaternion" ||
+        type_name_value == "UnityEngine.Color" || type_name_value == "Color") {
+        std::string type_name = type_name_value.find("Quaternion") != std::string::npos ? "UnityEngine.Quaternion" :
+                                (type_name_value.find("Color") != std::string::npos ? "UnityEngine.Color" : "UnityEngine.Vector4");
+        std::string out = array_literal(type_name, 4);
+        if (!out.empty()) return out;
+    }
+    if (value.is_object()) {
+        auto component = [&](const char* key) -> std::string {
+            auto it = value.find(key);
+            return it == value.end() || !it->is_number() ? "0f" : dummy_number_literal(*it, "System.Single");
+        };
+        if (type_name_value == "UnityEngine.Rect" || type_name_value == "Rect")
+            return "new UnityEngine.Rect(" + component("x") + ", " + component("y") + ", " + component("w") + ", " + component("h") + ")";
+        if (type_name_value == "UnityEngine.Quaternion" || type_name_value == "Quaternion")
+            return "new UnityEngine.Quaternion(" + component("x") + ", " + component("y") + ", " + component("z") + ", " + component("w") + ")";
+        if (type_name_value == "UnityEngine.Vector4" || type_name_value == "Vector4")
+            return "new UnityEngine.Vector4(" + component("x") + ", " + component("y") + ", " + component("z") + ", " + component("w") + ")";
+    }
+    return dummy_cs_string_literal(value.dump());
+}
+
+static std::string dummy_runtime_snapshot_attribute_source() {
+    return "namespace BNMExplorerDump\n{\n"
+           "    [global::System.AttributeUsage(global::System.AttributeTargets.Field | global::System.AttributeTargets.Property, AllowMultiple = true)]\n"
+           "    internal sealed class runtime_snapshot_attribute : global::System.Attribute\n"
+           "    {\n"
+           "        public string source { get; }\n"
+           "        public string instance { get; }\n"
+           "        public string value { get; }\n"
+           "        public runtime_snapshot_attribute(string source, string instance, string value)\n"
+           "        {\n"
+           "            this.source = source;\n"
+           "            this.instance = instance;\n"
+           "            this.value = value;\n"
+           "        }\n"
+           "    }\n"
+           "}\n\n";
+}
+
+static void dummy_collect_runtime_values(const std::unordered_set<const Il2CppImage*>& selected_images,
+                                         dummy_runtime_snapshot_context& context) {
+    if (selected_images.empty()) return;
+
+    std::vector<Il2CppObject*> objects;
+    std::unordered_set<uintptr_t> seen_objects;
+    auto add_object = [&](Il2CppObject* object, size_t limit) {
+        if (!object || objects.size() >= limit || !is_valid_pointer(object) ||
+            !is_readable(object, sizeof(Il2CppObject)) || !is_object_alive(object)) return;
+        uintptr_t address = reinterpret_cast<uintptr_t>(object);
+        if (seen_objects.insert(address).second) objects.push_back(object);
+    };
+
+    const auto root_scan_started = std::chrono::steady_clock::now();
+    auto within_root_budget = [&]() {
+        return std::chrono::steady_clock::now() - root_scan_started < std::chrono::milliseconds(80);
+    };
+
+    size_t static_field_reads = 0;
+    size_t static_field_limit = 2500;
+    size_t static_roots_added = 0;
+    size_t static_object_limit = 500;
+    auto is_static_root_name = [](const std::string& raw_name) {
+        std::string name = raw_name;
+        for (char& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return name == "instance" || name == "_instance" || name == "singleton" ||
+               name == "player" || name == "_player" || name == "localplayer" ||
+               name == "local_player" || name == "current" || name == "currentplayer" ||
+               name.find("instance") != std::string::npos || name.find("player") != std::string::npos;
+    };
+
+    for (const Il2CppImage* selected_image : selected_images) {
+        if (!within_root_budget() || static_field_reads >= static_field_limit) break;
+        if (!selected_image || !is_valid_pointer(selected_image) || !is_readable(selected_image, sizeof(Il2CppImage))) continue;
+        try {
+            BNM::Image source(const_cast<Il2CppImage*>(selected_image));
+            auto all_classes = source.GetClasses(true);
+            for (auto& class_ref : all_classes) {
+                if (!within_root_budget() || static_field_reads >= static_field_limit) break;
+                Il2CppClass* owner = class_ref.IsValid() ? class_ref.GetClass() : nullptr;
+                if (!owner || !is_valid_pointer(owner) || !is_readable(owner, sizeof(Il2CppClass)) ||
+                    !owner->static_fields || !is_valid_pointer(owner->static_fields) || !is_readable(owner->static_fields, 1)) continue;
+                try {
+                    Class owner_class(owner);
+                    for (auto& field_ref : owner_class.GetFields(false)) {
+                        if (!within_root_budget() || static_field_reads >= static_field_limit) break;
+                        FieldInfo* field = field_ref.GetInfo();
+                        if (!field || !is_valid_pointer(field) || !is_readable(field, sizeof(FieldInfo)) ||
+                            !field->name || !is_valid_pointer(field->name) || !field->type || !is_valid_pointer(field->type) ||
+                            !is_readable(field->type, sizeof(Il2CppType)) || (field->type->attrs & 0x10u) == 0 || field->offset < 0) continue;
+
+                        std::string field_name = dummy_dll_builder::safe_cstr(field->name);
+                        std::string field_type = type_name(field->type);
+                        if (field_name.empty() || field_type.empty() || field_type == "?") continue;
+                        size_t static_offset = static_cast<size_t>(field->offset);
+                        size_t field_size = dummy_field_storage_size(field->type);
+                        if (!field_size || static_offset > owner->static_fields_size ||
+                            field_size > owner->static_fields_size - static_offset ||
+                            !is_readable(reinterpret_cast<const uint8_t*>(owner->static_fields) + static_offset, field_size)) continue;
+
+                        bool value_ok = false;
+                        std::string raw_value = read_field(field_type, owner_class, nullptr, field_name, nullptr, true, value_ok, field->type);
+                        ++static_field_reads;
+                        if (!value_ok || raw_value.empty()) continue;
+                        context.static_fields[field] = raw_value;
+
+                        bool is_reference_field = field->type->type == IL2CPP_TYPE_CLASS || field->type->type == IL2CPP_TYPE_OBJECT ||
+                                                  (field->type->type == IL2CPP_TYPE_GENERICINST && !bnm_type_is_value_type(field->type));
+                        if (!is_reference_field || !is_static_root_name(field_name) || static_roots_added >= static_object_limit) continue;
+                        uintptr_t address = dummy_snapshot_object_address(raw_value);
+                        if (!address) continue;
+                        Il2CppObject* target = reinterpret_cast<Il2CppObject*>(address);
+                        if (!target || !is_valid_pointer(target) || !is_readable(target, sizeof(Il2CppObject)) || !is_object_alive(target)) continue;
+                        if (!target->klass || !is_valid_pointer(target->klass) || !is_readable(target->klass, sizeof(Il2CppClass)) ||
+                            !selected_images.count(target->klass->image)) continue;
+                        size_t old_size = objects.size();
+                        add_object(target, 5000);
+                        if (objects.size() > old_size) ++static_roots_added;
+                    }
+                } catch (...) {
+                }
+            }
+        } catch (...) {
+        }
+    }
+
+    std::vector<Il2CppObject*> indexed_components;
+    try {
+        std::lock_guard<std::mutex> lock(g_component_index_mutex);
+        double cache_age = now_seconds() - g_component_index_updated;
+        if (g_component_index_updated > 0.0 && cache_age >= 0.0 && cache_age < 8.0) {
+            indexed_components.reserve(std::min<size_t>(2000, g_component_index.size() * 4));
+            for (const auto& entry : g_component_index) {
+                for (Il2CppObject* component : entry.second) {
+                    if (indexed_components.size() >= 2000) break;
+                    indexed_components.push_back(component);
+                }
+                if (indexed_components.size() >= 2000) break;
+            }
+        }
+    } catch (...) {
+    }
+
+    const auto object_scan_started = std::chrono::steady_clock::now();
+    auto within_object_budget = [&]() {
+        return std::chrono::steady_clock::now() - object_scan_started < std::chrono::milliseconds(100);
+    };
+    for (Il2CppObject* component : indexed_components) {
+        if (!within_object_budget()) break;
+        add_object(component, 5000);
+    }
+
+    size_t total_reads = 0;
+    size_t graph_objects_added = 0;
+    for (size_t object_index = 0; object_index < objects.size() && object_index < 5000; ++object_index) {
+        if (!within_object_budget() || context.scanned_objects >= 5000 || total_reads >= 10000) break;
+        Il2CppObject* object = objects[object_index];
+        if (!object || !is_valid_pointer(object) || !is_readable(object, sizeof(Il2CppObject)) || !is_object_alive(object)) continue;
+        Il2CppClass* object_klass = object->klass;
+        if (!object_klass || !is_valid_pointer(object_klass) || !is_readable(object_klass, sizeof(Il2CppClass)) ||
+            !selected_images.count(object_klass->image)) continue;
+        ++context.scanned_objects;
+
+        std::unordered_set<Il2CppClass*> seen_classes;
+        for (Il2CppClass* current = object_klass; current && is_valid_pointer(current) &&
+             is_readable(current, sizeof(Il2CppClass)) && seen_classes.insert(current).second && seen_classes.size() <= 48; ) {
+            const std::string current_name = dummy_dll_builder::safe_cstr(current->name);
+            const std::string current_namespace = dummy_dll_builder::safe_cstr(current->namespaze);
+            if (current_namespace == "UnityEngine" &&
+                (current_name == "Component" || current_name == "MonoBehaviour" || current_name == "Behaviour" || current_name == "Object")) break;
+
+            try {
+                Class owner_class(current);
+                for (auto& field_ref : owner_class.GetFields(false)) {
+                    if (!within_object_budget() || total_reads >= 10000) break;
+                    FieldInfo* field = field_ref.GetInfo();
+                    if (!field || !is_valid_pointer(field) || !is_readable(field, sizeof(FieldInfo)) ||
+                        !field->name || !is_valid_pointer(field->name) || !field->type || !is_valid_pointer(field->type) ||
+                        !is_readable(field->type, sizeof(Il2CppType))) continue;
+                    if (field->type->attrs & 0x10u) continue;
+                    if (field->offset < static_cast<int32_t>(sizeof(Il2CppObject))) continue;
+                    uintptr_t object_address = reinterpret_cast<uintptr_t>(object);
+                    uintptr_t field_offset = static_cast<uintptr_t>(field->offset);
+                    if (object_address > UINTPTR_MAX - field_offset) continue;
+                    size_t readable_field_size = std::min<size_t>(dummy_field_storage_size(field->type), 256);
+                    if (!readable_field_size ||
+                        !is_readable(reinterpret_cast<const void*>(object_address + field_offset), readable_field_size)) continue;
+                    auto found = context.fields.find(field);
+                    if (found != context.fields.end() && found->second.size() >= 3) continue;
+
+                    bool value_ok = false;
+                    std::string field_name = dummy_dll_builder::safe_cstr(field->name);
+                    std::string field_type = type_name(field->type);
+                    if (field_name.empty() || field_type.empty()) continue;
+                    std::string value = read_field(field_type, owner_class, object, field_name, nullptr, false, value_ok, field->type);
+                    ++total_reads;
+                    ++context.scanned_fields;
+                    if (!value_ok || value.empty()) continue;
+                    auto& values = context.fields[field];
+                    if (values.size() < 3) values.push_back({reinterpret_cast<uintptr_t>(object), value});
+
+                    bool reference_field = field->type->type == IL2CPP_TYPE_CLASS || field->type->type == IL2CPP_TYPE_OBJECT ||
+                                           (field->type->type == IL2CPP_TYPE_GENERICINST && !bnm_type_is_value_type(field->type));
+                    if (reference_field && graph_objects_added < 1000 && objects.size() < 5000) {
+                        uintptr_t reference_address = dummy_snapshot_object_address(value);
+                        Il2CppObject* referenced_object = reinterpret_cast<Il2CppObject*>(reference_address);
+                        if (referenced_object && is_valid_pointer(referenced_object) &&
+                            is_readable(referenced_object, sizeof(Il2CppObject)) && is_object_alive(referenced_object) &&
+                            referenced_object->klass && is_valid_pointer(referenced_object->klass) &&
+                            is_readable(referenced_object->klass, sizeof(Il2CppClass)) &&
+                            selected_images.count(referenced_object->klass->image)) {
+                            size_t old_size = objects.size();
+                            add_object(referenced_object, 5000);
+                            if (objects.size() > old_size) ++graph_objects_added;
+                        }
+                    }
+                }
+            } catch (...) {
+            }
+            current = current->parent;
+        }
+    }
+}
+
+static FieldInfo* dummy_find_accessor_field(Il2CppClass* klass, const std::string& property_name, bool want_static) {
+    if (!klass || !is_valid_pointer(klass)) return nullptr;
+    std::string lower_first = property_name;
+    if (!lower_first.empty()) lower_first[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(lower_first[0])));
+    std::vector<std::string> candidates = {
+        property_name,
+        lower_first,
+        "_" + lower_first,
+        "m_" + property_name,
+        "<" + property_name + ">k__BackingField",
+        "<" + lower_first + ">k__BackingField"
+    };
+    std::unordered_set<Il2CppClass*> seen;
+    for (Il2CppClass* current = klass; current && is_valid_pointer(current) &&
+         is_readable(current, sizeof(Il2CppClass)) && seen.insert(current).second && seen.size() <= 48; current = current->parent) {
+        try {
+            Class owner(current);
+            for (auto& field_ref : owner.GetFields(false)) {
+                FieldInfo* field = field_ref.GetInfo();
+                if (!field || !is_valid_pointer(field) || !is_readable(field, sizeof(FieldInfo)) ||
+                    !field->name || !is_valid_pointer(field->name) || !field->type || !is_valid_pointer(field->type)) continue;
+                bool is_static = (field->type->attrs & 0x10u) != 0;
+                if (is_static != want_static) continue;
+                std::string field_name = dummy_dll_builder::safe_cstr(field->name);
+                if (std::find(candidates.begin(), candidates.end(), field_name) != candidates.end()) return field;
+            }
+        } catch (...) {
+        }
+    }
+    return nullptr;
+}
+
+static FieldInfo* dummy_find_auto_backing_field(Il2CppClass* klass, const std::string& property_name, bool want_static) {
+    if (!klass || !is_valid_pointer(klass) || property_name.empty()) return nullptr;
+    const std::string expected_name = "<" + property_name + ">k__BackingField";
+    std::unordered_set<Il2CppClass*> seen;
+    for (Il2CppClass* current = klass; current && is_valid_pointer(current) &&
+         is_readable(current, sizeof(Il2CppClass)) && seen.insert(current).second && seen.size() <= 48; current = current->parent) {
+        try {
+            Class owner(current);
+            for (auto& field_ref : owner.GetFields(false)) {
+                FieldInfo* field = field_ref.GetInfo();
+                if (!field || !is_valid_pointer(field) || !is_readable(field, sizeof(FieldInfo)) ||
+                    !field->name || !is_valid_pointer(field->name) || !field->type ||
+                    !is_valid_pointer(field->type) || !is_readable(field->type, sizeof(Il2CppType))) continue;
+                if (dummy_dll_builder::safe_cstr(field->name) != expected_name) continue;
+                const bool is_static = (field->type->attrs & 0x10u) != 0 && field->offset != -1;
+                if (is_static == want_static) return field;
+            }
+        } catch (...) {
+        }
+    }
+    return nullptr;
+}
+
+static std::vector<uint8_t> dummy_make_tiny_method_body(const std::vector<uint8_t>& il) {
+    if (il.empty() || il.size() > 63) return {};
+    std::vector<uint8_t> body;
+    body.reserve(il.size() + 1);
+    body.push_back(static_cast<uint8_t>((il.size() << 2) | 0x02u));
+    body.insert(body.end(), il.begin(), il.end());
+    return body;
+}
+
+static void dummy_apply_advanced_content(dummy_dll_builder& builder) {
+    if (!builder.advanced_dump) return;
+    const bool has_recovered_methods = !builder.recovered_method_sources.empty();
+    const bool has_runtime_fields = !builder.runtime_field_descriptions.empty();
+    if (!has_recovered_methods && !has_runtime_fields) return;
+    const uint32_t attribute_ctor = builder.ensure_reconstructed_code_attribute_ctor();
+
+    for (const auto& method_row : builder.methods) {
+        const MethodInfo* method = method_row.source;
+        auto source = method ? builder.recovered_method_sources.find(method) : builder.recovered_method_sources.end();
+        if (source != builder.recovered_method_sources.end() && !source->second.empty()) {
+            builder.add_reconstructed_code_attribute((method_row.rid << 5) | 0u, attribute_ctor, source->second);
+        }
+    }
+
+    for (const auto& field_row : builder.fields) {
+        const FieldInfo* field = field_row.source;
+        auto description = field ? builder.runtime_field_descriptions.find(field) : builder.runtime_field_descriptions.end();
+        if (description != builder.runtime_field_descriptions.end() && !description->second.empty()) {
+            builder.add_reconstructed_code_attribute((field_row.rid << 5) | 1u, attribute_ctor, description->second);
+        }
+    }
+
+    for (size_t index = 0; index < builder.methods.size() && index < builder.method_bodies.size(); ++index) {
+        const dummy_method_row& row = builder.methods[index];
+        const MethodInfo* method = row.source;
+        Il2CppClass* owner = row.owner;
+        if (!method || !owner || !is_valid_pointer(method) || !is_readable(method, sizeof(MethodInfo)) ||
+            !is_valid_pointer(owner) || !is_readable(owner, sizeof(Il2CppClass)) || builder.method_bodies[index].empty()) continue;
+        if ((row.flags & 0x0400u) || (row.flags & 0x2000u) || (row.impl_flags & 0x0003u) == 0x0003u ||
+            (row.impl_flags & 0x1000u) || method->is_generic || method->is_inflated) continue;
+
+        const std::string name = dummy_dll_builder::safe_cstr(method->name);
+        const bool is_static = (row.flags & 0x0010u) != 0;
+        FieldInfo* field = nullptr;
+        std::vector<uint8_t> il;
+
+        const Il2CppType* return_type = method->return_type;
+        const bool valid_return_type = return_type && is_valid_pointer(return_type) && is_readable(return_type, sizeof(Il2CppType));
+        if (name.rfind("get_", 0) == 0 && method->parameters_count == 0 && valid_return_type &&
+            return_type->type != IL2CPP_TYPE_VOID) {
+            field = dummy_find_auto_backing_field(owner, name.substr(4), is_static);
+            auto field_rid = field ? builder.field_rids.find(field) : builder.field_rids.end();
+            if (field && field_rid != builder.field_rids.end() &&
+                builder.type_display(field->type) == builder.type_display(return_type)) {
+                if (is_static) {
+                    il.push_back(0x7e);
+                } else {
+                    il.push_back(0x02);
+                    il.push_back(0x7b);
+                }
+                dummy_put_u32(il, 0x04000000u | field_rid->second);
+                il.push_back(0x2a);
+            }
+        } else if (name.rfind("set_", 0) == 0 && method->parameters_count == 1) {
+            const Il2CppType* parameter_type = dummy_dll_builder::safe_parameter_type(method, 0);
+            field = dummy_find_auto_backing_field(owner, name.substr(4), is_static);
+            auto field_rid = field ? builder.field_rids.find(field) : builder.field_rids.end();
+            if (field && field_rid != builder.field_rids.end() && parameter_type &&
+                builder.type_display(field->type) == builder.type_display(parameter_type) &&
+                valid_return_type && return_type->type == IL2CPP_TYPE_VOID) {
+                if (is_static) {
+                    il.push_back(0x02);
+                    il.push_back(0x80);
+                } else {
+                    il.push_back(0x02);
+                    il.push_back(0x03);
+                    il.push_back(0x7d);
+                }
+                dummy_put_u32(il, 0x04000000u | field_rid->second);
+                il.push_back(0x2a);
+            }
+        }
+
+        if (!il.empty()) {
+            std::vector<uint8_t> body = dummy_make_tiny_method_body(il);
+            if (!body.empty()) builder.method_bodies[index] = std::move(body);
+        }
+    }
+
+    std::stable_sort(builder.custom_attributes.begin(), builder.custom_attributes.end(),
+        [](const dummy_custom_attribute_row& left, const dummy_custom_attribute_row& right) {
+            return left.parent < right.parent;
+        });
+}
+
+static void dummy_prepare_advanced_method_sources(dummy_dll_builder& builder) {
+    builder.recovered_method_sources.clear();
+    arm64_analysis_context context;
+    context.method_limit = 64;
+    for (Il2CppClass* klass : builder.classes) {
+        if (!klass || !is_valid_pointer(klass) || !is_readable(klass, sizeof(Il2CppClass)) ||
+            !klass->methods || !is_valid_pointer(klass->methods)) continue;
+        const std::string ns = dummy_dll_builder::safe_cstr(klass->namespaze);
+        const std::string class_name = dummy_dll_builder::safe_cstr(klass->name, "UnknownType");
+        const std::string class_prefix = ns.empty() ? class_name : ns + "." + class_name;
+        for (uint16_t i = 0; i < klass->method_count; ++i) {
+            if (!is_readable(&klass->methods[i], sizeof(MethodInfo*))) break;
+            const MethodInfo* method = klass->methods[i];
+            if (!method || !is_valid_pointer(method) || !is_readable(method, sizeof(MethodInfo)) ||
+                !method->methodPointer || !is_valid_pointer(reinterpret_cast<const void*>(method->methodPointer))) continue;
+            arm64_method_symbol symbol;
+            symbol.qualified_name = class_prefix + "." + dummy_dll_builder::safe_cstr(method->name, "unknown_method");
+            symbol.parameter_count = method->parameters_count;
+            symbol.is_static = (method->flags & 0x10u) != 0;
+            symbol.returns_void = method->return_type && is_valid_pointer(method->return_type) &&
+                                  is_readable(method->return_type, sizeof(Il2CppType)) && method->return_type->type == IL2CPP_TYPE_VOID;
+            context.method_symbols.emplace(reinterpret_cast<uintptr_t>(method->methodPointer), std::move(symbol));
+        }
+    }
+
+    size_t total_bytes = 0;
+    for (Il2CppClass* klass : builder.classes) {
+        if (context.analyzed_methods >= context.method_limit || total_bytes >= 768u * 1024u ||
+            !klass || !is_valid_pointer(klass) || !is_readable(klass, sizeof(Il2CppClass)) ||
+            !klass->methods || !is_valid_pointer(klass->methods)) continue;
+        for (uint16_t i = 0; i < klass->method_count && context.analyzed_methods < context.method_limit; ++i) {
+            if (total_bytes >= 768u * 1024u || !is_readable(&klass->methods[i], sizeof(MethodInfo*))) break;
+            const MethodInfo* method = klass->methods[i];
+            if (!method || !is_valid_pointer(method) || !is_readable(method, sizeof(MethodInfo)) || !method->methodPointer) continue;
+            try {
+                arm64_method_analysis analysis = arm64_analyze_method(klass, method, context);
+                ++context.analyzed_methods;
+                if (!analysis.available) continue;
+                std::string text = "BNMExplorer partial ARM64 reconstruction. This is not original source code.\n";
+                text += "Status: " + analysis.status + "\n";
+                text += "Entry: " + arm64_hex(analysis.entry) + "\n\nPseudo C#:\n";
+                text += analysis.pseudocode;
+                text += "\nARM64 disassembly:\n";
+                text += analysis.disassembly;
+                if (text.size() > 16000) text.resize(16000);
+                total_bytes += text.size();
+                builder.recovered_method_sources.emplace(method, std::move(text));
+            } catch (...) {
+            }
+        }
+    }
+}
+
+static void dummy_prepare_runtime_field_descriptions(dummy_dll_builder& builder,
+                                                      const dummy_runtime_snapshot_context& runtime_values) {
+    builder.runtime_field_descriptions.clear();
+    size_t total_bytes = 0;
+    const size_t max_fields = 256;
+    for (const auto& entry : runtime_values.static_fields) {
+        if (builder.runtime_field_descriptions.size() >= max_fields || total_bytes >= 512u * 1024u) break;
+        const FieldInfo* field = entry.first;
+        if (!field || !is_valid_pointer(field) || !is_readable(field, sizeof(FieldInfo))) continue;
+        std::string text = "BNMExplorer runtime snapshot; this is not the declared/default field value.\n";
+        text += "Source: static field\nType: " + builder.type_display(field->type) + "\nValue: ";
+        text += dummy_snapshot_literal(entry.second, builder.type_display(field->type));
+        if (text.size() > 4000) text.resize(4000);
+        total_bytes += text.size();
+        builder.runtime_field_descriptions.emplace(field, std::move(text));
+    }
+    for (const auto& entry : runtime_values.fields) {
+        if (builder.runtime_field_descriptions.size() >= max_fields || total_bytes >= 512u * 1024u) break;
+        const FieldInfo* field = entry.first;
+        if (!field || !is_valid_pointer(field) || !is_readable(field, sizeof(FieldInfo)) || entry.second.empty()) continue;
+        std::string text = "BNMExplorer runtime snapshot; this is not the declared/default field value.\n";
+        text += "Source: instance field\nType: " + builder.type_display(field->type) + "\nSamples:\n";
+        size_t samples = std::min<size_t>(entry.second.size(), 3);
+        for (size_t i = 0; i < samples; ++i) {
+            char address[32];
+            snprintf(address, sizeof(address), "0x%llX", static_cast<unsigned long long>(entry.second[i].instance));
+            text += "  " + std::string(address) + " => " + dummy_snapshot_literal(entry.second[i].value, builder.type_display(field->type)) + "\n";
+        }
+        if (text.size() > 4000) text.resize(4000);
+        total_bytes += text.size();
+        builder.runtime_field_descriptions.emplace(field, std::move(text));
+    }
+}
+
+static bool dummy_emit_advanced_method_body(std::ostringstream& out, Il2CppClass* klass, const MethodInfo* method,
+                                            dummy_dll_builder& types, const std::string& indent,
+                                            arm64_analysis_context* arm64_context) {
+    if (!klass || !method || !is_valid_pointer(method) || !is_readable(method, sizeof(MethodInfo))) return false;
+    if (arm64_context && arm64_context->analyzed_methods < arm64_context->method_limit && method->methodPointer) {
+        arm64_method_analysis analysis = arm64_analyze_method(klass, method, *arm64_context);
+        if (analysis.available) {
+            char pointer_text[32];
+            snprintf(pointer_text, sizeof(pointer_text), "0x%llX", static_cast<unsigned long long>(analysis.entry));
+            out << indent << "    [global::BNMExplorerDump.arm64_method_analysis_attribute(\"AArch64\", "
+                << dummy_cs_string_literal(analysis.status) << ", " << dummy_cs_string_literal(pointer_text) << ", "
+                << analysis.instruction_count << ", " << analysis.basic_block_count << ", "
+                << dummy_cs_string_literal(analysis.pseudocode) << ", "
+                << dummy_cs_string_literal(analysis.disassembly) << ")]\n";
+            ++arm64_context->analyzed_methods;
+        }
+    }
+    const std::string method_name = dummy_dll_builder::safe_cstr(method->name);
+    const bool is_static = (method->flags & 0x10u) != 0;
+    if (method_name.rfind("get_", 0) == 0 && method->parameters_count == 0) {
+        FieldInfo* field = dummy_find_accessor_field(klass, method_name.substr(4), is_static);
+        if (field && types.type_display(field->type) == types.type_display(method->return_type)) {
+            out << " {\n" << indent << "        return " << (is_static ? dummy_dll_builder::safe_cstr(klass->name) : "this")
+                << "." << dummy_dll_builder::safe_cstr(field->name) << ";\n" << indent << "    }\n";
+            return true;
+        }
+    }
+    if (method_name.rfind("set_", 0) == 0 && method->parameters_count == 1) {
+        FieldInfo* field = dummy_find_accessor_field(klass, method_name.substr(4), is_static);
+        const Il2CppType* parameter_type = dummy_dll_builder::safe_parameter_type(method, 0);
+        if (field && types.type_display(field->type) == types.type_display(parameter_type)) {
+            out << " {\n" << indent << "        " << (is_static ? dummy_dll_builder::safe_cstr(klass->name) : "this")
+                << "." << dummy_dll_builder::safe_cstr(field->name) << " = " << get_param_name(method, 0) << ";\n"
+                << indent << "    }\n";
+            return true;
+        }
+    }
+
+    if (!method->methodPointer || !is_valid_pointer(reinterpret_cast<const void*>(method->methodPointer))) return false;
+    char address[32];
+    snprintf(address, sizeof(address), "0x%llX", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(method->methodPointer)));
+    const std::string return_type = types.type_display(method->return_type);
+    out << " {\n" << indent << "        ";
+    if (return_type != "void") out << "return __native_call<" << return_type << ">(" << address;
+    else out << "__native_call(" << address;
+    if (!is_static) out << ", this";
+    for (uint32_t i = 0; i < method->parameters_count && i < 128; ++i)
+        out << ", " << get_param_name(method, static_cast<int>(i));
+    out << ");\n" << indent << "    }\n";
+    return true;
+}
+
+static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, dummy_dll_builder& types, int depth,
+                                  std::unordered_set<Il2CppClass*>& visited, bool advanced,
+                                  const dummy_runtime_snapshot_context* runtime_values,
+                                  arm64_analysis_context* arm64_context) {
     if (!klass || !is_valid_pointer(klass) || !is_readable(klass, sizeof(Il2CppClass)) || depth > 64 || !visited.insert(klass).second) return;
     std::string class_name = dummy_dll_builder::safe_cstr(klass->name);
     if (class_name.empty()) return;
@@ -1259,13 +2030,41 @@ static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, d
     static auto field_flags_fn = reinterpret_cast<uint32_t(*)(FieldInfo*)>(dlsym(RTLD_DEFAULT, "il2cpp_field_get_flags"));
     for (uint16_t i = 0; i < klass->field_count && klass->fields && is_valid_pointer(klass->fields); ++i) {
         FieldInfo* field = &klass->fields[i];
-        if (!is_valid_pointer(field) || !is_readable(field, sizeof(FieldInfo)) || !field->name || !is_valid_pointer(field->name)) continue;
+        if (!is_valid_pointer(field) || !is_readable(field, sizeof(FieldInfo)) || !field->name || !is_valid_pointer(field->name) ||
+            !field->type || !is_valid_pointer(field->type) || !is_readable(field->type, sizeof(Il2CppType))) continue;
         uint32_t field_flags = field_flags_fn ? field_flags_fn(field) : 0x6u;
+        if (field->type->attrs & 0x10u) field_flags |= 0x10u;
+        bool is_static = (field_flags & 0x10u) != 0;
+        std::string field_name = dummy_dll_builder::safe_cstr(field->name, "unknown_field");
+        std::string field_type_name = type_name(field->type);
+        if (advanced && field_type_name != "?" && runtime_values) {
+            if (is_static) {
+                auto value = runtime_values->static_fields.find(field);
+                if (value != runtime_values->static_fields.end()) {
+                    std::string literal = dummy_snapshot_literal(value->second, field_type_name);
+                    out << indent << "    [global::BNMExplorerDump.runtime_snapshot_attribute(\"static\", \"0x0\", "
+                        << dummy_cs_string_literal(literal) << ")]\n";
+                }
+            } else {
+                auto values = runtime_values->fields.find(field);
+                if (values != runtime_values->fields.end()) {
+                    for (const auto& value : values->second) {
+                        std::string instance_address;
+                        char address[32];
+                        snprintf(address, sizeof(address), "0x%llX", static_cast<unsigned long long>(value.instance));
+                        instance_address = address;
+                        std::string literal = dummy_snapshot_literal(value.value, field_type_name);
+                        out << indent << "    [global::BNMExplorerDump.runtime_snapshot_attribute(\"instance\", "
+                            << dummy_cs_string_literal(instance_address) << ", " << dummy_cs_string_literal(literal) << ")]\n";
+                    }
+                }
+            }
+        }
         out << indent << "    " << dummy_access_name(field_flags) << ' ';
-        if (field_flags & 0x10u) out << "static ";
+        if (is_static) out << "static ";
         if (field_flags & 0x40u) out << "literal ";
         if (field_flags & 0x20u) out << "readonly ";
-        out << types.type_display(field->type) << ' ' << dummy_dll_builder::safe_cstr(field->name, "unknown_field") << ";\n";
+        out << types.type_display(field->type) << ' ' << field_name << ";\n";
     }
     const PropertyInfo* property_array = reinterpret_cast<const PropertyInfo*>(klass->properties);
     for (uint16_t i = 0; i < klass->property_count && property_array && is_valid_pointer(property_array); ++i) {
@@ -1274,7 +2073,35 @@ static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, d
         const MethodInfo* getter = property->get && is_valid_pointer(property->get) && is_readable(property->get, sizeof(MethodInfo)) ? property->get : nullptr;
         const MethodInfo* setter = property->set && is_valid_pointer(property->set) && is_readable(property->set, sizeof(MethodInfo)) ? property->set : nullptr;
         const Il2CppType* property_type = getter ? getter->return_type : (setter && setter->parameters_count ? dummy_dll_builder::safe_parameter_type(setter, setter->parameters_count - 1) : nullptr);
-        out << indent << "    " << types.type_display(property_type) << ' ' << dummy_dll_builder::safe_cstr(property->name, "unknown_property") << " {";
+        std::string property_name = dummy_dll_builder::safe_cstr(property->name, "unknown_property");
+        bool property_static = getter ? (getter->flags & 0x10u) != 0 : (setter && (setter->flags & 0x10u) != 0);
+        if (advanced && property_type && runtime_values) {
+            FieldInfo* backing_field = dummy_find_accessor_field(klass, property_name, property_static);
+            if (backing_field && types.type_display(backing_field->type) == types.type_display(property_type)) {
+                std::string backing_name = dummy_dll_builder::safe_cstr(backing_field->name);
+                std::string backing_type = type_name(backing_field->type);
+                if (property_static) {
+                    auto value = runtime_values->static_fields.find(backing_field);
+                    if (value != runtime_values->static_fields.end() && !backing_name.empty() && !backing_type.empty()) {
+                        std::string literal = dummy_snapshot_literal(value->second, backing_type);
+                        out << indent << "    [global::BNMExplorerDump.runtime_snapshot_attribute(\"static\", \"0x0\", "
+                            << dummy_cs_string_literal(literal) << ")]\n";
+                    }
+                } else if (!property_static) {
+                    auto values = runtime_values->fields.find(backing_field);
+                    if (values != runtime_values->fields.end()) {
+                        for (const auto& value : values->second) {
+                            char address[32];
+                            snprintf(address, sizeof(address), "0x%llX", static_cast<unsigned long long>(value.instance));
+                            std::string literal = dummy_snapshot_literal(value.value, backing_type);
+                            out << indent << "    [global::BNMExplorerDump.runtime_snapshot_attribute(\"instance\", "
+                                << dummy_cs_string_literal(address) << ", " << dummy_cs_string_literal(literal) << ")]\n";
+                        }
+                    }
+                }
+            }
+        }
+        out << indent << "    " << types.type_display(property_type) << ' ' << property_name << " {";
         if (getter) out << " get;";
         if (setter) out << " set;";
         out << " }\n";
@@ -1309,7 +2136,12 @@ static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, d
             if (p) out << ", ";
             out << types.type_display(dummy_dll_builder::safe_parameter_type(method, p)) << ' ' << get_param_name(method, static_cast<int>(p));
         }
-        out << ");\n";
+        if (advanced && !(method_flags & 0x400u)) {
+            out << ")";
+            if (!dummy_emit_advanced_method_body(out, klass, method, types, indent, arm64_context)) out << ";\n";
+        } else {
+            out << ");\n";
+        }
     }
     const Il2CppClass* const* nested_array = reinterpret_cast<const Il2CppClass* const*>(klass->nestedTypes);
     if (klass->nested_type_count && nested_array && is_valid_pointer(nested_array)) {
@@ -1317,25 +2149,53 @@ static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, d
             if (!is_readable(&nested_array[i], sizeof(Il2CppClass*))) continue;
             Il2CppClass* nested = const_cast<Il2CppClass*>(nested_array[i]);
             if (!nested || !is_valid_pointer(nested)) continue;
-            dummy_dump_class_body(out, nested, types, depth + 1, visited);
+            dummy_dump_class_body(out, nested, types, depth + 1, visited, advanced, runtime_values, arm64_context);
         }
     }
     out << indent << "}\n";
 }
 
-static std::string dummy_build_dump_cs(Il2CppImage* image) {
+static std::string dummy_build_dump_cs(Il2CppImage* image, bool advanced = false, const dummy_runtime_snapshot_context* runtime_values = nullptr) {
     std::ostringstream out;
     try {
         BNM::Image source(image);
         auto all_classes = source.GetClasses(true);
         dummy_dll_builder types;
+        arm64_analysis_context arm64_context;
+        arm64_context.method_limit = 32;
+        if (advanced) {
+            for (auto& item : all_classes) {
+                Il2CppClass* symbol_class = item.IsValid() ? item.GetClass() : nullptr;
+                if (!symbol_class || !is_valid_pointer(symbol_class) || !is_readable(symbol_class, sizeof(Il2CppClass)) ||
+                    !symbol_class->name || !is_valid_pointer(symbol_class->name) || !symbol_class->methods ||
+                    !is_valid_pointer(symbol_class->methods)) continue;
+                std::string namespace_name = dummy_dll_builder::safe_cstr(symbol_class->namespaze);
+                std::string type_name_value = dummy_dll_builder::safe_cstr(symbol_class->name);
+                if (type_name_value.empty()) continue;
+                std::string type_prefix = namespace_name.empty() ? type_name_value : namespace_name + "." + type_name_value;
+                for (uint16_t method_index = 0; method_index < symbol_class->method_count; ++method_index) {
+                    if (!is_readable(&symbol_class->methods[method_index], sizeof(MethodInfo*))) break;
+                    const MethodInfo* symbol_method = symbol_class->methods[method_index];
+                    if (!symbol_method || !is_valid_pointer(symbol_method) || !is_readable(symbol_method, sizeof(MethodInfo)) ||
+                        !symbol_method->methodPointer || !is_valid_pointer(reinterpret_cast<const void*>(symbol_method->methodPointer)) ||
+                        !symbol_method->name || !is_valid_pointer(symbol_method->name)) continue;
+                    uintptr_t method_address = arm64_canonical_address(reinterpret_cast<uintptr_t>(symbol_method->methodPointer));
+                    arm64_method_symbol symbol;
+                    symbol.qualified_name = type_prefix + "." + dummy_dll_builder::safe_cstr(symbol_method->name);
+                    symbol.parameter_count = symbol_method->parameters_count;
+                    symbol.is_static = (symbol_method->flags & 0x10u) != 0;
+                    symbol.returns_void = type_name(symbol_method->return_type) == "void";
+                    arm64_context.method_symbols.emplace(method_address, std::move(symbol));
+                }
+            }
+        }
         std::unordered_set<Il2CppClass*> visited;
         for (auto& item : all_classes) {
             Il2CppClass* klass = item.IsValid() ? item.GetClass() : nullptr;
             if (!klass || !is_valid_pointer(klass) || !is_readable(klass, sizeof(Il2CppClass)) || !klass->name || !is_valid_pointer(klass->name) || klass->declaringType) continue;
             std::string ns = dummy_dll_builder::safe_cstr(klass->namespaze);
             if (!ns.empty()) out << "namespace " << ns << "\n{\n";
-            dummy_dump_class_body(out, klass, types, ns.empty() ? 0 : 1, visited);
+            dummy_dump_class_body(out, klass, types, ns.empty() ? 0 : 1, visited, advanced, runtime_values, advanced ? &arm64_context : nullptr);
             if (!ns.empty()) out << "}\n";
         }
     } catch (...) {

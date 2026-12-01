@@ -80,8 +80,8 @@ namespace {
         return nullptr;
     }
 
-    static bool validate_runtime_name_map(int unity_header_version, std::vector<std::string>& missing_names) {
-        static constexpr const char* required_names[] = {
+    static void collect_runtime_name_map_gaps(int unity_header_version, std::vector<std::string>& missing_names) {
+        static constexpr const char* expected_names[] = {
                 "il2cpp_init",
                 "il2cpp_class_from_il2cpp_type",
                 "il2cpp_array_new_specific",
@@ -126,7 +126,7 @@ namespace {
         };
 
         missing_names.clear();
-        for (const char* name : required_names) {
+        for (const char* name : expected_names) {
             std::string runtime_name;
             if (!il2cpp_autodetect::find_runtime_name(name, runtime_name)) missing_names.emplace_back(name);
         }
@@ -137,8 +137,6 @@ namespace {
                 missing_names.emplace_back("il2cpp_domain_assembly_open");
             }
         }
-
-        return missing_names.empty();
     }
 
     static void log_scan_result(const il2cpp_autodetect::runtime_fingerprint& result) {
@@ -234,23 +232,21 @@ namespace {
         } while (std::chrono::steady_clock::now() < scan_deadline);
 
         log_scan_result(last_result);
-        if (!map_ready) {
-            LOGE("BNM adapter initialization was skipped: the runtime name map is unresolved. The game uses renamed IL2CPP exports, so the canonical-name fallback is unsafe.");
-            return;
-        }
-
         std::vector<std::string> missing_names;
-        if (!validate_runtime_name_map(unity_header_version, missing_names)) {
+        collect_runtime_name_map_gaps(unity_header_version, missing_names);
+        if (!map_ready) {
+            LOGW("No renamed IL2CPP name map was recovered from libunity.so; continuing with exact ELF exports from libil2cpp.so. BNM will still validate required entry points before installing hooks.");
+        } else if (!missing_names.empty()) {
             std::ostringstream missing;
             for (std::size_t index = 0; index < missing_names.size(); ++index) {
                 if (index) missing << ", ";
                 missing << missing_names[index];
             }
-            LOGE("BNM adapter initialization was skipped: the resolved map is missing required BNM APIs: %s", missing.str().c_str());
-            return;
+            LOGW("Runtime name map does not reference %zu BNM APIs (%s); the method finder will try exact ELF exports from libil2cpp.so before failing.",
+                 missing_names.size(), missing.str().c_str());
         }
 
-        LOGI("Runtime name map is ready and contains the required BNM APIs; installing the BNM MethodFinder.");
+        LOGI("Installing the BNM MethodFinder with renamed-symbol mapping and exact ELF-export fallbacks.");
         JNIEnv* env = nullptr;
         const jint attach_result = vm ? vm->AttachCurrentThread(&env, nullptr) : JNI_ERR;
         if (attach_result != JNI_OK || !env) {
