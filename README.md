@@ -72,6 +72,16 @@ http://<DEVICE_IP>:8080
 > [!TIP]
 > On VR (standalone headset), just open `https://127.0.0.1:8080` in the headset's browser.
 
+## Support
+
+If this project helped you, you can support the author.
+
+| Platform  | Link | Address |
+|-----------|------|---------|
+| Solana    | [![SOL](https://img.shields.io/badge/Solana-Donate-9945FF?style=for-the-badge&logo=solana&logoColor=white)](solana:8Nkp3V4p4meuyx1VRyjhVQnx2A7kSat4qy3MKRu8n1ym) | [8Nkp3V4p4meuyx1VRyjhVQnx2A7kSat4qy3MKRu8n1ym](solana:8Nkp3V4p4meuyx1VRyjhVQnx2A7kSat4qy3MKRu8n1ym) |
+| Ethereum  | [![ETH](https://img.shields.io/badge/Ethereum-Donate-blue?style=for-the-badge&logo=ethereum)](ethereum:0x41D43B7A5b9Fb3cBb548476bD670d4Fb801c611A) | [0x41D43B7A5b9Fb3cBb548476bD670d4Fb801c611A](ethereum:0x41D43B7A5b9Fb3cBb548476bD670d4Fb801c611A) |
+| Litecoin  | [![LTC](https://img.shields.io/badge/Litecoin-Donate-lightgrey?style=for-the-badge&logo=litecoin)](litecoin:ltc1q4cdf02pgq2lx64jp5dsk922jnzdlvt780rqms3) | [ltc1q4cdf02pgq2lx64jp5dsk922jnzdlvt780rqms3](litecoin:ltc1q4cdf02pgq2lx64jp5dsk922jnzdlvt780rqms3) |
+
 ## License
 
 BNM Explorer is licensed under the [LICENSE](LICENSE) file in this repository.
