@@ -32,7 +32,6 @@
 #include <cstddef>
 #include <cctype>
 #include <array>
-#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <utility>
@@ -1360,19 +1359,18 @@ namespace BNM_APP_NAMESPACE {
     }
 
     static std::mutex g_scene_cache_mutex;
-    static std::shared_ptr<const std::string> g_scene_cache;
+    static std::string g_scene_cache;
     static double g_scene_cache_updated = 0.0;
-    static constexpr double g_scene_cache_ttl_seconds = 20.0;
 
     static void invalidate_scene_cache() {
         std::lock_guard<std::mutex> lock(g_scene_cache_mutex);
-        g_scene_cache.reset();
+        g_scene_cache.clear();
         g_scene_cache_updated = 0.0;
     }
 
     static std::mutex g_scene_registry_mutex;
     static std::unordered_set<uintptr_t> g_scene_registry;
-    static bool g_scene_registry_ready = false;
+    static bool g_scene_registry_ready = true;
 
     static void scene_registry_invalidate() {
         std::lock_guard<std::mutex> lock(g_scene_registry_mutex);
@@ -1391,318 +1389,164 @@ namespace BNM_APP_NAMESPACE {
         return g_scene_registry_ready;
     }
 
-    static bool scene_registry_contains(uintptr_t address) {
-        std::lock_guard<std::mutex> lock(g_scene_registry_mutex);
-        return g_scene_registry_ready && g_scene_registry.find(address) != g_scene_registry.end();
-    }
-
     static bool is_protected_unity_object(int scene_handle, int hide_flags) {
         return scene_handle == 0 || (hide_flags & (4 | 16 | 32)) != 0;
     }
 
-    struct scene_scan_pending {
-        BNM::UnityEngine::GameObject* object = nullptr;
-        uintptr_t parent = 0;
-        BNM::UnityEngine::Transform* transform = nullptr;
-        int child_count = 0;
-        int next_child = 0;
-        bool initialized = false;
-    };
-
-    struct scene_scan_entry {
-        uintptr_t address = 0;
-        uintptr_t parent = 0;
-        std::string name;
-        bool active = false;
-        bool hidden = false;
-    };
-
-    struct scene_scan_job {
-        std::mutex mutex;
-        std::condition_variable cv;
-        std::once_flag finalize_once;
-        bool initialized = false;
-        bool done = false;
-        bool truncated = false;
-        std::string error;
-        std::shared_ptr<const std::string> result;
-        double started_at = 0.0;
-        std::vector<scene_scan_pending> pending;
-        size_t cursor = 0;
-        std::vector<scene_scan_entry> entries;
-        std::unordered_set<uintptr_t> queued;
-    };
-
-    static std::mutex g_scene_scan_mutex;
-    static std::shared_ptr<scene_scan_job> g_scene_scan_job;
-    static constexpr size_t g_scene_scan_max_objects = 250000;
-    static constexpr size_t g_scene_scan_batch_objects = 384;
-    static constexpr int64_t g_scene_scan_budget_us = 2200;
-    static constexpr int64_t g_scene_scan_min_interval_us = 16000;
-    static std::atomic<int64_t> g_scene_scan_last_slice_us{0};
-
-    static void scene_scan_complete(const std::shared_ptr<scene_scan_job>& job, const char* error = nullptr) {
-        {
-            std::lock_guard<std::mutex> lock(job->mutex);
-            if (error && job->error.empty()) job->error = error;
-            job->done = true;
-        }
-        job->cv.notify_all();
-    }
-
-    static bool scene_scan_step(const std::shared_ptr<scene_scan_job>& job) {
-        try {
-            auto scan_now_us = std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count();
-            int64_t previous_slice_us = g_scene_scan_last_slice_us.load(std::memory_order_relaxed);
-            if (previous_slice_us != 0 && scan_now_us - previous_slice_us < g_scene_scan_min_interval_us)
-                return false;
-            if (!g_scene_scan_last_slice_us.compare_exchange_strong(
-                    previous_slice_us, scan_now_us, std::memory_order_relaxed, std::memory_order_relaxed))
-                return false;
-
-            attach_thread();
-            if (!job->initialized) {
-                int scene_count = BNM::UnityEngine::SceneManagement::SceneManager::GetSceneCount();
-                if (scene_count < 0) scene_count = 0;
-                if (scene_count > 512) {
-                    scene_count = 512;
-                    job->truncated = true;
-                }
-                size_t root_count = 0;
-                for (int scene_index = 0; scene_index < scene_count; ++scene_index) {
-                    auto scene = BNM::UnityEngine::SceneManagement::SceneManager::GetSceneAt(scene_index);
-                    if (!scene.IsValid()) continue;
-                    auto* roots = scene.GetRootGameObjects();
-                    if (!roots || !is_valid_pointer(roots) || roots->capacity == 0) continue;
-                    size_t remaining = g_scene_scan_max_objects - job->pending.size();
-                    size_t root_limit = std::min((size_t)roots->capacity, remaining);
-                    if (root_limit < (size_t)roots->capacity) job->truncated = true;
-                    for (size_t root_index = 0; root_index < root_limit; ++root_index) {
-                        auto root_entry = roots->At(root_index);
-                        BNM::UnityEngine::GameObject* root = root_entry;
-                        if (!root || !is_valid_pointer(root)) continue;
-                        uintptr_t address = (uintptr_t)root;
-                        if (!job->queued.insert(address).second) continue;
-                        job->pending.push_back({root, 0, nullptr, 0, 0, false});
-                        ++root_count;
-                        if (job->pending.size() >= g_scene_scan_max_objects) {
-                            job->truncated = true;
-                            break;
-                        }
-                    }
-                    if (job->pending.size() >= g_scene_scan_max_objects) break;
-                }
-
-                job->initialized = true;
-                job->started_at = now_seconds();
-                LOGI("[Scene] Root scan started scenes=%d roots=%zu", scene_count, root_count);
-            }
-
-            auto slice_started = std::chrono::steady_clock::now();
-            size_t processed = 0;
-            auto slice_expired = [&]() {
-                return std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() - slice_started).count() >= g_scene_scan_budget_us;
-            };
-
-            while (job->cursor < job->pending.size() &&
-                   processed < g_scene_scan_batch_objects &&
-                   !slice_expired()) {
-                const size_t current_index = job->cursor;
-                if (!job->pending[current_index].initialized) {
-                    job->pending[current_index].initialized = true;
-                    ++processed;
-
-                    auto* go = job->pending[current_index].object;
-                    if (!go || !is_valid_pointer(go) || !go->IsValid()) {
-                        if (go) job->queued.erase((uintptr_t)go);
-                        ++job->cursor;
-                        continue;
-                    }
-
-                    uintptr_t address = (uintptr_t)go;
-                    scene_scan_entry entry;
-                    entry.address = address;
-                    entry.parent = job->pending[current_index].parent;
-                    entry.name = "Unknown";
-                    entry.active = false;
-                    entry.hidden = false;
-
-                    try {
-                        auto* mono_name = go->GetName();
-                        if (mono_name && is_valid_pointer(mono_name)) entry.name = mono_name->str();
-                        entry.active = go->GetActiveSelf();
-                        entry.hidden = static_cast<int>(go->GetHideFlags()) != 0;
-                    } catch (...) {
-                    }
-                    job->entries.push_back(std::move(entry));
-
-                    BNM::UnityEngine::Transform* transform = nullptr;
-                    try {
-                        transform = go->GetTransform();
-                    } catch (...) {
-                        transform = nullptr;
-                    }
-                    if (transform && is_valid_pointer(transform) && transform->IsValid()) {
-                        int child_count = 0;
-                        try { child_count = transform->GetChildCount(); } catch (...) { child_count = 0; }
-                        if (child_count > 0) {
-                            if ((size_t)child_count > g_scene_scan_max_objects) {
-                                child_count = (int)g_scene_scan_max_objects;
-                                job->truncated = true;
-                            }
-                            job->pending[current_index].transform = transform;
-                            job->pending[current_index].child_count = child_count;
-                        }
-                    }
-                }
-
-                while (job->pending[current_index].next_child < job->pending[current_index].child_count &&
-                       processed < g_scene_scan_batch_objects &&
-                       !slice_expired()) {
-                    auto* transform = job->pending[current_index].transform;
-                    int child_index = job->pending[current_index].next_child++;
-                    ++processed;
-                    if (!transform || !is_valid_pointer(transform) || !transform->IsValid()) continue;
-
-                    BNM::UnityEngine::Transform* child_transform = nullptr;
-                    BNM::UnityEngine::GameObject* child_object = nullptr;
-                    try {
-                        child_transform = transform->GetChild(child_index);
-                        if (child_transform && is_valid_pointer(child_transform) && child_transform->IsValid())
-                            child_object = child_transform->GetGameObject();
-                    } catch (...) {
-                        child_object = nullptr;
-                    }
-                    if (!child_object || !is_valid_pointer(child_object) || !child_object->IsValid()) continue;
-
-                    uintptr_t child_address = (uintptr_t)child_object;
-                    if (job->queued.find(child_address) != job->queued.end()) continue;
-                    if (job->pending.size() >= g_scene_scan_max_objects) {
-                        job->truncated = true;
-                        job->pending[current_index].next_child = job->pending[current_index].child_count;
-                        break;
-                    }
-                    if (job->queued.insert(child_address).second)
-                        job->pending.push_back({child_object, (uintptr_t)job->pending[current_index].object, nullptr, 0, 0, false});
-                }
-
-                if (job->pending[current_index].next_child >= job->pending[current_index].child_count)
-                    ++job->cursor;
-            }
-
-            if (job->cursor >= job->pending.size()) {
-                double elapsed = now_seconds() - job->started_at;
-                LOGI("[Scene] Root scan complete objects=%zu queued=%zu truncated=%d elapsed=%.3fs",
-                     job->entries.size(), job->pending.size(), job->truncated ? 1 : 0, elapsed);
-                scene_scan_complete(job);
-                return true;
-            }
-            return false;
-        } catch (const std::exception& e) {
-            LOGE("[Scene] Incremental scan failed: %s", e.what());
-            scene_scan_complete(job, "scene scan failed");
-            return true;
-        } catch (...) {
-            LOGE("[Scene] Incremental scan failed with unknown exception");
-            scene_scan_complete(job, "scene scan failed");
-            return true;
-        }
-    }
-
-    static std::string scene_entries_json(const std::shared_ptr<scene_scan_job>& job) {
-        std::string json;
-        json.reserve(job->entries.size() * 112 + 2);
-        json.push_back('[');
-        bool first = true;
-        char address_buffer[2 * sizeof(uintptr_t) + 1];
-        for (const auto& entry : job->entries) {
-            if (!first) json.push_back(',');
-            first = false;
-            snprintf(address_buffer, sizeof(address_buffer), "%zx", (size_t)entry.address);
-            json += "{\"addr\":\"";
-            json += address_buffer;
-            json += "\",\"name\":\"";
-            json += js_esc(entry.name.c_str());
-            json += "\",\"active\":";
-            json += entry.active ? "true" : "false";
-            json += ",\"parent\":\"";
-            snprintf(address_buffer, sizeof(address_buffer), "%zx", (size_t)entry.parent);
-            json += address_buffer;
-            json += "\",\"hidden\":";
-            json += entry.hidden ? "true" : "false";
-            json.push_back('}');
-        }
-        json.push_back(']');
-        return json;
-    }
-
-    static std::string scene_json(bool force_refresh = false) {
-        std::shared_ptr<const std::string> cached;
+    static std::string scene_json() {
+        attach_thread();
         {
             std::lock_guard<std::mutex> lock(g_scene_cache_mutex);
-            if (!force_refresh && g_scene_cache && now_seconds() - g_scene_cache_updated < g_scene_cache_ttl_seconds)
-                cached = g_scene_cache;
+            if (!g_scene_cache.empty() && now_seconds() - g_scene_cache_updated < 0.75) {
+                LOGD("[Scene] Cache hit bytes=%zu age=%.3f", g_scene_cache.size(), now_seconds() - g_scene_cache_updated);
+                return g_scene_cache;
+            }
         }
-        if (cached) return *cached;
 
-        std::shared_ptr<scene_scan_job> job;
-        bool launch = false;
-        {
-            std::lock_guard<std::mutex> lock(g_scene_scan_mutex);
-            if (g_scene_scan_job) {
-                job = g_scene_scan_job;
-            } else {
-                job = std::make_shared<scene_scan_job>();
+        Il2CppObject* game_object_type = sys_type_of("UnityEngine.GameObject, UnityEngine.CoreModule");
+        if (!game_object_type) game_object_type = sys_type_of("UnityEngine.GameObject, UnityEngine");
+        if (!game_object_type) game_object_type = sys_type_of("UnityEngine.GameObject");
+        if (!game_object_type) {
+            LOGE("[Scene] Could not resolve System.Type for UnityEngine.GameObject");
+            return "[]";
+        }
+
+        MethodBase resources_find_all = find_resources_objects_all_method();
+        Array<Il2CppObject*>* all_objects = nullptr;
+        if (resources_find_all.IsValid() && method_has_pointer(resources_find_all)) {
+            try {
+                all_objects = Method<Array<Il2CppObject*>*>(resources_find_all)(game_object_type);
+                LOGD("[Scene] Resources.FindObjectsOfTypeAll array=%p count=%zu",
+                     all_objects, all_objects && is_valid_pointer(all_objects) ? (size_t)all_objects->capacity : 0);
+            } catch(...) {
+                LOGE("[Scene] Resources.FindObjectsOfTypeAll invocation failed");
+                all_objects = nullptr;
+            }
+        } else {
+            LOGW("[Scene] Resources.FindObjectsOfTypeAll(Type) not resolved");
+        }
+
+        bool using_resources = all_objects && is_valid_pointer(all_objects) &&
+                               all_objects->capacity > 0 && all_objects->capacity < 250000;
+        if (!using_resources) {
+            LOGW("[Scene] Resources.FindObjectsOfTypeAll unavailable or empty; falling back to Object.FindObjectsOfType");
+        }
+        if (!using_resources) {
+            all_objects = nullptr;
+            MethodBase find_inactive = find_objs_method_inactive();
+            if (!find_inactive.IsValid() || !method_has_pointer(find_inactive)) find_inactive = find_objs_method();
+            if (find_inactive.IsValid() && method_has_pointer(find_inactive)) {
                 try {
-                    job->pending.reserve(65536);
-                    job->entries.reserve(65536);
-                    job->queued.reserve(65536);
-                } catch (...) {
-                    return "{\"error\":\"scene scan allocation failed\"}";
+                    auto* info = find_inactive.GetInfo();
+                    if (info && info->parameters_count == 2)
+                        all_objects = Method<Array<Il2CppObject*>*>(find_inactive)(game_object_type, true);
+                    else
+                        all_objects = Method<Array<Il2CppObject*>*>(find_inactive)(game_object_type);
+                } catch(...) {
+                    LOGE("[Scene] FindObjectsOfType fallback invocation failed");
+                    all_objects = nullptr;
                 }
-                g_scene_scan_job = job;
-                launch = true;
             }
         }
 
-        if (launch) mt_post([job]() { return scene_scan_step(job); }, true);
+        Method<BNM::Structures::Mono::String*> get_name(Class("UnityEngine", "Object").GetMethod("get_name", 0));
+        Method<bool> get_active(Class("UnityEngine", "GameObject").GetMethod("get_activeSelf", 0));
+        Method<Il2CppObject*> get_transform(Class("UnityEngine", "GameObject").GetMethod("get_transform", 0));
+        Method<Il2CppObject*> get_parent(Class("UnityEngine", "Transform").GetMethod("get_parent", 0));
+        Method<Il2CppObject*> get_game_object(Class("UnityEngine", "Component").GetMethod("get_gameObject", 0));
+        Method<BNM::UnityEngine::SceneManagement::Scene> get_scene(Class("UnityEngine", "GameObject").GetMethod("get_scene", 0));
+        Method<int> get_hide_flags(Class("UnityEngine", "Object").GetMethod("get_hideFlags", 0));
 
-        {
-            std::unique_lock<std::mutex> lock(job->mutex);
-            if (!job->cv.wait_for(lock, std::chrono::seconds(30), [&]() { return job->done; })) {
-                std::shared_ptr<const std::string> fallback;
-                {
-                    std::lock_guard<std::mutex> cache_lock(g_scene_cache_mutex);
-                    fallback = g_scene_cache;
+        std::ostringstream json;
+        json << "[";
+        size_t emitted = 0;
+        size_t excluded = 0;
+        size_t hidden_without_scene = 0;
+        std::unordered_set<uintptr_t> fresh_registry;
+        try {
+            if (all_objects && is_valid_pointer(all_objects) && all_objects->capacity > 0 && all_objects->capacity < 250000) {
+                bool first = true;
+                for (size_t i = 0; i < (size_t)all_objects->capacity; ++i) {
+                    Il2CppObject* go = all_objects->m_Items[i];
+                    if (!go || !is_valid_pointer(go) || !go->klass || !is_valid_pointer(go->klass)) continue;
+                    if (!il2cpp_class_has_base(go->klass, "UnityEngine", "GameObject")) continue;
+                    if (!reinterpret_cast<BNM::UnityEngine::Object*>(go)->IsValid()) continue;
+
+                    bool scene_valid = false;
+                    int hide_flags = 0;
+                    if (method_has_pointer(get_scene)) {
+                        try {
+                            auto scene = get_scene[go]();
+                            scene_valid = scene.m_Handle != 0;
+                        } catch(...) {}
+                    }
+                    if (method_has_pointer(get_hide_flags)) {
+                        try { hide_flags = get_hide_flags[go](); } catch(...) {}
+                    }
+                    bool hidden_runtime_object = hide_flags != 0;
+                    std::string name = "Unknown";
+                    bool active = false;
+                    if (method_has_pointer(get_name)) {
+                        auto* value = get_name[go]();
+                        if (value && is_valid_pointer(value)) name = value->str();
+                    }
+                    if (method_has_pointer(get_active)) active = get_active[go]();
+
+                    bool diagnostic_name = name.find("BloodMoon") != std::string::npos ||
+                                           name.find("Bloodmoon") != std::string::npos ||
+                                           name.find("Beam") != std::string::npos ||
+                                           name.find("OfflineVRRig") != std::string::npos;
+                    if (diagnostic_name) {
+                        LOGD("[Scene] Target name=%s addr=%p sceneValid=%d hideFlags=0x%X activeSelf=%d",
+                             name.c_str(), go, scene_valid ? 1 : 0, hide_flags, active ? 1 : 0);
+                    }
+                    if (!scene_valid && !hidden_runtime_object) {
+                        if (diagnostic_name)
+                            LOGW("[Scene] Target excluded from tree name=%s addr=%p sceneValid=0 hideFlags=0x%X",
+                                 name.c_str(), go, hide_flags);
+                        ++excluded;
+                        continue;
+                    }
+                    if (!scene_valid) ++hidden_without_scene;
+
+                    uintptr_t parent_addr = 0;
+                    if (method_has_pointer(get_transform) && method_has_pointer(get_parent) && method_has_pointer(get_game_object)) {
+                        Il2CppObject* transform = get_transform[go]();
+                        if (transform && is_valid_pointer(transform)) {
+                            Il2CppObject* parent_transform = get_parent[transform]();
+                            if (parent_transform && is_valid_pointer(parent_transform)) {
+                                Il2CppObject* parent_go = get_game_object[parent_transform]();
+                                if (parent_go && is_valid_pointer(parent_go)) parent_addr = (uintptr_t)parent_go;
+                            }
+                        }
+                    }
+
+                    fresh_registry.insert((uintptr_t)go);
+                    if (!first) json << ",";
+                    first = false;
+                    json << "{\"addr\":\"" << std::hex << (uintptr_t)go
+                         << "\",\"name\":\"" << js_esc(name)
+                         << "\",\"active\":" << (active ? "true" : "false")
+                         << ",\"parent\":\"" << std::hex << parent_addr
+                         << "\",\"hidden\":" << (!scene_valid ? "true" : "false") << "}";
+                    ++emitted;
                 }
-                if (fallback) return *fallback;
-                return "{\"error\":\"scene scan timeout\"}";
             }
-            if (!job->error.empty()) {
-                std::lock_guard<std::mutex> scan_lock(g_scene_scan_mutex);
-                if (g_scene_scan_job == job) g_scene_scan_job.reset();
-                return std::string("{\"error\":\"") + js_esc(job->error.c_str()) + "\"}";
-            }
+        } catch(...) {
+            LOGE("[Scene] Failed while serializing GameObjects");
         }
-
-        std::call_once(job->finalize_once, [job]() {
-            job->result = std::make_shared<const std::string>(scene_entries_json(job));
-            scene_registry_publish(std::move(job->queued));
-            {
-                std::lock_guard<std::mutex> lock(g_scene_cache_mutex);
-                g_scene_cache = job->result;
-                g_scene_cache_updated = now_seconds();
-            }
-            LOGD("[Scene] Snapshot published objects=%zu bytes=%zu", job->entries.size(), job->result->size());
-        });
-
+        json << "]";
+        std::string result = json.str();
+        scene_registry_publish(std::move(fresh_registry));
         {
-            std::lock_guard<std::mutex> lock(g_scene_scan_mutex);
-            if (g_scene_scan_job == job) g_scene_scan_job.reset();
+            std::lock_guard<std::mutex> lock(g_scene_cache_mutex);
+            g_scene_cache = result;
+            g_scene_cache_updated = now_seconds();
         }
-        return job->result ? *job->result : std::string("{\"error\":\"scene snapshot unavailable\"}");
+        LOGD("[Scene] Enumeration source=%s total=%zu emitted=%zu hiddenNoScene=%zu excluded=%zu bytes=%zu",
+             using_resources ? "Resources.FindObjectsOfTypeAll" : "FindObjectsOfType",
+             all_objects ? (size_t)all_objects->capacity : 0, emitted, hidden_without_scene, excluded, result.size());
+        return result;
     }
 
     static std::string read_field_raw(const std::string& ft, Class& cls, Il2CppObject* inst, const std::string& name, MethodBase* getter, bool is_static, bool& ok, const Il2CppType* tp = nullptr) {
@@ -2534,14 +2378,14 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Get("/api/scene",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/scene",[](const httplib::Request&, httplib::Response& res) {
             if (!mt_on_main_thread() && !mt_install()) {
                 res.status = 503;
                 res.set_content("{\"error\":\"main thread dispatcher unavailable\"}", "application/json");
                 return;
             }
-            bool force_refresh = req.has_param("refresh") && req.get_param_value("refresh") == "1";
-            std::string out = scene_json(force_refresh);
+            std::string out;
+            if (!mt_call_string([]() { return scene_json(); }, out, 10000)) out = "{\"error\":\"timeout\"}";
             res.set_content(out, "application/json");
         });
 
@@ -2814,6 +2658,7 @@ namespace BNM_APP_NAMESPACE {
                     Method<bool> get_active_self(game_object_cls.GetMethod("get_activeSelf", 0));
                     Method<bool> get_active_hierarchy(game_object_cls.GetMethod("get_activeInHierarchy", 0));
                     Method<int> get_flags(object_cls.GetMethod("get_hideFlags", 0));
+                    Method<BNM::UnityEngine::SceneManagement::Scene> get_scene(game_object_cls.GetMethod("get_scene", 0));
                     Method<Il2CppObject*> get_transform(game_object_cls.GetMethod("get_transform", 0));
                     Method<Il2CppObject*> get_parent(transform_cls.GetMethod("get_parent", 0));
                     if (method_has_pointer(get_name)) {
@@ -2824,7 +2669,7 @@ namespace BNM_APP_NAMESPACE {
                     if (method_has_pointer(get_active_self)) target_active_self = get_active_self[obj]();
                     if (method_has_pointer(get_active_hierarchy)) target_active_hierarchy = get_active_hierarchy[obj]();
                     if (method_has_pointer(get_flags)) target_hide_flags = get_flags[obj]();
-                    target_scene_handle = scene_registry_contains((uintptr_t)obj) ? 1 : 0;
+                    if (method_has_pointer(get_scene)) target_scene_handle = get_scene[obj]().m_Handle;
                     if (method_has_pointer(get_transform) && method_has_pointer(get_parent)) {
                         Il2CppObject* tr = get_transform[obj]();
                         std::vector<std::string> path_parts;
@@ -2845,13 +2690,13 @@ namespace BNM_APP_NAMESPACE {
                 } catch(...) {
                     LOGW("[Scene] Delete target metadata collection failed addr=%p", obj);
                 }
-                LOGD("[Scene] Delete target name=%s path=%s addr=%p instanceId=%d activeSelf=%d activeHierarchy=%d sceneMember=%d hideFlags=0x%X",
+                LOGD("[Scene] Delete target name=%s path=%s addr=%p instanceId=%d activeSelf=%d activeHierarchy=%d sceneHandle=%d hideFlags=0x%X",
                      target_name.c_str(), target_path.c_str(), obj, target_instance_id,
                      target_active_self ? 1 : 0, target_active_hierarchy ? 1 : 0,
                      target_scene_handle, target_hide_flags);
 
                 if (is_protected_unity_object(target_scene_handle, target_hide_flags)) {
-                    LOGW("[Scene] Delete rejected addr=%p: object is not in the loaded scene or has protected hideFlags sceneMember=%d hideFlags=0x%X",
+                    LOGW("[Scene] Delete rejected addr=%p: engine owned object sceneHandle=%d hideFlags=0x%X",
                          (void*)addr, target_scene_handle, target_hide_flags);
                     return std::string("{\"ok\":false,\"error\":\"engine owned object cannot be deleted\"}");
                 }

@@ -437,7 +437,6 @@ const char k_html_b[] = R"HTML( asm</span></div>
               </div>
             </div>
             <input type="text" class="inp" id="sceneSearch" placeholder="Filter hierarchy..." oninput="filter_scene()">
-            <div id="scene-count" style="font-size:10px;color:var(--fg-mut);padding-top:4px;">Waiting for scene scan...</div>
           </div>
           <div class="tree-wrap" id="scene-tree"></div>
         </div>
@@ -727,12 +726,6 @@ let cur_asm="",cur_ns="",cur_cls="";
 let all_cls_cache=null;
 let full_scene_data=[];
 let scene_roots=[];
-let scene_node_map=Object.create(null);
-let scene_node_list=[];
-let scene_search_timer=null;
-let scene_child_limits=new Map();
-const scene_render_limit=1800;
-const scene_default_child_limit=250;
 let selected_go_addr=null;
 let scene_inspect_generation=0;
 let scene_load_generation=0;
@@ -799,58 +792,36 @@ function open_ctrl_instance_picker(){
 
 async function load_scene(manual_reload){
   const requestId=++scene_load_generation;
-  const tree=document.getElementById('scene-tree');
-  const count=document.getElementById('scene-count');
-  if(count&&!full_scene_data.length)count.textContent='Scanning loaded scenes...';
   try{
-    const endpoint=manual_reload?'/api/scene?refresh=1':'/api/scene';
-    let response=await fetch(endpoint);
-    let ls=await response.json();
-    if(requestId!==scene_load_generation)return;
-    if(!Array.isArray(ls)){
-      if(count)count.textContent=ls&&ls.error?String(ls.error):'Scene scan failed';
-      if(tree&&!full_scene_data.length)tree.textContent='Could not read the scene. Try Refresh.';
-      return;
-    }
+    let ls=await fetch('/api/scene').then(r=>r.json());
+    if(requestId!==scene_load_generation||!Array.isArray(ls))return;
     full_scene_data=ls;
     live_scene_sig=scene_signature(full_scene_data);
-    rebuild_scene_index(full_scene_data);
-    render_scene_tree();
+    filter_scene();
     if(selected_go_addr){
-      let current=scene_node_map[selected_go_addr];
+      let current=full_scene_data.find(g=>g.addr===selected_go_addr);
       if(!current&&manual_reload){
         document.getElementById('scene-insp').innerHTML='<div style="padding:30px;text-align:center;color:var(--fg-dim);">Selected GameObject no longer exists</div>';
         selected_go_addr=null;
       }
     }
-  }catch(e){
-    if(count)count.textContent='Scene request failed';
-    if(tree&&!full_scene_data.length)tree.textContent='Could not read the scene. Try Refresh.';
-  }
+  }catch(e){}
 }
 
 let insp_sig='';
 let live_scene_sig='';
 let live_busy=false;
-const live_interval_ms=12000;
+const live_interval_ms=4000;
 
 function insp_signature(d){
   return (d.addr||'')+'|'+(d.scripts||[]).map(s=>s.addr).join(',');
 }
 
 function scene_signature(list){
-  let hash=2166136261;
-  const mix=value=>{
-    const text=String(value??'');
-    for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
-    hash=Math.imul(hash^31,16777619);
-  };
-  for(let i=0;i<list.length;i++){
-    const g=list[i];
-    if(!g)continue;
-    mix(g.addr);mix(g.parent);mix(g.name);mix(g.active?1:0);
-  }
-  return list.length+':'+(hash>>>0);
+  let parts=new Array(list.length);
+  for(let i=0;i<list.length;i++){let g=list[i];parts[i]=g.addr+':'+g.parent+':'+(g.active?1:0)+':'+g.name;}
+  parts.sort();
+  return parts.join('|');
 }
 
 function toggle_live_sync(){
@@ -885,10 +856,9 @@ async function live_tick(){
       if(sig!==live_scene_sig){
         live_scene_sig=sig;
         full_scene_data=list;
-        rebuild_scene_index(full_scene_data);
         let tw=document.getElementById('scene-tree');
         let st=tw?tw.scrollTop:0;
-        render_scene_tree();
+        filter_scene();
         if(tw)tw.scrollTop=st;
       }
     }
@@ -983,153 +953,69 @@ function update_transform_inputs_live(t){
   if(sinp.length===3&&t.s){t.s.forEach((v,i)=>{if(document.activeElement!==sinp[i])sinp[i].value=v;});}
 }
 
-function rebuild_scene_index(list){
-  const map=Object.create(null);
-  const nodes=[];
-  const roots=[];
-  for(const g of list){
+function filter_scene(){
+  let q=document.getElementById('sceneSearch').value.toLowerCase();
+  let map=Object.create(null);
+  let nodes=[];
+  scene_roots=[];
+  for(let g of full_scene_data){
     if(!g||!g.addr)continue;
     let node=map[g.addr];
-    if(!node){
-      node={addr:g.addr,name:g.name||'Unknown',search_name:(g.name||'Unknown').toLowerCase(),active:!!g.active,parent:g.parent||'0',parentNode:null,children:[]};
-      map[g.addr]=node;
-      nodes.push(node);
-    }else{
-      node.name=g.name||node.name;
-      node.search_name=node.name.toLowerCase();
-      node.active=!!g.active;
-      node.parent=g.parent||'0';
-    }
+    if(!node){node={...g,children:[]};map[g.addr]=node;nodes.push(node);}
+    else Object.assign(node,g);
   }
-  const linked=new Set();
-  for(const node of nodes){
-    const parent=(node.parent&&node.parent!=='0')?map[node.parent]:null;
-    if(parent&&parent!==node&&!linked.has(node.addr)){
+  let linked=new Set();
+  for(let g of full_scene_data){
+    if(!g||!g.addr)continue;
+    let node=map[g.addr];
+    let parent=(g.parent&&g.parent!=="0"&&g.parent!==0)?map[g.parent]:null;
+    if(parent&&parent!==node){
       parent.children.push(node);
-      node.parentNode=parent;
-      linked.add(node.addr);
-    }else if(!parent||parent===node){
-      roots.push(node);
-    }
-  }
-  const visited=new Set();
-  const mark_seen=start=>{
-    const stack=[start];
-    while(stack.length){
-      const node=stack.pop();
-      if(!node||visited.has(node.addr))continue;
-      visited.add(node.addr);
-      for(let i=node.children.length-1;i>=0;i--)stack.push(node.children[i]);
-    }
-  };
-  for(const root of roots)mark_seen(root);
-  for(const node of nodes){
-    if(!visited.has(node.addr)){
-      roots.push(node);
-      mark_seen(node);
-    }
-  }
-  scene_node_map=map;
-  scene_node_list=nodes;
-  scene_roots=roots;
-}
-
-function filter_scene(){
-  if(scene_search_timer)clearTimeout(scene_search_timer);
-  scene_search_timer=setTimeout(()=>{
-    scene_search_timer=null;
-    render_scene_tree();
-  },90);
-}
-
-function scene_visible_set(query){
-  if(!query)return null;
-  const visible=new Set();
-  let matches=0;
-  for(const node of scene_node_list){
-    if(!node.search_name.includes(query))continue;
-    matches++;
-    let current=node;
-    let depth=0;
-    while(current&&depth++<256){
-      if(visible.has(current.addr))break;
-      visible.add(current.addr);
-      current=current.parentNode;
-    }
-  }
-  return {visible,matches};
-}
-
-function build_scene_node(node,query,visible,depth,state){
-  if(!node||state.rendered>=scene_render_limit||depth>256){
-    state.clipped=true;
-    return '';
-  }
-  state.rendered++;
-  const visible_children=query?node.children.filter(child=>visible.has(child.addr)):node.children;
-  const has_children=query?visible_children.length>0:node.children.length>0;
-  const is_open=query?has_children:open_scene_nodes.has(node.addr);
-  const children=is_open?visible_children:[];
-  const child_cap=scene_child_limits.get(node.addr)||scene_default_child_limit;
-  const child_count=Math.min(children.length,child_cap,Math.max(0,scene_render_limit-state.rendered));
-  let child_html='';
-  for(let i=0;i<child_count;i++){
-    child_html+=build_scene_node(children[i],query,visible,depth+1,state);
-    if(state.rendered>=scene_render_limit){state.clipped=true;break;}
-  }
-  if(children.length>child_count){
-    state.clipped=true;
-    child_html+=`<div style="padding:3px 8px 3px 24px;"><button class="btn btn-sm" onclick="scene_show_more('${node.addr}')">Show ${Math.min(scene_default_child_limit,children.length-child_count)} more (${children.length-child_count} remaining)</button></div>`;
-  }
-  const arrow=has_children?'<svg class=i><use href=#i-chevron-right></use></svg>':'';
-  return `<ul class="tree-node"><div class="tree-nc" data-go="${node.addr}" onclick="inspect_go('${node.addr}')"><span class="arr${is_open?' open':''}" onclick="event.stopPropagation();toggle_scene_expand('${node.addr}',this)">${arrow}</span><div class="ico"><svg class=i><use href=#i-box></use></svg></div><span class="nm" style="color:${node.active?'var(--fg)':'#7a7a7a'}">${esc(node.name)}</span></div><div class="kids${is_open?' open':''}">${child_html}</div></ul>`;
-}
-
-function render_scene_tree(){
-  const tree=document.getElementById('scene-tree');
-  const count=document.getElementById('scene-count');
-  if(!tree)return;
-  const query=(document.getElementById('sceneSearch')?.value||'').trim().toLowerCase();
-  const search=query?scene_visible_set(query):null;
-  const roots=search?scene_roots.filter(node=>search.visible.has(node.addr)):scene_roots;
-  const root_cap=scene_child_limits.get('__roots__')||scene_default_child_limit;
-  const root_count=Math.min(roots.length,root_cap);
-  const state={rendered:0,clipped:false};
-  let html='';
-  for(let i=0;i<root_count&&state.rendered<scene_render_limit;i++){
-    html+=build_scene_node(roots[i],query,search?search.visible:null,0,state);
-  }
-  if(roots.length>root_count){
-    state.clipped=true;
-    html+=`<div style="padding:5px 8px;"><button class="btn btn-sm" onclick="scene_show_more('__roots__')">Show ${Math.min(scene_default_child_limit,roots.length-root_count)} more roots (${roots.length-root_count} remaining)</button></div>`;
-  }
-  tree.innerHTML=html||'<div style="padding:12px;color:var(--fg-mut);">No matching GameObjects</div>';
-  if(selected_go_addr){
-    const selected=tree.querySelector(`[data-go="${selected_go_addr}"]`);
-    if(selected)selected.classList.add('active');
-  }
-  if(count){
-    if(query){
-      count.textContent=`${search.matches.toLocaleString()} matches · ${state.rendered.toLocaleString()} nodes rendered${state.clipped?' · refine search or load more':''}`;
+      linked.add(g.addr);
     }else{
-      count.textContent=`${full_scene_data.length.toLocaleString()} GameObjects · expand nodes to load their children`;
+      scene_roots.push(node);
     }
   }
-}
-
-function scene_show_more(addr){
-  const current=scene_child_limits.get(addr)||scene_default_child_limit;
-  scene_child_limits.set(addr,current+scene_default_child_limit);
-  render_scene_tree();
+  let visited=new Set();
+  function mark_scene_seen(node,path){
+    if(!node||visited.has(node.addr)||path.has(node.addr))return;
+    visited.add(node.addr);
+    let next=new Set(path);
+    next.add(node.addr);
+    for(let child of node.children||[])mark_scene_seen(child,next);
+  }
+  for(let root of scene_roots)mark_scene_seen(root,new Set());
+  for(let node of nodes){
+    if(!visited.has(node.addr)){
+      scene_roots.push(node);
+      mark_scene_seen(node,new Set());
+    }
+  }
+  document.getElementById('scene-tree').innerHTML=scene_roots.map(n=>build_scene_node(n,q)).filter(Boolean).join('');
+  if(selected_go_addr){
+    let el=document.querySelector(`[data-go="${selected_go_addr}"]`);
+    if(el)el.classList.add('active');
+  }
 }
 
 function toggle_scene_expand(addr,el){
   if(open_scene_nodes.has(addr))open_scene_nodes.delete(addr);
   else open_scene_nodes.add(addr);
-  const tree=document.getElementById('scene-tree');
-  const scroll=tree?tree.scrollTop:0;
-  render_scene_tree();
-  if(tree)tree.scrollTop=scroll;
+  let kids=el.parentElement.nextElementSibling;
+  let arr=el.querySelector('.arr');
+  if(kids){kids.classList.toggle('open');arr.classList.toggle('open');}
+}
+
+function build_scene_node(n,q,path=new Set()){
+  if(!n||path.has(n.addr))return'';
+  let next=new Set(path);
+  next.add(n.addr);
+  let matches=!q||n.name?.toLowerCase().includes(q);
+  let child_html=(n.children||[]).map(c=>build_scene_node(c,q,next)).filter(Boolean).join('');
+  if(!matches&&!child_html)return'';
+  let has_kids=(n.children||[]).length>0;
+  let is_open=open_scene_nodes.has(n.addr)||(q&&(matches||child_html.length>0));
+  return`<ul class="tree-node"><div class="tree-nc" data-go="${n.addr}" onclick="inspect_go('${n.addr}')"><span class="arr${is_open?' open':''}" onclick="event.stopPropagation();toggle_scene_expand('${n.addr}',this)">${has_kids?'<svg class=i><use href=#i-chevron-right></use></svg>':''}</span><div class="ico"><svg class=i><use href=#i-box></use></svg></div><span style="color:${n.active?'var(--fg)':'#7a7a7a'}">${esc(n.name)}</span></div>${has_kids?`<div class="kids${is_open?' open':''}">${child_html}</div>`:''}</ul>`;
 }
 
 async function inspect_go(addr){
