@@ -1,0 +1,240 @@
+# Unity Spatial UI and Transform Rules
+
+> Read this before creating or moving VR menus, world-space canvases, text, pointers, or hitboxes. Do not guess coordinate spaces. Trace the complete Transform hierarchy and calculate world/local conversions explicitly.
+
+## 1. Coordinate spaces
+
+Unity has two different position concepts:
+
+- `Transform.position` is a world-space position.
+- `Transform.localPosition` is a position relative to the immediate parent.
+
+The same numeric vector does not mean the same location in both spaces.
+
+If an object has a parent, its local position is affected by the position, rotation, and scale of every ancestor. A local offset of `(0, 0, 1)` is not necessarily one metre forward in world space.
+
+Never copy a `localPosition` value from one hierarchy into another hierarchy without converting it.
+
+## 2. SetParent is not a harmless operation
+
+`SetParent(parent)` uses `worldPositionStays = true` by default.
+
+That means Unity keeps the object's current world position, world rotation, and world scale. It recalculates the object's local position, local rotation, and local scale for the new parent.
+
+`SetParent(parent, false)` instead keeps the object's local transform relative to the new parent. Use this when the next lines explicitly assign local position, rotation, and scale.
+
+Choose the mode intentionally:
+
+```lua
+child.transform:SetParent(parent.transform, false)
+child.transform.localPosition = vec3(0, 0, 0)
+child.transform.localRotation = quat(0, 0, 0, 1)
+child.transform.localScale = vec3(1, 1, 1)
+```
+
+Do not call `SetParent(parent)` and then assume the child's previous local position or scale survived unchanged.
+
+When detaching an object, `SetParent(nil)` makes it a root object. Its `position` and `localPosition` then represent the same world location.
+
+## 3. Use TransformPoint for positions
+
+When a point is defined in a menu's local coordinate system, convert it through that menu's Transform.
+
+```lua
+local world_position = menu.transform:TransformPoint(local_position)
+```
+
+The reverse conversion is:
+
+```lua
+local local_position = menu.transform:InverseTransformPoint(world_position)
+```
+
+Use `TransformPoint` and `InverseTransformPoint` for positions. They account for translation, rotation, and scale.
+
+Do not convert positions by adding vectors to `transform.position` unless the vectors are already in world space.
+
+Do not manually multiply local coordinates by `localScale` when parent rotation, an ancestor scale, or a more complex hierarchy is involved. Manual component multiplication is only safe when the assumptions are known and the hierarchy is simple.
+
+## 4. Directions are not positions
+
+Use the correct operation for the data being transformed:
+
+- `TransformPoint`: position; translation, rotation, and scale apply.
+- `InverseTransformPoint`: world position to local position.
+- `TransformDirection`: direction; translation and scale do not apply.
+- `TransformVector`: vector; rotation and scale apply.
+
+Do not pass a direction through `TransformPoint`. That incorrectly adds the Transform's translation.
+
+For a ray, keep its origin and direction in the same coordinate space.
+
+## 5. Scale and lossyScale
+
+- `localScale` is relative to the immediate parent.
+- `lossyScale` is the resulting world scale after the hierarchy is evaluated.
+
+World scale is not always a simple, safe per-axis multiplication. Rotated children under non-uniformly scaled parents can introduce skew-like effects.
+
+A common dangerous setup is:
+
+1. Scale a menu root non-uniformly.
+2. Parent a Canvas to that root with the default `SetParent`.
+3. Give the Canvas a large inverse `localScale` to force `lossyScale` back to `(1, 1, 1)`.
+4. Place text using coordinates from the menu root without converting between the two spaces.
+
+The values can look plausible in the Inspector while the text appears far away or scales unpredictably.
+
+Avoid unnecessary non-uniform scale compensation in UI hierarchies.
+
+## 6. World-space Canvas
+
+A world-space Canvas is a 3D object. Its position, rotation, scale, camera, and parent hierarchy affect its UI.
+
+Do not assume that a Canvas behaves like a screen overlay.
+
+For VR UI, a stable pattern is:
+
+1. Keep the menu geometry under the menu root.
+2. Keep the world-space Canvas as a separate root object with unit scale.
+3. Copy the menu root's world position and world rotation to the Canvas when the menu moves.
+4. Convert every text anchor from menu-local space to world space with `menu.transform:TransformPoint(...)`.
+5. Keep Text objects parented to the Canvas with `SetParent(canvas.transform, false)`.
+6. Set the Text RectTransform position to the converted world point.
+
+This avoids putting a world-space Canvas under a non-uniformly scaled menu root and then compensating with a large inverse scale.
+
+Example:
+
+```lua
+canvas.transform.position = menu.transform.position
+canvas.transform.rotation = menu.transform.rotation
+canvas.transform.localScale = vec3(1, 1, 1)
+
+text_object.transform:SetParent(canvas.transform, false)
+text_rect.position = menu.transform:TransformPoint(menu_local_anchor)
+```
+
+If the menu can move or rotate every frame, synchronize the Canvas in the same update pass, after the menu's world transform has been updated.
+
+Do not recreate the Canvas or all Text objects every frame. Create them when the menu opens or its page changes, then move the existing Canvas.
+
+For a World Space Canvas, set `renderMode` intentionally. `worldCamera` is used as the event camera for a World Space Canvas and for sizing in Screen Space Camera mode. It is not a substitute for correct Transform placement.
+
+## 7. Text orientation
+
+`Transform.rotation` is world rotation.
+
+`Transform.localRotation` is rotation relative to the parent.
+
+If a Text object is parented to a Canvas, decide whether its orientation should:
+
+- remain fixed in world space, or
+- rotate together with the Canvas/menu.
+
+Do not mix world and local rotation values. A value that looks correct while the menu faces one direction can become incorrect when the menu is rotated to the other hand.
+
+Set the Canvas world rotation first. Then set the Text rotation in the intended space. Verify the resulting world rotation after the hierarchy is complete.
+
+## 8. Primitive colliders and UI hitboxes
+
+`GameObject.CreatePrimitive` creates a Collider with the primitive.
+
+Decorative menu geometry normally does not need physical collision.
+
+If hit testing is performed manually using:
+
+```lua
+local point = menu.transform:InverseTransformPoint(pointer.position)
+```
+
+then the panel, outline strips, and button background cubes do not need Colliders. Remove their `BoxCollider` components.
+
+Do not leave invisible colliders on decorative frame lines. They can interfere with the game world, hand interactions, or physics.
+
+Keep a Collider only when the implementation actually uses Unity physics queries or trigger callbacks.
+
+A Text object does not need a Collider for manual hit testing. A `GraphicRaycaster` is for Unity UI event/raycast handling; it does not replace a 3D physics Collider.
+
+## 9. Hitbox edge detection
+
+Do not trigger a button on every frame that a pointer remains inside its hitbox.
+
+That repeatedly executes the button action, can recreate the page repeatedly, and can look like text flickering.
+
+Track the currently hovered hitbox:
+
+- On entering a hitbox, execute its action once.
+- While remaining inside the same hitbox, do not execute it again.
+- When leaving all hitboxes, clear the stored hitbox ID.
+- A cooldown can still be used to protect against jitter at hitbox edges.
+
+The hit test should be performed in the menu's local space. The pointer position should be converted with `InverseTransformPoint`.
+
+## 10. VR pointer origin
+
+Do not assume the controller origin is the fingertip.
+
+Use the game's actual fingertip/hand-trigger Transform when it exists. In Gorilla Tag-style games, inspect the live `GorillaTagger` instance for `leftHandTriggerCollider` and `rightHandTriggerCollider`.
+
+If the game's trigger transforms are unavailable, fall back to the controller Transform and a known local offset.
+
+The pointer hand is normally opposite the hand holding the menu. Keep the left/right mapping explicit.
+
+Do not add a Collider to a visual pointer marker if hit testing reads its Transform position directly.
+
+## 11. Update hook selection
+
+Verify that a Unity method exists before trying to hook it.
+
+For a generic per-frame driver, check methods in a deliberate fallback order:
+
+1. `FixedUpdate`
+2. `Update`
+3. `LateUpdate`
+
+Do not infer that `FixedUpdate` exists merely because the class exists. Query the method with the expected parameter count before installing the hook.
+
+`FixedUpdate` runs on the physics timestep and can run zero, one, or multiple times per rendered frame. It is appropriate for physics work, but can be less suitable for final tracked-hand placement.
+
+`Update` runs once per frame. `LateUpdate` runs after `Update` and is often preferable for final camera/hand-follow positioning.
+
+Keep input polling, physics changes, pointer placement, and UI-follow updates in a deliberate phase. Do not install multiple fallback hooks after one hook has already been accepted.
+
+## 12. Required verification before claiming a spatial fix
+
+For every menu or world-space UI change, verify:
+
+- menu root `position`, `rotation`, `localScale`, and `lossyScale`;
+- Canvas `position`, `rotation`, `localScale`, and `lossyScale`;
+- Canvas parent and render mode;
+- each Text RectTransform world position and local position;
+- each button hitbox center and dimensions in menu-local space;
+- pointer world position and pointer menu-local position;
+- whether decorative objects still have Colliders;
+- whether a pointer hovering in one hitbox executes the action more than once.
+
+Do not claim the layout is fixed from source inspection alone. A runtime dump or in-game test must confirm the resulting world positions.
+
+## 13. Failure patterns to avoid
+
+- Assuming `localPosition` is a world position.
+- Assuming `SetParent(parent)` preserves local coordinates.
+- Parenting a Canvas below a non-uniformly scaled root without considering the resulting hierarchy.
+- Multiplying coordinates by scale when a Transform conversion is available.
+- Setting `rect.position` with a local-space vector.
+- Using a world rotation where a local rotation is required, or the reverse.
+- Leaving primitive colliders on decorative UI geometry.
+- Triggering a button continuously while the pointer remains inside its hitbox.
+- Recreating Canvas/Text objects every frame.
+- Assuming a method exists without checking the actual class method.
+- Testing only one hand orientation and assuming the mirrored layout is correct.
+
+## 14. Official Unity references
+
+- Transform.SetParent: https://docs.unity3d.com/ScriptReference/Transform.SetParent.html
+- Transform.localPosition: https://docs.unity3d.com/ScriptReference/Transform-localPosition.html
+- Transform.TransformPoint: https://docs.unity3d.com/ScriptReference/Transform.TransformPoint.html
+- Transform.TransformDirection: https://docs.unity3d.com/ScriptReference/Transform.TransformDirection.html
+- Transform.InverseTransformPoint: https://docs.unity3d.com/ScriptReference/Transform.InverseTransformPoint.html
+- Canvas.renderMode: https://docs.unity3d.com/ScriptReference/Canvas-renderMode.html
