@@ -3,6 +3,7 @@
 /llms.txt - this file
 /unityllm.txt - how to position objects in unity (read this!)
 /auth-research.txt - how to research game backend (you probably wont need that) 
+/S1lentsClientTemplate.zip - working mod menu for vr games (you can use this if user requested mod menu)
 
 
 # LuaBNM
