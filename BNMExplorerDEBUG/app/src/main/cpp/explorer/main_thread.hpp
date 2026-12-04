@@ -115,10 +115,17 @@ static void mt_run_slice() noexcept {
     }
 }
 using mt_fn = void* (*)(void*, void*);
-static const int mt_hook_slots = 3;
+static const int mt_hook_slots = 4;
 static std::atomic<mt_fn> g_mt_orig[mt_hook_slots] = {};
 static std::atomic<bool> g_mt_installing[mt_hook_slots] = {};
 static std::atomic<void (*)()> g_mt_slice_extra{nullptr};
+
+static bool mt_hook_method_valid(MethodInfo* method, const char* expected_name, int expected_parameters) noexcept {
+    if (!method || !address_plausible((uintptr_t)method) || !is_readable_bytes(method, sizeof(MethodInfo))) return false;
+    if (!method->methodPointer || !address_plausible((uintptr_t)method->methodPointer) || method->is_generic) return false;
+    if ((int)method->parameters_count != expected_parameters || method->parameters_count > 8) return false;
+    return safe_cstring_equals(method->name, expected_name);
+}
 
 template<int N>
 static mt_fn mt_original_pointer() noexcept {
@@ -148,7 +155,7 @@ static void* mt_hook(void* a0, void* a1) noexcept {
     }
     return result;
 }
-static const mt_fn g_mt_fns[mt_hook_slots] = {mt_hook<0>, mt_hook<1>, mt_hook<2>};
+static const mt_fn g_mt_fns[mt_hook_slots] = {mt_hook<0>, mt_hook<1>, mt_hook<2>, mt_hook<3>};
 
 
 static bool mt_install() {
@@ -177,6 +184,7 @@ static bool mt_install() {
             {"UnityEngine", "Camera", "FireOnPreCull", 1},
             {"UnityEngine", "Camera", "FireOnPreRender", 1},
             {"UnityEngine", "Canvas", "SendWillRenderCanvases", 0},
+            {"UnityEngine", "Camera", "Render", 0},
         };
         int slot = 0;
         for (auto& c : cands) {
@@ -186,8 +194,7 @@ static bool mt_install() {
                 if (!k.IsValid()) continue;
                 for (auto& m : k.GetMethods(false)) {
                     auto* mi = m.GetInfo();
-                    if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) continue;
-                    if (!safe_cstring_equals(mi->name, c.method) || (int)mi->parameters_count != c.params) continue;
+                    if (!mt_hook_method_valid(mi, c.method, c.params)) continue;
                     mt_fn original = nullptr;
                     g_mt_installing[slot].store(true, std::memory_order_release);
                     int status = DobbyHook((void*)mi->methodPointer, (dobby_dummy_func_t)g_mt_fns[slot], (dobby_dummy_func_t*)&original);
@@ -257,33 +264,55 @@ struct mt_string_job {
 
 static bool mt_call_string(std::function<std::string()> fn, std::string& out, int timeout_ms) {
     if (mt_on_main_thread()) {
-        try { out = fn(); return true; } catch (...) { return false; }
+        try {
+            out = fn();
+            return true;
+        } catch (const std::exception& error) {
+            out = error.what() ? error.what() : "main-thread call failed";
+            return false;
+        } catch (...) {
+            out = "main-thread call failed";
+            return false;
+        }
     }
-    if (!mt_install()) return false;
+    if (!mt_install()) {
+        out = mt_last_error();
+        return false;
+    }
     auto job = std::make_shared<mt_string_job>();
     if (!mt_post([job, fn]() -> bool {
-        std::string r;
+        std::string result;
         std::string error;
         try {
-            r = fn();
-        } catch (const std::exception& e) {
-            error = e.what() ? e.what() : "main-thread call failed";
+            result = fn();
+        } catch (const std::exception& exception) {
+            error = exception.what() ? exception.what() : "main-thread call failed";
         } catch (...) {
             error = "main-thread call failed";
         }
         {
             std::lock_guard<std::mutex> lk(job->m);
-            job->result = std::move(r);
+            job->result = std::move(result);
             job->error = std::move(error);
             job->done = true;
         }
         job->cv.notify_all();
         return true;
-    }, true)) return false;
+    }, true)) {
+        out = mt_last_error();
+        return false;
+    }
     std::unique_lock<std::mutex> lk(job->m);
-    if (!job->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return job->done; })) return false;
+    if (!job->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return job->done; })) {
+        out = "main-thread operation timed out";
+        return false;
+    }
+    if (!job->error.empty()) {
+        out = job->error;
+        return false;
+    }
     out = job->result;
-    return job->error.empty();
+    return true;
 }
 
 #ifdef BNM_APP_NAMESPACE_CLOSE

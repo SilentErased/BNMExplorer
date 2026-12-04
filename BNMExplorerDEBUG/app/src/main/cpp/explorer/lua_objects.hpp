@@ -437,9 +437,20 @@ static int invoke_method_info(lua_State* L, MethodInfo* mi, Il2CppObject* inst, 
     if (!method_metadata_readable(mi) || !mi->methodPointer || !address_plausible((uintptr_t)mi->methodPointer))
         return luaL_error(L, "method metadata or compiled pointer is invalid");
     bool is_static = (mi->flags & 0x10) != 0;
+    bool is_constructor = safe_cstring_equals(mi->name, ".ctor");
     if (!is_static && !inst) return luaL_error(L, "method '%s' needs an object instance", mi->name);
-    if (!is_static && !unity_object_alive(inst))
+    if (!is_static && is_constructor) {
+        if (!is_readable_bytes(inst, sizeof(Il2CppObject)))
+            return luaL_error(L, "constructor '%s' received an invalid managed instance", mi->name);
+        Il2CppClass* instance_class = nullptr;
+        if (!safe_copy_bytes(inst, &instance_class, sizeof(instance_class)) || !class_metadata_readable(instance_class))
+            return luaL_error(L, "constructor '%s' received invalid class metadata", mi->name);
+        Il2CppClass* owner_class = method_owner_class(mi, 0);
+        if (owner_class && instance_class != owner_class)
+            return luaL_error(L, "constructor '%s' received an instance of a different class", mi->name);
+    } else if (!is_static && !unity_object_alive(inst)) {
         return luaL_error(L, "method '%s' object instance is invalid or destroyed", mi->name);
+    }
     if (argc != (int)mi->parameters_count)
         return luaL_error(L, "method '%s' expects %d arguments, got %d", mi->name, (int)mi->parameters_count, argc);
     if (argc > max_call_args) return luaL_error(L, "too many arguments");

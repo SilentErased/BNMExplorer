@@ -64,7 +64,7 @@ namespace BNM_APP_NAMESPACE {
     struct vector3_int { int32_t x; int32_t y; int32_t z; };
     struct vector2_int { int32_t x; int32_t y; };
 
-    static int g_port = 8080;
+    static int g_port = 4192;
 
     static double now_seconds() {
         return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -306,8 +306,39 @@ namespace BNM_APP_NAMESPACE {
 
     static bool method_has_pointer(const MethodBase& method) {
         auto* info = method.GetInfo();
-        return info && is_valid_pointer(info) && info->methodPointer &&
+        return info && is_readable_bytes(info, sizeof(MethodInfo)) && info->methodPointer &&
                is_valid_pointer((const void*)info->methodPointer);
+    }
+
+    static bool scene_copy_object_array(Array<Il2CppObject*>* source, std::vector<Il2CppObject*>& output) {
+        output.clear();
+        if (!source || !is_valid_pointer(source)) return false;
+        struct scene_array_header {
+            Il2CppObject object;
+            decltype(source->bounds) bounds;
+            decltype(source->capacity) capacity;
+        } header{};
+        if (!safe_copy_bytes(source, &header, sizeof(header))) return false;
+        size_t count = (size_t)header.capacity;
+        if (count >= 250000) return false;
+        if (count == 0) return true;
+        uintptr_t base = (uintptr_t)source;
+        if (base > UINTPTR_MAX - sizeof(header)) return false;
+        uintptr_t items_address = base + sizeof(header);
+        if (count > (UINTPTR_MAX - items_address) / sizeof(Il2CppObject*)) return false;
+        output.reserve(count);
+        constexpr size_t chunk_items = 256;
+        for (size_t offset = 0; offset < count; offset += chunk_items) {
+            Il2CppObject* chunk[chunk_items] = {};
+            size_t chunk_count = std::min(chunk_items, count - offset);
+            uintptr_t chunk_address = items_address + offset * sizeof(Il2CppObject*);
+            if (!safe_copy_bytes((const void*)chunk_address, chunk, chunk_count * sizeof(Il2CppObject*))) {
+                output.clear();
+                return false;
+            }
+            output.insert(output.end(), chunk, chunk + chunk_count);
+        }
+        return true;
     }
 
     static MethodBase find_resources_objects_all_method() {
@@ -317,7 +348,7 @@ namespace BNM_APP_NAMESPACE {
         if (!resources_cls.IsValid()) return {};
         for (auto& candidate : resources_cls.GetMethods(false)) {
             auto* info = candidate.GetInfo();
-            if (!info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name) ||
+            if (!info || !is_valid_pointer(info) || !is_readable(info, sizeof(MethodInfo)) || !info->name || !is_valid_pointer(info->name) ||
                 strcmp(info->name, "FindObjectsOfTypeAll") != 0 || info->parameters_count != 1 ||
                 info->is_generic || !method_has_pointer(candidate)) continue;
             std::string parameter = get_param_type_name(info, 0);
@@ -337,7 +368,7 @@ namespace BNM_APP_NAMESPACE {
         if (!object_cls.IsValid()) return {};
         for (auto& candidate : object_cls.GetMethods(false)) {
             auto* info = candidate.GetInfo();
-            if (!info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name) ||
+            if (!info || !is_valid_pointer(info) || !is_readable(info, sizeof(MethodInfo)) || !info->name || !is_valid_pointer(info->name) ||
                 strcmp(info->name, "Destroy") != 0 || info->parameters_count != 1 ||
                 info->is_generic || !method_has_pointer(candidate)) continue;
             std::string parameter = get_param_type_name(info, 0);
@@ -1408,30 +1439,34 @@ namespace BNM_APP_NAMESPACE {
         if (!game_object_type) game_object_type = sys_type_of("UnityEngine.GameObject");
         if (!game_object_type) {
             LOGE("[Scene] Could not resolve System.Type for UnityEngine.GameObject");
-            return "[]";
+            return "{\"error\":\"Could not resolve System.Type for UnityEngine.GameObject\"}";
         }
 
         MethodBase resources_find_all = find_resources_objects_all_method();
         Array<Il2CppObject*>* all_objects = nullptr;
+        std::vector<Il2CppObject*> scene_objects;
+        bool scene_enumeration_valid = false;
         if (resources_find_all.IsValid() && method_has_pointer(resources_find_all)) {
             try {
                 all_objects = Method<Array<Il2CppObject*>*>(resources_find_all)(game_object_type);
-                LOGD("[Scene] Resources.FindObjectsOfTypeAll array=%p count=%zu",
-                     all_objects, all_objects && is_valid_pointer(all_objects) ? (size_t)all_objects->capacity : 0);
+                if (scene_copy_object_array(all_objects, scene_objects)) {
+                    scene_enumeration_valid = true;
+                    LOGD("[Scene] Resources.FindObjectsOfTypeAll array=%p count=%zu", all_objects, scene_objects.size());
+                } else {
+                    LOGW("[Scene] Resources.FindObjectsOfTypeAll returned an invalid or unreadable array");
+                }
             } catch(...) {
                 LOGE("[Scene] Resources.FindObjectsOfTypeAll invocation failed");
                 all_objects = nullptr;
+                scene_objects.clear();
             }
         } else {
             LOGW("[Scene] Resources.FindObjectsOfTypeAll(Type) not resolved");
         }
 
-        bool using_resources = all_objects && is_valid_pointer(all_objects) &&
-                               all_objects->capacity > 0 && all_objects->capacity < 250000;
+        bool using_resources = !scene_objects.empty();
         if (!using_resources) {
             LOGW("[Scene] Resources.FindObjectsOfTypeAll unavailable or empty; falling back to Object.FindObjectsOfType");
-        }
-        if (!using_resources) {
             all_objects = nullptr;
             MethodBase find_inactive = find_objs_method_inactive();
             if (!find_inactive.IsValid() || !method_has_pointer(find_inactive)) find_inactive = find_objs_method();
@@ -1442,11 +1477,22 @@ namespace BNM_APP_NAMESPACE {
                         all_objects = Method<Array<Il2CppObject*>*>(find_inactive)(game_object_type, true);
                     else
                         all_objects = Method<Array<Il2CppObject*>*>(find_inactive)(game_object_type);
+                    if (!scene_copy_object_array(all_objects, scene_objects)) {
+                        LOGE("[Scene] FindObjectsOfType returned an invalid or unreadable array");
+                        all_objects = nullptr;
+                    } else {
+                        scene_enumeration_valid = true;
+                    }
                 } catch(...) {
                     LOGE("[Scene] FindObjectsOfType fallback invocation failed");
                     all_objects = nullptr;
+                    scene_objects.clear();
                 }
             }
+        }
+        if (!scene_enumeration_valid) {
+            LOGE("[Scene] No usable Unity GameObject enumeration method or array was available");
+            return "{\"error\":\"Unity GameObject enumeration is unavailable\"}";
         }
 
         Method<BNM::Structures::Mono::String*> get_name(Class("UnityEngine", "Object").GetMethod("get_name", 0));
@@ -1457,6 +1503,27 @@ namespace BNM_APP_NAMESPACE {
         Method<BNM::UnityEngine::SceneManagement::Scene> get_scene(Class("UnityEngine", "GameObject").GetMethod("get_scene", 0));
         Method<int> get_hide_flags(Class("UnityEngine", "Object").GetMethod("get_hideFlags", 0));
 
+        bool scene_filter_available = false;
+        if (method_has_pointer(get_scene)) {
+            size_t inspected = 0;
+            for (Il2CppObject* candidate : scene_objects) {
+                if (++inspected > 256) break;
+                if (!candidate || !is_valid_pointer(candidate) || !is_readable_bytes(candidate, sizeof(Il2CppObject))) continue;
+                Il2CppClass* candidate_class = nullptr;
+                if (!safe_copy_bytes(candidate, &candidate_class, sizeof(candidate_class)) || !class_metadata_readable(candidate_class)) continue;
+                if (!il2cpp_class_has_base(candidate_class, "UnityEngine", "GameObject") || !unity_object_alive(candidate)) continue;
+                try {
+                    if (get_scene[candidate]().m_Handle != 0) {
+                        scene_filter_available = true;
+                        break;
+                    }
+                } catch (...) {
+                }
+            }
+        }
+        if (!scene_filter_available)
+            LOGW("[Scene] Scene handle filtering disabled because no valid loaded-scene handle was found");
+
         std::ostringstream json;
         json << "[";
         size_t emitted = 0;
@@ -1464,21 +1531,26 @@ namespace BNM_APP_NAMESPACE {
         size_t hidden_without_scene = 0;
         std::unordered_set<uintptr_t> fresh_registry;
         try {
-            if (all_objects && is_valid_pointer(all_objects) && all_objects->capacity > 0 && all_objects->capacity < 250000) {
+            if (!scene_objects.empty()) {
                 bool first = true;
-                for (size_t i = 0; i < (size_t)all_objects->capacity; ++i) {
-                    Il2CppObject* go = all_objects->m_Items[i];
-                    if (!go || !is_valid_pointer(go) || !go->klass || !is_valid_pointer(go->klass)) continue;
-                    if (!il2cpp_class_has_base(go->klass, "UnityEngine", "GameObject")) continue;
-                    if (!reinterpret_cast<BNM::UnityEngine::Object*>(go)->IsValid()) continue;
+                for (Il2CppObject* go : scene_objects) {
+                    if (!go || !is_valid_pointer(go) || !is_readable_bytes(go, sizeof(Il2CppObject))) continue;
+                    Il2CppClass* go_class = nullptr;
+                    if (!safe_copy_bytes(go, &go_class, sizeof(go_class)) || !class_metadata_readable(go_class)) continue;
+                    if (!il2cpp_class_has_base(go_class, "UnityEngine", "GameObject")) continue;
+                    if (!unity_object_alive(go)) continue;
 
-                    bool scene_valid = false;
+                    bool scene_valid = !scene_filter_available;
+                    bool scene_query_available = scene_filter_available;
                     int hide_flags = 0;
-                    if (method_has_pointer(get_scene)) {
+                    if (scene_query_available) {
                         try {
                             auto scene = get_scene[go]();
                             scene_valid = scene.m_Handle != 0;
-                        } catch(...) {}
+                        } catch(...) {
+                            scene_query_available = false;
+                            scene_valid = true;
+                        }
                     }
                     if (method_has_pointer(get_hide_flags)) {
                         try { hide_flags = get_hide_flags[go](); } catch(...) {}
@@ -1488,7 +1560,7 @@ namespace BNM_APP_NAMESPACE {
                     bool active = false;
                     if (method_has_pointer(get_name)) {
                         auto* value = get_name[go]();
-                        if (value && is_valid_pointer(value)) name = value->str();
+                        if (value && is_valid_pointer(value)) safe_managed_string_to_utf8(value, name);
                     }
                     if (method_has_pointer(get_active)) active = get_active[go]();
 
@@ -1500,23 +1572,23 @@ namespace BNM_APP_NAMESPACE {
                         LOGD("[Scene] Target name=%s addr=%p sceneValid=%d hideFlags=0x%X activeSelf=%d",
                              name.c_str(), go, scene_valid ? 1 : 0, hide_flags, active ? 1 : 0);
                     }
-                    if (!scene_valid && !hidden_runtime_object) {
+                    if (scene_filter_available && scene_query_available && !scene_valid && !hidden_runtime_object) {
                         if (diagnostic_name)
                             LOGW("[Scene] Target excluded from tree name=%s addr=%p sceneValid=0 hideFlags=0x%X",
                                  name.c_str(), go, hide_flags);
                         ++excluded;
                         continue;
                     }
-                    if (!scene_valid) ++hidden_without_scene;
+                    if (scene_filter_available && !scene_valid) ++hidden_without_scene;
 
                     uintptr_t parent_addr = 0;
                     if (method_has_pointer(get_transform) && method_has_pointer(get_parent) && method_has_pointer(get_game_object)) {
                         Il2CppObject* transform = get_transform[go]();
-                        if (transform && is_valid_pointer(transform)) {
+                        if (transform && is_valid_pointer(transform) && is_readable_bytes(transform, sizeof(Il2CppObject))) {
                             Il2CppObject* parent_transform = get_parent[transform]();
-                            if (parent_transform && is_valid_pointer(parent_transform)) {
+                            if (parent_transform && is_valid_pointer(parent_transform) && is_readable_bytes(parent_transform, sizeof(Il2CppObject))) {
                                 Il2CppObject* parent_go = get_game_object[parent_transform]();
-                                if (parent_go && is_valid_pointer(parent_go)) parent_addr = (uintptr_t)parent_go;
+                                if (parent_go && is_valid_pointer(parent_go) && is_readable_bytes(parent_go, sizeof(Il2CppObject))) parent_addr = (uintptr_t)parent_go;
                             }
                         }
                     }
@@ -1545,7 +1617,7 @@ namespace BNM_APP_NAMESPACE {
         }
         LOGD("[Scene] Enumeration source=%s total=%zu emitted=%zu hiddenNoScene=%zu excluded=%zu bytes=%zu",
              using_resources ? "Resources.FindObjectsOfTypeAll" : "FindObjectsOfType",
-             all_objects ? (size_t)all_objects->capacity : 0, emitted, hidden_without_scene, excluded, result.size());
+             scene_objects.size(), emitted, hidden_without_scene, excluded, result.size());
         return result;
     }
 
@@ -2006,7 +2078,7 @@ namespace BNM_APP_NAMESPACE {
             MethodBase public_get_components;
             for (auto& candidate : go_cls.GetMethods(true)) {
                 auto* info = candidate.GetInfo();
-                if (!info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name) ||
+                if (!info || !is_valid_pointer(info) || !is_readable(info, sizeof(MethodInfo)) || !info->name || !is_valid_pointer(info->name) ||
                     strcmp(info->name, "GetComponents") != 0 || info->parameters_count != 1 ||
                     info->is_generic || !method_has_pointer(candidate)) continue;
                 std::string parameter_type = get_param_type_name(info, 0);
@@ -2381,11 +2453,15 @@ namespace BNM_APP_NAMESPACE {
         svr.Get("/api/scene",[](const httplib::Request&, httplib::Response& res) {
             if (!mt_on_main_thread() && !mt_install()) {
                 res.status = 503;
-                res.set_content("{\"error\":\"main thread dispatcher unavailable\"}", "application/json");
+                res.set_content("{\"error\":\"" + js_esc(mt_last_error()) + "\"}", "application/json");
                 return;
             }
             std::string out;
-            if (!mt_call_string([]() { return scene_json(); }, out, 10000)) out = "{\"error\":\"timeout\"}";
+            if (!mt_call_string([]() { return scene_json(); }, out, 10000)) {
+                res.status = 504;
+                res.set_content("{\"error\":\"" + js_esc(out.empty() ? "main-thread scene enumeration failed" : out) + "\"}", "application/json");
+                return;
+            }
             res.set_content(out, "application/json");
         });
 

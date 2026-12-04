@@ -793,8 +793,14 @@ function open_ctrl_instance_picker(){
 async function load_scene(manual_reload){
   const requestId=++scene_load_generation;
   try{
-    let ls=await fetch('/api/scene').then(r=>r.json());
-    if(requestId!==scene_load_generation||!Array.isArray(ls))return;
+    const response=await fetch('/api/scene');
+    const ls=await response.json();
+    if(requestId!==scene_load_generation)return;
+    if(!response.ok||!Array.isArray(ls)){
+      const reason=ls&&ls.error?String(ls.error):`HTTP ${response.status}`;
+      document.getElementById('scene-tree').innerHTML=`<div style="padding:18px;color:var(--mth);">Scene loading failed: ${esc(reason)}</div>`;
+      return;
+    }
     full_scene_data=ls;
     live_scene_sig=scene_signature(full_scene_data);
     filter_scene();
@@ -805,7 +811,10 @@ async function load_scene(manual_reload){
         selected_go_addr=null;
       }
     }
-  }catch(e){}
+  }catch(e){
+    if(requestId===scene_load_generation)
+      document.getElementById('scene-tree').innerHTML=`<div style="padding:18px;color:var(--mth);">Scene loading failed: ${esc(e&&e.message?e.message:String(e))}</div>`;
+  }
 }
 
 let insp_sig='';

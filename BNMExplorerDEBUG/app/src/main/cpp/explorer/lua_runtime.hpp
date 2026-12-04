@@ -442,12 +442,12 @@ static void rt_pump_locked() {
 
 static void rt_pump_from_main();
 
-static void rt_worker_loop() {
+static void rt_worker_loop() noexcept {
     bool attached = false;
     bool failure_reported = false;
     for (;;) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(8));
         try {
+            std::this_thread::sleep_for(std::chrono::milliseconds(8));
             if (!attached) {
                 BNM::AttachIl2Cpp();
                 attached = BNM::CurrentIl2CppThread() != nullptr;
@@ -487,6 +487,7 @@ static void rt_ensure_worker() {
 }
 
 static void rt_pump_from_main() {
+    g_mt_tid.store((int)syscall(SYS_gettid), std::memory_order_release);
     try {
         std::unique_lock<std::recursive_mutex> lk(g_rt.mtx, std::try_to_lock);
         if (!lk.owns_lock()) return;
