@@ -1,3 +1,11 @@
+# Endpoints
+
+/llms.txt - this file
+/unityllm.txt - how to position objects in unity (read this!)
+/auth-research.txt - how to research game backend (you probably wont need that) 
+/S1lentsClientTemplate.zip - working mod menu for vr games (you can use this if user requested mod menu)
+
+
 # LuaBNM
 
 > LuaBNM is an embedded Lua 5.1 runtime for Unity IL2CPP games on Android and VR (arm64). Scripts call any IL2CPP class, field, property and method by name, hook native methods with Lua callbacks, read XR controller input, send HTTP and HTTPS requests, parse JSON, read and write workspace files and raw memory. Docs: https://silenterased.github.io/BNMExplorer/ - the running mod serves this exact file at http://DEVICE_IP:8080/llms.txt
