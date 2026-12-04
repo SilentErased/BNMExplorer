@@ -73,8 +73,8 @@ set(LUA_SOURCES
         lua/lundump.c lua/lvm.c lua/lzio.c lua/linit.c
 )
 
-set_source_files_properties(${LUA_SOURCES} PROPERTIES LANGUAGE C)
-set_source_files_properties(${LUA_SOURCES} PROPERTIES COMPILE_FLAGS "-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O2 -fomit-frame-pointer")
+set_source_files_properties(${LUA_SOURCES} PROPERTIES LANGUAGE CXX)
+set_source_files_properties(${LUA_SOURCES} PROPERTIES COMPILE_FLAGS "-fexceptions -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O2 -fomit-frame-pointer")
 
 add_library(${CMAKE_PROJECT_NAME} SHARED
         unity_dispatch.cpp

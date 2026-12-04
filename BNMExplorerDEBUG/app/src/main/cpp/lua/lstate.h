@@ -15,7 +15,11 @@
 
 
 
-struct lua_longjmp;  /* defined in ldo.c */
+struct lua_longjmp {
+  struct lua_longjmp *previous;
+  luai_jmpbuf b;
+  volatile int status;
+};
 
 
 /* table of globals */

@@ -21,74 +21,112 @@ extern "C" void bnm_audio_free_pcm(void* ptr);
 
 template <typename Fn>
 static bool audio_run_main(Fn&& fn, std::string& error, int timeout_ms = 10000) {
-    if (mt_on_main_thread() || !mt_pumping()) {
+    using task_type = typename std::decay<Fn>::type;
+    std::shared_ptr<task_type> task;
+    try {
+        task = std::make_shared<task_type>(std::forward<Fn>(fn));
+    } catch (const std::exception& e) {
+        error = e.what() ? e.what() : "native task allocation failed";
+        return false;
+    } catch (...) {
+        error = "native task allocation failed";
+        return false;
+    }
+    if (mt_on_main_thread()) {
         try {
-            fn();
+            (*task)();
             return true;
         } catch (const std::exception& e) {
-            error = e.what();
+            error = e.what() ? e.what() : "native error";
             return false;
         } catch (...) {
             error = "native error";
             return false;
         }
     }
+    if (!mt_install()) {
+        error = mt_last_error();
+        if (error.empty()) error = "main-thread hook is unavailable";
+        return false;
+    }
     struct audio_job {
         std::mutex m;
         std::condition_variable cv;
+        bool started = false;
         bool done = false;
+        bool cancelled = false;
         std::string error;
     };
-    auto job = std::make_shared<audio_job>();
-    mt_post([&fn, job]() -> bool {
-        std::string err;
-        try {
-            fn();
-        } catch (const std::exception& e) {
-            err = e.what();
-        } catch (...) {
-            err = "native error";
-        }
-        {
-            std::lock_guard<std::mutex> lk(job->m);
-            job->error = std::move(err);
-            job->done = true;
-        }
-        job->cv.notify_all();
-        return true;
-    }, true);
+    std::shared_ptr<audio_job> job;
+    try {
+        job = std::make_shared<audio_job>();
+    } catch (...) {
+        error = "main-thread task allocation failed";
+        return false;
+    }
+    bool queued = false;
+    try {
+        queued = mt_post([task, job]() -> bool {
+            {
+                std::lock_guard<std::mutex> lk(job->m);
+                if (job->cancelled) {
+                    job->done = true;
+                    job->cv.notify_all();
+                    return true;
+                }
+                job->started = true;
+            }
+            std::string task_error;
+            try {
+                (*task)();
+            } catch (const std::exception& e) {
+                task_error = e.what() ? e.what() : "native error";
+            } catch (...) {
+                task_error = "native error";
+            }
+            {
+                std::lock_guard<std::mutex> lk(job->m);
+                job->error = std::move(task_error);
+                job->done = true;
+            }
+            job->cv.notify_all();
+            return true;
+        }, true);
+    } catch (...) {
+        queued = false;
+    }
+    if (!queued) {
+        error = "main-thread task queue is unavailable";
+        return false;
+    }
     std::unique_lock<std::mutex> lk(job->m);
     if (!job->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return job->done; })) {
-        error = "timed out waiting for the main thread (is the game running?)";
-        return false;
+        if (!job->started) {
+            job->cancelled = true;
+            error = "timed out waiting for the main thread (is the game running?)";
+            return false;
+        }
+        job->cv.wait(lk, [&] { return job->done; });
     }
     error = job->error;
     return error.empty();
 }
-
 static void* audio_call_raw(MethodInfo* mi, void* inst, void** args, char* err, size_t err_size) {
-    if (!mi || !mi->methodPointer) {
-        snprintf(err, err_size, "method not found");
-        return nullptr;
-    }
-    Il2CppException* exc = nullptr;
-    void* ret = BNM::Internal::il2cppMethods.il2cpp_runtime_invoke(mi, inst, args, &exc);
-    if (exc) {
-        format_exception(exc, err, err_size);
-        return nullptr;
-    }
-    return ret;
+    return invoke_raw(mi, inst, args, err, err_size);
 }
-
 static Il2CppObject* audio_create_clip(const char* name, long frames, int channels, int rate, char* err, size_t err_size) {
     Il2CppClass* clip_klass = find_class_cached("UnityEngine.AudioClip", "");
-    if (!clip_klass) {
-        snprintf(err, err_size, "UnityEngine.AudioClip not found in this build");
+    if (!class_metadata_readable(clip_klass)) {
+        snprintf(err, err_size, "UnityEngine.AudioClip not found or metadata is invalid");
+        return nullptr;
+    }
+    if (!name || frames <= 0 || frames > INT32_MAX || channels <= 0 || channels > 32 || rate <= 0 || rate > 768000) {
+        snprintf(err, err_size, "AudioClip.Create arguments are outside supported limits");
         return nullptr;
     }
     MethodInfo* mi = nullptr;
     for (auto* m : find_candidates(clip_klass, "Create", 5)) {
-        if ((m->flags & 0x10) && m->methodPointer && type_full_name(bnm_method_parameter_type(m, 0)) == "System.String") {
+        if (method_metadata_readable(m) && (m->flags & 0x10) && m->methodPointer && type_full_name(bnm_method_parameter_type(m, 0)) == "System.String") {
             mi = m;
             break;
         }
@@ -98,6 +136,10 @@ static Il2CppObject* audio_create_clip(const char* name, long frames, int channe
         return nullptr;
     }
     auto* str = CreateMonoString(name);
+    if (!str) {
+        snprintf(err, err_size, "AudioClip name allocation failed");
+        return nullptr;
+    }
     int32_t f = (int32_t)frames;
     int32_t c = (int32_t)channels;
     int32_t r = (int32_t)rate;
@@ -108,22 +150,46 @@ static Il2CppObject* audio_create_clip(const char* name, long frames, int channe
 }
 
 static bool audio_fill_clip(Il2CppObject* clip, const float* pcm, long count, long offset, char* err, size_t err_size) {
+    if (!clip || !unity_object_alive(clip) || !is_unity_object_class(clip->klass) || !pcm || count <= 0 || offset < 0 ||
+        (uint64_t)count > (uint64_t)SIZE_MAX / sizeof(float)) {
+        snprintf(err, err_size, "AudioClip or PCM buffer is invalid");
+        return false;
+    }
     auto& m = BNM::Internal::il2cppMethods;
     Il2CppClass* single = find_class_cached("System.Single", "");
     if (!single || !m.il2cpp_array_new) {
         snprintf(err, err_size, "cannot allocate a float array");
         return false;
     }
-    auto* arr = m.il2cpp_array_new(single, (il2cpp_array_size_t)count);
-    if (!arr) {
+    auto* arr = (BNM::Structures::Mono::Array<float>*)m.il2cpp_array_new(single, (il2cpp_array_size_t)count);
+    if (!arr || !is_readable_bytes(arr, sizeof(BNM::Structures::Mono::Array<float>))) {
         snprintf(err, err_size, "float array allocation failed");
         return false;
     }
-    memcpy((uint8_t*)arr + 0x20, pcm, (size_t)count * 4);
+    il2cpp_array_size_t capacity = 0;
+    if (!safe_copy_bytes(&arr->capacity, &capacity, sizeof(capacity)) || capacity < (il2cpp_array_size_t)count) {
+        snprintf(err, err_size, "float array has an invalid capacity");
+        return false;
+    }
+    float* array_data = arr->GetData();
+    size_t pcm_bytes = (size_t)count * sizeof(float);
+    if (!array_data || !address_plausible((uintptr_t)array_data)) {
+        snprintf(err, err_size, "float array data is not readable");
+        return false;
+    }
+    for (size_t offset = 0; offset < pcm_bytes;) {
+        size_t chunk = std::min<size_t>(4096, pcm_bytes - offset);
+        if (!is_readable_bytes((const uint8_t*)array_data + offset, chunk)) {
+            snprintf(err, err_size, "float array data is not readable");
+            return false;
+        }
+        offset += chunk;
+    }
+    memcpy(array_data, pcm, pcm_bytes);
     const auto& candidates = find_candidates(clip->klass, "SetData", 2);
     MethodInfo* mi = nullptr;
     for (auto* cand : candidates) {
-        if (!cand->methodPointer) continue;
+        if (!method_metadata_readable(cand) || !cand->methodPointer) continue;
         std::string param = type_full_name(bnm_method_parameter_type(cand, 0));
         if (param.find("Single[]") != std::string::npos) {
             mi = cand;
@@ -137,15 +203,21 @@ static bool audio_fill_clip(Il2CppObject* clip, const float* pcm, long count, lo
     }
     void* args[2] = {arr, &offset};
     void* ret = audio_call_raw(mi, clip, args, err, err_size);
-    if (!ret) return false;
-    bool ok = *(uint8_t*)((uint8_t*)ret + sizeof(Il2CppObject)) != 0;
+    if (!ret || !is_readable_bytes(ret, sizeof(Il2CppObject) + sizeof(uint8_t))) return false;
+    uint8_t ok_value = 0;
+    if (!safe_copy_bytes((const uint8_t*)ret + sizeof(Il2CppObject), &ok_value, sizeof(ok_value))) return false;
+    bool ok = ok_value != 0;
     if (!ok) snprintf(err, err_size, "SetData returned false");
     return ok;
 }
 
 static bool audio_set_instance_value(Il2CppObject* target, const char* name, const void* value, size_t size, char* err, size_t err_size) {
+    if (!target || !unity_object_alive(target) || !name || !value) {
+        snprintf(err, err_size, "audio target or value is invalid");
+        return false;
+    }
     member_info mem = find_member(target->klass, name);
-    if (mem.setter && mem.setter->methodPointer) {
+    if (mem.setter && method_metadata_readable(mem.setter) && mem.setter->methodPointer) {
         void* arg = size == sizeof(void*) ? *(void* const*)value : const_cast<void*>(value);
         void* args[1] = {arg};
         char inner[192];
@@ -156,7 +228,9 @@ static bool audio_set_instance_value(Il2CppObject* target, const char* name, con
         }
         return true;
     }
-    if (mem.field) {
+    if (mem.field && field_metadata_readable(mem.field) && mem.field->offset >= 0 &&
+        (size_t)mem.field->offset <= (size_t)target->klass->instance_size &&
+        size <= (size_t)target->klass->instance_size - (size_t)mem.field->offset) {
         memcpy((uint8_t*)target + mem.field->offset, value, size);
         return true;
     }
@@ -168,11 +242,19 @@ static Il2CppObject* audio_make_source(Il2CppObject* clip, float volume, bool lo
     *out_go = nullptr;
     Il2CppClass* go_klass = find_class_cached("UnityEngine.GameObject", "");
     Il2CppClass* src_klass = find_class_cached("UnityEngine.AudioSource", "");
-    if (!go_klass || !src_klass) {
-        snprintf(err, err_size, "GameObject or AudioSource not found in this build");
+    if (!class_metadata_readable(go_klass) || !class_metadata_readable(src_klass)) {
+        snprintf(err, err_size, "GameObject or AudioSource not found or metadata is invalid");
+        return nullptr;
+    }
+    if (!clip || !unity_object_alive(clip) || (parent_go && !unity_object_alive(parent_go))) {
+        snprintf(err, err_size, "audio clip or parent GameObject is invalid");
         return nullptr;
     }
     auto& m = BNM::Internal::il2cppMethods;
+    if (!m.il2cpp_object_new) {
+        snprintf(err, err_size, "il2cpp_object_new is unavailable");
+        return nullptr;
+    }
     Il2CppObject* go = m.il2cpp_object_new(go_klass);
     if (!go) {
         snprintf(err, err_size, "GameObject allocation failed");
@@ -183,6 +265,10 @@ static Il2CppObject* audio_make_source(Il2CppObject* clip, float volume, bool lo
         const auto& ctors = find_candidates(go_klass, ".ctor", 1);
         if (!ctors.empty() && ctors.front()->methodPointer) {
             auto* name = CreateMonoString("LuaBNM_Audio");
+            if (!name || !method_metadata_readable(ctors.front())) {
+                snprintf(err, err_size, "GameObject constructor metadata or name is invalid");
+                return nullptr;
+            }
             void* args[1] = {(void*)name};
             audio_call_raw(ctors.front(), go, args, err, err_size);
             if (err[0]) return nullptr;
@@ -200,7 +286,7 @@ static Il2CppObject* audio_make_source(Il2CppObject* clip, float volume, bool lo
         }
         MethodInfo* mi = nullptr;
         for (auto* cand : find_candidates(go_klass, "AddComponent", 1)) {
-            if (cand->methodPointer && type_full_name(bnm_method_parameter_type(cand, 0)) == "System.Type") {
+            if (method_metadata_readable(cand) && cand->methodPointer && type_full_name(bnm_method_parameter_type(cand, 0)) == "System.Type") {
                 mi = cand;
                 break;
             }
@@ -283,8 +369,12 @@ static bool audio_route_mic(Il2CppObject* clip, bool loop, bool restore, char* e
     }
     if (!instance || !address_plausible((uintptr_t)instance)) {
         member_info inst_m = find_member(tagger, "Instance");
-        if (inst_m.field) {
+        if (inst_m.field && field_metadata_readable(inst_m.field)) {
             auto& m = BNM::Internal::il2cppMethods;
+            if (!m.il2cpp_field_static_get_value) {
+                snprintf(err, err_size, "static Instance field access is unavailable");
+                return false;
+            }
             uint8_t slot[16];
             memset(slot, 0, sizeof(slot));
             if (m.il2cpp_runtime_class_init && inst_m.field->parent) m.il2cpp_runtime_class_init(inst_m.field->parent);

@@ -1,10 +1,12 @@
 #pragma once
 #include <string>
 #include <unordered_map>
+#include <mutex>
 #include <cstring>
 #include <cstdint>
 #include <cmath>
 #include <cstdio>
+#include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -67,20 +69,29 @@ static const char* vec_keys_rgba[4] = {"r", "g", "b", "a"};
 
 static void push_object(lua_State* L, Il2CppObject* obj);
 static uintptr_t ref_address_at(lua_State* L, int idx, bool& is_ref);
+static bool address_plausible(uintptr_t p);
+static bool is_readable_bytes(const void* ptr, size_t size);
+static bool safe_copy_cstring(const char* value, char* output, size_t capacity);
 
 static int absolute_index(lua_State* L, int idx) {
     return (idx < 0 && idx > LUA_REGISTRYINDEX) ? lua_gettop(L) + idx + 1 : idx;
 }
 
 static std::string type_full_name(const Il2CppType* t) {
-    if (!t) return "";
+    if (!t || !address_plausible((uintptr_t)t) || !is_readable_bytes(t, sizeof(Il2CppType))) return "";
     try {
         Class c(t);
         if (!c.IsValid()) return "";
         auto* k = c.GetClass();
-        if (!k || !k->name) return "";
-        std::string n = k->name;
-        if (k->namespaze && k->namespaze[0] != '\0') n = std::string(k->namespaze) + "." + n;
+        if (!k || !address_plausible((uintptr_t)k) || !is_readable_bytes(k, sizeof(Il2CppClass))) return "";
+        char class_name[512];
+        if (!safe_copy_cstring(k->name, class_name, sizeof(class_name))) return "";
+        std::string n = class_name;
+        if (k->namespaze) {
+            char namespace_name[512];
+            if (safe_copy_cstring(k->namespaze, namespace_name, sizeof(namespace_name)) && namespace_name[0] != '\0')
+                n = std::string(namespace_name) + "." + n;
+        }
         return n;
     } catch (...) {
         return "";
@@ -118,9 +129,13 @@ static value_kind kind_from_name(const std::string& n) {
 
 static value_kind kind_from_type(const Il2CppType* t) {
     static std::unordered_map<const Il2CppType*, value_kind> cache;
-    if (!t) return value_kind::unsupported;
-    auto it = cache.find(t);
-    if (it != cache.end()) return it->second;
+    static std::mutex cache_mtx;
+    if (!t || !address_plausible((uintptr_t)t) || !is_readable_bytes(t, sizeof(Il2CppType))) return value_kind::unsupported;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx);
+        auto it = cache.find(t);
+        if (it != cache.end()) return it->second;
+    }
     value_kind k = kind_from_name(type_full_name(t));
     if (k == value_kind::unknown) {
         Class c(t);
@@ -131,8 +146,8 @@ static value_kind kind_from_type(const Il2CppType* t) {
         else k = value_kind::object;
     }
     if (t->byref && k != value_kind::nothing) k = value_kind::unsupported;
-    cache[t] = k;
-    return k;
+    std::lock_guard<std::mutex> lk(cache_mtx);
+    return cache.emplace(t, k).first->second;
 }
 
 static size_t kind_size(value_kind k) {
@@ -193,33 +208,167 @@ struct value_pipe_holder {
     }
 };
 
-static bool is_readable_bytes(const void* ptr, size_t size) {
-    if (!ptr || size == 0 || size > 4096) return false;
-    if (!address_plausible((uintptr_t)ptr)) return false;
+static bool safe_copy_bytes(const void* ptr, void* output, size_t size) {
+    if (!ptr || !output || size == 0 || size > 4096 || !address_plausible((uintptr_t)ptr)) return false;
+    uintptr_t base = (uintptr_t)ptr;
+    if (base > UINTPTR_MAX - size) return false;
     static thread_local value_pipe_holder holder;
     if (holder.failed) return false;
-    if (holder.fds[0] < 0) {
-        if (pipe2(holder.fds, O_CLOEXEC | O_NONBLOCK) != 0) {
-            holder.failed = true;
-            return true;
+    if (holder.fds[0] < 0 && pipe2(holder.fds, O_CLOEXEC | O_NONBLOCK) != 0) {
+        holder.failed = true;
+        return false;
+    }
+    ssize_t written;
+    do {
+        written = write(holder.fds[1], ptr, size);
+    } while (written < 0 && errno == EINTR);
+    if (written != (ssize_t)size) {
+        char sink[256];
+        ssize_t remaining = written > 0 ? written : 0;
+        while (remaining > 0) {
+            ssize_t count;
+            do {
+                count = read(holder.fds[0], sink, (size_t)remaining < sizeof(sink) ? (size_t)remaining : sizeof(sink));
+            } while (count < 0 && errno == EINTR);
+            if (count <= 0) break;
+            remaining -= count;
         }
+        return false;
     }
-    ssize_t w = write(holder.fds[1], ptr, size);
-    if (w < 0) return false;
-    char sink[256];
-    ssize_t left = w;
-    while (left > 0) {
-        ssize_t r = read(holder.fds[0], sink, (size_t)left < sizeof(sink) ? (size_t)left : sizeof(sink));
-        if (r <= 0) break;
-        left -= r;
+    size_t total = 0;
+    auto* destination = static_cast<uint8_t*>(output);
+    while (total < size) {
+        ssize_t count;
+        do {
+            count = read(holder.fds[0], destination + total, size - total);
+        } while (count < 0 && errno == EINTR);
+        if (count <= 0) {
+            char sink[256];
+            ssize_t remaining = (ssize_t)(size - total);
+            while (remaining > 0) {
+                ssize_t drained;
+                do {
+                    drained = read(holder.fds[0], sink, (size_t)remaining < sizeof(sink) ? (size_t)remaining : sizeof(sink));
+                } while (drained < 0 && errno == EINTR);
+                if (drained <= 0) break;
+                remaining -= drained;
+            }
+            return false;
+        }
+        total += (size_t)count;
     }
-    return (size_t)w == size;
+    return true;
+}
+
+static bool is_readable_bytes(const void* ptr, size_t size) {
+    if (!ptr || size == 0 || size > 16U * 1024U * 1024U || !address_plausible((uintptr_t)ptr)) return false;
+    uintptr_t base = (uintptr_t)ptr;
+    if (base > UINTPTR_MAX - size) return false;
+    uint8_t scratch[256];
+    size_t offset = 0;
+    while (offset < size) {
+        size_t chunk = size - offset;
+        if (chunk > sizeof(scratch)) chunk = sizeof(scratch);
+        if (!safe_copy_bytes((const void*)(base + offset), scratch, chunk)) return false;
+        offset += chunk;
+    }
+    return true;
+}
+
+static bool safe_copy_cstring(const char* value, char* output, size_t capacity) {
+    if (!value || !output || capacity < 2 || capacity > 4096 || !address_plausible((uintptr_t)value)) return false;
+    size_t offset = 0;
+    while (offset < capacity - 1) {
+        char chunk[32];
+        size_t count = capacity - 1 - offset;
+        if (count > sizeof(chunk)) count = sizeof(chunk);
+        uintptr_t base = (uintptr_t)value;
+        if (base > UINTPTR_MAX - offset) return false;
+        if (!safe_copy_bytes((const void*)(base + offset), chunk, count)) {
+            bool copied = false;
+            for (size_t i = 0; i < count; i++) {
+                if (!safe_copy_bytes((const void*)(base + offset + i), &chunk[i], 1)) return false;
+                copied = true;
+                if (chunk[i] == '\0') {
+                    memcpy(output + offset, chunk, i + 1);
+                    return true;
+                }
+            }
+            if (!copied) return false;
+        }
+        for (size_t i = 0; i < count; i++) {
+            output[offset + i] = chunk[i];
+            if (chunk[i] == '\0') return true;
+        }
+        offset += count;
+    }
+    output[capacity - 1] = '\0';
+    return false;
+}
+
+static bool safe_cstring_equals(const char* value, const char* expected) {
+    if (!value || !expected) return false;
+    char local[512];
+    if (!safe_copy_cstring(value, local, sizeof(local))) return false;
+    return strcmp(local, expected) == 0;
+}
+
+static void append_utf8_codepoint(std::string& output, uint32_t codepoint) {
+    if (codepoint <= 0x7F) {
+        output.push_back((char)codepoint);
+    } else if (codepoint <= 0x7FF) {
+        output.push_back((char)(0xC0 | (codepoint >> 6)));
+        output.push_back((char)(0x80 | (codepoint & 0x3F)));
+    } else if (codepoint <= 0xFFFF) {
+        output.push_back((char)(0xE0 | (codepoint >> 12)));
+        output.push_back((char)(0x80 | ((codepoint >> 6) & 0x3F)));
+        output.push_back((char)(0x80 | (codepoint & 0x3F)));
+    } else {
+        output.push_back((char)(0xF0 | (codepoint >> 18)));
+        output.push_back((char)(0x80 | ((codepoint >> 12) & 0x3F)));
+        output.push_back((char)(0x80 | ((codepoint >> 6) & 0x3F)));
+        output.push_back((char)(0x80 | (codepoint & 0x3F)));
+    }
+}
+
+static bool safe_managed_string_to_utf8(const BNM::Structures::Mono::String* value, std::string& output, size_t max_chars = 512) {
+    output.clear();
+    if (!value || max_chars == 0 || max_chars > 1024) return false;
+    uintptr_t base = (uintptr_t)value;
+    if (!address_plausible(base) || base > UINTPTR_MAX - sizeof(Il2CppObject) - sizeof(int32_t)) return false;
+    if (!is_readable_bytes(value, sizeof(Il2CppObject))) return false;
+    int32_t length = 0;
+    uintptr_t length_address = base + sizeof(Il2CppObject);
+    if (!safe_copy_bytes((const void*)length_address, &length, sizeof(length)) || length < 0 || length > 1000000) return false;
+    size_t take = std::min<size_t>((size_t)length, max_chars);
+    if (take == 0) return true;
+    if (take > (SIZE_MAX / sizeof(uint16_t))) return false;
+    uintptr_t chars_address = length_address + sizeof(int32_t);
+    if (chars_address > UINTPTR_MAX - take * sizeof(uint16_t)) return false;
+    uint16_t chars[1024];
+    if (!safe_copy_bytes((const void*)chars_address, chars, take * sizeof(uint16_t))) return false;
+    output.reserve(take * 3 + 4);
+    for (size_t i = 0; i < take; i++) {
+        uint32_t codepoint = chars[i];
+        if (codepoint >= 0xD800 && codepoint <= 0xDBFF) {
+            if (i + 1 < take && chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF) {
+                codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (chars[++i] - 0xDC00);
+            } else {
+                codepoint = 0xFFFD;
+            }
+        } else if (codepoint >= 0xDC00 && codepoint <= 0xDFFF) {
+            codepoint = 0xFFFD;
+        }
+        append_utf8_codepoint(output, codepoint);
+    }
+    if ((size_t)length > take) output += "...";
+    return true;
 }
 
 static const size_t max_struct_bytes = 1024;
 
 static size_t struct_data_size(const Il2CppType* t) {
-    if (!t || !bnm_type_is_value_type(t)) return 0;
+    if (!t || !address_plausible((uintptr_t)t) || !is_readable_bytes(t, sizeof(Il2CppType)) || !bnm_type_is_value_type(t)) return 0;
     try {
         Class c(t);
         auto* k = c.IsValid() ? c.GetClass() : nullptr;
@@ -238,7 +387,7 @@ enum class arg_shape {
 };
 
 static arg_shape arg_shape_of(const Il2CppType* t) {
-    if (!t) return arg_shape::normal;
+    if (!t || !address_plausible((uintptr_t)t) || !is_readable_bytes(t, sizeof(Il2CppType))) return arg_shape::normal;
     if (t->byref) return arg_shape::byref;
     value_kind k = kind_from_type(t);
     if ((k == value_kind::unsupported || k == value_kind::unknown) && bnm_type_is_value_type(t)) return arg_shape::inplace;
@@ -558,8 +707,10 @@ static void push_from_memory(lua_State* L, value_kind k, const void* mem) {
         case value_kind::float32: lua_pushnumber(L, *(const float*)mem); break;
         case value_kind::float64: lua_pushnumber(L, *(const double*)mem); break;
         case value_kind::string: {
-            auto* s = *(BNM::Structures::Mono::String* const*)mem;
-            if (s) lua_pushstring(L, s->str().c_str());
+            BNM::Structures::Mono::String* value = nullptr;
+            memcpy(&value, mem, sizeof(value));
+            std::string text;
+            if (safe_managed_string_to_utf8(value, text)) lua_pushlstring(L, text.data(), text.size());
             else lua_pushnil(L);
             break;
         }
@@ -578,8 +729,9 @@ static void push_return(lua_State* L, value_kind k, void* ret) {
         return;
     }
     if (k == value_kind::string) {
-        auto* s = (BNM::Structures::Mono::String*)ret;
-        lua_pushstring(L, s->str().c_str());
+        std::string text;
+        if (safe_managed_string_to_utf8((BNM::Structures::Mono::String*)ret, text)) lua_pushlstring(L, text.data(), text.size());
+        else lua_pushnil(L);
         return;
     }
     if (k == value_kind::object) {

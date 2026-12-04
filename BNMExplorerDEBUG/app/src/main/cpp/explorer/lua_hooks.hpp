@@ -6,6 +6,7 @@
 #include <mutex>
 #include <string>
 #include <type_traits>
+#include <thread>
 #include <utility>
 #include <vector>
 #include <dobby.h>
@@ -45,12 +46,13 @@ struct lua_hook_param {
 struct lua_hook_entry {
     std::atomic<bool> active{false};
     std::atomic<uint64_t> calls{0};
-    bool installed = false;
+    std::atomic<bool> installed{false};
+    std::atomic<bool> installing{false};
     bool is_static = false;
     int param_count = 0;
     int callback_ref = LUA_NOREF;
     void* address = nullptr;
-    void* original = nullptr;
+    std::atomic<void*> original{nullptr};
     value_kind return_kind = value_kind::unsupported;
     lua_hook_param params[lua_hook_max_params];
     std::string label;
@@ -74,6 +76,15 @@ static int g_lua_hook_null_marker = 0;
 static thread_local lua_hook_entry* g_lua_hook_current = nullptr;
 static thread_local const lua_hook_regs* g_lua_hook_current_regs = nullptr;
 static thread_local uintptr_t g_lua_hook_current_caller = 0;
+
+static void* lua_hook_original_pointer(lua_hook_entry& entry) noexcept {
+    void* original = entry.original.load(std::memory_order_acquire);
+    while (!original && entry.installing.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+        original = entry.original.load(std::memory_order_acquire);
+    }
+    return original;
+}
 
 static bool lua_hook_is_word_kind(value_kind kind) {
     switch (kind) {
@@ -118,7 +129,8 @@ static void lua_hook_push_word(lua_State* L, value_kind kind, uint64_t raw) {
     }
     if (kind == value_kind::string) {
         auto* value = (BNM::Structures::Mono::String*)(uintptr_t)raw;
-        if (value) lua_pushstring(L, value->str().c_str());
+        std::string text;
+        if (safe_managed_string_to_utf8(value, text)) lua_pushlstring(L, text.data(), text.size());
         else lua_pushnil(L);
         return;
     }
@@ -219,120 +231,142 @@ static bool lua_hook_is_original_token(lua_State* L, int index) {
 static lua_hook_result lua_hook_dispatch(int slot, const lua_hook_regs& regs, uintptr_t caller) {
     lua_hook_result result{};
     lua_hook_entry& entry = g_lua_hooks[slot];
-    if (!entry.installed || !entry.active.load(std::memory_order_acquire)) return result;
-
-    std::lock_guard<std::recursive_mutex> lock(g_rt.mtx);
-    if (!entry.active.load(std::memory_order_acquire) || !g_rt.state || entry.callback_ref == LUA_NOREF) return result;
-
-    BNM::AttachIl2Cpp();
-    entry.calls.fetch_add(1, std::memory_order_relaxed);
-    lua_State* L = g_rt.state;
-    int base = lua_gettop(L);
-    double previous_deadline = g_rt.deadline;
-    lua_hook_entry* previous_entry = g_lua_hook_current;
-    const lua_hook_regs* previous_regs = g_lua_hook_current_regs;
-    uintptr_t previous_caller = g_lua_hook_current_caller;
-    g_lua_hook_current = &entry;
-    g_lua_hook_current_regs = &regs;
-    g_lua_hook_current_caller = caller;
-
-    lua_rawgeti(L, LUA_REGISTRYINDEX, entry.callback_ref);
-    int pushed = 0;
-    if (!entry.is_static) {
-        push_object(L, (Il2CppObject*)(uintptr_t)regs.x[0]);
-        ++pushed;
-    }
-    for (int i = 0; i < entry.param_count; ++i) lua_hook_push_param(L, entry.params[i], regs);
-    pushed += entry.param_count;
-
-    g_rt.deadline = rt_now() + callback_timeout_seconds;
-    int status = lua_pcall(L, pushed, 1, 0);
-    g_rt.deadline = previous_deadline;
-    g_lua_hook_current = previous_entry;
-    g_lua_hook_current_regs = previous_regs;
-    g_lua_hook_current_caller = previous_caller;
-
-    if (status != 0) {
-        const char* error = lua_tostring(L, -1);
-        rt_append_output("[Hook " + std::to_string(slot + 1) + " " + entry.label + "] " + (error ? error : "Lua callback failed"));
-        lua_settop(L, base);
-        return result;
-    }
-
-    int value_index = lua_gettop(L);
-    if (entry.return_kind == value_kind::nothing) {
-        result.call_original = (lua_isboolean(L, value_index) && lua_toboolean(L, value_index)) || lua_hook_is_original_token(L, value_index);
-    } else if (lua_isnil(L, value_index) || lua_hook_is_original_token(L, value_index)) {
-        result.call_original = true;
-    } else if (kind_is_vector(entry.return_kind)) {
-        result.call_original = false;
-        vec_value v{};
-        if (read_vec(L, value_index, v)) {
-            if (entry.return_kind == value_kind::color && v.n < 4) v.c[3] = 1.0f;
-            int n = kind_components(entry.return_kind);
-            for (int i = 0; i < n; ++i) result.vec[i] = v.c[i];
+    try {
+        if (!entry.installed.load(std::memory_order_acquire) || !entry.active.load(std::memory_order_acquire)) return result;
+        std::lock_guard<std::recursive_mutex> lock(g_rt.mtx);
+        if (!entry.active.load(std::memory_order_acquire) || !g_rt.state || entry.callback_ref == LUA_NOREF) return result;
+        il2cpp_thread_scope thread_scope;
+        if (!BNM::CurrentIl2CppThread()) return result;
+        entry.calls.fetch_add(1, std::memory_order_relaxed);
+        lua_State* L = g_rt.state;
+        int base = lua_gettop(L);
+        double previous_deadline = g_rt.deadline;
+        lua_hook_entry* previous_entry = g_lua_hook_current;
+        const lua_hook_regs* previous_regs = g_lua_hook_current_regs;
+        uintptr_t previous_caller = g_lua_hook_current_caller;
+        g_lua_hook_current = &entry;
+        g_lua_hook_current_regs = &regs;
+        g_lua_hook_current_caller = caller;
+        try {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, entry.callback_ref);
+            int pushed = 0;
+            if (!entry.is_static) {
+                push_object(L, (Il2CppObject*)(uintptr_t)regs.x[0]);
+                ++pushed;
+            }
+            for (int i = 0; i < entry.param_count; ++i) lua_hook_push_param(L, entry.params[i], regs);
+            pushed += entry.param_count;
+            g_rt.deadline = rt_now() + callback_timeout_seconds;
+            int status = lua_pcall(L, pushed, 1, 0);
+            if (status != 0) {
+                const char* error = lua_tostring(L, -1);
+                try { rt_append_output("[Hook " + std::to_string(slot + 1) + " " + entry.label + "] " + (error ? error : "Lua callback failed")); } catch (...) {}
+            } else {
+                int value_index = lua_gettop(L);
+                if (entry.return_kind == value_kind::nothing) {
+                    result.call_original = (lua_isboolean(L, value_index) && lua_toboolean(L, value_index)) || lua_hook_is_original_token(L, value_index);
+                } else if (lua_isnil(L, value_index) || lua_hook_is_original_token(L, value_index)) {
+                    result.call_original = true;
+                } else if (kind_is_vector(entry.return_kind)) {
+                    result.call_original = false;
+                    vec_value v{};
+                    if (read_vec(L, value_index, v)) {
+                        if (entry.return_kind == value_kind::color && v.n < 4) v.c[3] = 1.0f;
+                        int n = kind_components(entry.return_kind);
+                        for (int i = 0; i < n; ++i) result.vec[i] = v.c[i];
+                    }
+                } else {
+                    result.call_original = false;
+                    if (entry.return_kind == value_kind::float32) result.f32 = (float)lua_tonumber(L, value_index);
+                    else if (entry.return_kind == value_kind::float64) result.f64 = (double)lua_tonumber(L, value_index);
+                    else result.word = lua_hook_read_word(L, value_index, entry.return_kind);
+                }
+            }
+            g_rt.deadline = previous_deadline;
+            g_lua_hook_current = previous_entry;
+            g_lua_hook_current_regs = previous_regs;
+            g_lua_hook_current_caller = previous_caller;
+            lua_settop(L, base);
+        } catch (...) {
+            g_rt.deadline = previous_deadline;
+            g_lua_hook_current = previous_entry;
+            g_lua_hook_current_regs = previous_regs;
+            g_lua_hook_current_caller = previous_caller;
+            try { lua_settop(L, base); } catch (...) {}
+            throw;
         }
-    } else {
-        result.call_original = false;
-        if (entry.return_kind == value_kind::float32) result.f32 = (float)lua_tonumber(L, value_index);
-        else if (entry.return_kind == value_kind::float64) result.f64 = (double)lua_tonumber(L, value_index);
-        else result.word = lua_hook_read_word(L, value_index, entry.return_kind);
+    } catch (const std::exception& e) {
+        try { rt_append_output(std::string("HookDispatchException: ") + e.what()); } catch (...) {}
+    } catch (...) {
+        try { rt_append_output("HookDispatchException: unknown native exception"); } catch (...) {}
     }
-    lua_settop(L, base);
     return result;
 }
 
 template<typename R>
-static R lua_hook_call_original(void* original, const lua_hook_regs& r) {
+static R lua_hook_call_original(void* original, const lua_hook_regs& r) noexcept {
     using fn_t = R (*)(LUA_HOOK_PARAMS);
     auto fn = (fn_t)original;
     if constexpr (std::is_void_v<R>) {
-        if (fn) fn(LUA_HOOK_UNPACK(r));
+        try {
+            if (fn) fn(LUA_HOOK_UNPACK(r));
+        } catch (...) {
+            try { rt_append_output("HookOriginalException: unknown native exception"); } catch (...) {}
+        }
     } else {
-        return fn ? fn(LUA_HOOK_UNPACK(r)) : R{};
+        try {
+            return fn ? fn(LUA_HOOK_UNPACK(r)) : R{};
+        } catch (...) {
+            try { rt_append_output("HookOriginalException: unknown native exception"); } catch (...) {}
+            return R{};
+        }
     }
 }
 
 template<int Slot>
-static uint64_t lua_hook_word(LUA_HOOK_PARAMS) {
+static uint64_t lua_hook_word(LUA_HOOK_PARAMS) noexcept {
     lua_hook_regs regs = LUA_HOOK_REGS;
     lua_hook_entry& entry = g_lua_hooks[Slot];
-    if (!entry.installed) return 0;
+    void* original = lua_hook_original_pointer(entry);
+    if (!original) return 0;
     lua_hook_result result = lua_hook_dispatch(Slot, regs, (uintptr_t)__builtin_return_address(0));
     if (!result.call_original) return result.word;
     if (entry.return_kind == value_kind::nothing) {
-        lua_hook_call_original<void>(entry.original, regs);
+        lua_hook_call_original<void>(original, regs);
         return 0;
     }
-    return lua_hook_call_original<uint64_t>(entry.original, regs);
+    return lua_hook_call_original<uint64_t>(original, regs);
 }
 
 template<int Slot>
-static float lua_hook_float(LUA_HOOK_PARAMS) {
+static float lua_hook_float(LUA_HOOK_PARAMS) noexcept {
     lua_hook_regs regs = LUA_HOOK_REGS;
     lua_hook_entry& entry = g_lua_hooks[Slot];
-    if (!entry.installed) return 0.0f;
+    void* original = lua_hook_original_pointer(entry);
+    if (!original) return 0.0f;
     lua_hook_result result = lua_hook_dispatch(Slot, regs, (uintptr_t)__builtin_return_address(0));
-    return result.call_original ? lua_hook_call_original<float>(entry.original, regs) : result.f32;
+    return result.call_original ? lua_hook_call_original<float>(original, regs) : result.f32;
 }
 
 template<int Slot>
-static double lua_hook_double(LUA_HOOK_PARAMS) {
+static double lua_hook_double(LUA_HOOK_PARAMS) noexcept {
     lua_hook_regs regs = LUA_HOOK_REGS;
     lua_hook_entry& entry = g_lua_hooks[Slot];
-    if (!entry.installed) return 0.0;
+    void* original = lua_hook_original_pointer(entry);
+    if (!original) return 0.0;
     lua_hook_result result = lua_hook_dispatch(Slot, regs, (uintptr_t)__builtin_return_address(0));
-    return result.call_original ? lua_hook_call_original<double>(entry.original, regs) : result.f64;
+    return result.call_original ? lua_hook_call_original<double>(original, regs) : result.f64;
 }
 
 template<int Slot>
-static lua_hook_vec_ret lua_hook_vec(LUA_HOOK_PARAMS) {
+static lua_hook_vec_ret lua_hook_vec(LUA_HOOK_PARAMS) noexcept {
     lua_hook_regs regs = LUA_HOOK_REGS;
     lua_hook_entry& entry = g_lua_hooks[Slot];
     lua_hook_vec_ret out{};
-    if (!entry.installed) return out;
+    void* original = lua_hook_original_pointer(entry);
+    if (!original) return out;
     lua_hook_result result = lua_hook_dispatch(Slot, regs, (uintptr_t)__builtin_return_address(0));
-    if (result.call_original) return lua_hook_call_original<lua_hook_vec_ret>(entry.original, regs);
+    if (result.call_original) return lua_hook_call_original<lua_hook_vec_ret>(original, regs);
     for (int i = 0; i < 4; ++i) out.v[i] = result.vec[i];
     return out;
 }
@@ -401,7 +435,10 @@ static std::string lua_hook_param_type(const MethodInfo* mi, int index) {
 }
 
 static std::string lua_hook_method_signature(const MethodInfo* mi) {
-    std::string out = std::string(mi->name) + "(";
+    if (!method_metadata_readable(mi)) return "?";
+    char method_name[512];
+    if (!safe_copy_cstring(mi->name, method_name, sizeof(method_name))) return "?";
+    std::string out = std::string(method_name) + "(";
     for (int i = 0; i < (int)mi->parameters_count; ++i) {
         if (i) out += ", ";
         std::string full = lua_hook_param_type(mi, i);
@@ -499,7 +536,7 @@ static MethodInfo* lua_hook_pick_method(lua_State* L, Il2CppClass* klass, const 
 
 static int lua_hook_allocate_slot(void* address, value_kind return_kind, bool& reuse) {
     for (int i = 0; i < lua_hook_slot_count; ++i) {
-        if (g_lua_hooks[i].installed && g_lua_hooks[i].address == address) {
+        if (g_lua_hooks[i].installed.load(std::memory_order_acquire) && g_lua_hooks[i].address == address) {
             reuse = true;
             return i;
         }
@@ -508,11 +545,11 @@ static int lua_hook_allocate_slot(void* address, value_kind return_kind, bool& r
     const bool needs_float_slot = return_kind == value_kind::float32 || return_kind == value_kind::float64 || kind_is_vector(return_kind);
     if (needs_float_slot) {
         for (int i = 0; i < lua_hook_float_slot_count; ++i)
-            if (!g_lua_hooks[i].installed) return i;
+            if (!g_lua_hooks[i].installed.load(std::memory_order_acquire)) return i;
         return -1;
     }
     for (int i = lua_hook_slot_count - 1; i >= 0; --i)
-        if (!g_lua_hooks[i].installed) return i;
+        if (!g_lua_hooks[i].installed.load(std::memory_order_acquire)) return i;
     return -1;
 }
 
@@ -522,7 +559,8 @@ static int l_hook_method(lua_State* L) {
     luaL_checktype(L, 4, LUA_TFUNCTION);
     const char* assembly_name = lua_gettop(L) >= 5 && lua_isstring(L, 5) ? lua_tostring(L, 5) : "";
 
-    BNM::AttachIl2Cpp();
+    il2cpp_thread_scope thread_scope;
+    if (!BNM::CurrentIl2CppThread()) return luaL_error(L, "IL2CPP thread attachment is unavailable");
     Il2CppClass* klass = find_class_cached(class_name, assembly_name);
     if (!klass) return luaL_error(L, "class '%s' not found", class_name);
 
@@ -553,7 +591,9 @@ static int l_hook_method(lua_State* L) {
     entry.return_kind = return_kind;
     std::string error;
     if (!lua_hook_assign_registers(method, entry, error)) return luaL_error(L, "%s", error.c_str());
-    entry.label = lua_class_full_name(bnm_method_class(method)) + "::" + method->name;
+    char safe_method_name[512];
+    if (!safe_copy_cstring(method->name, safe_method_name, sizeof(safe_method_name))) return luaL_error(L, "hook_method: invalid method name");
+    entry.label = lua_class_full_name(bnm_method_class(method)) + "::" + safe_method_name;
 
     lua_pushvalue(L, 4);
     entry.callback_ref = luaL_ref(L, LUA_REGISTRYINDEX);
@@ -564,15 +604,19 @@ static int l_hook_method(lua_State* L) {
         else if (return_kind == value_kind::float64) replacement = (dobby_dummy_func_t)g_lua_hook_double_thunks[slot];
         else if (kind_is_vector(return_kind)) replacement = (dobby_dummy_func_t)g_lua_hook_vec_thunks[slot];
         dobby_dummy_func_t original = nullptr;
+        entry.installing.store(true, std::memory_order_release);
         int status = DobbyHook(address, replacement, &original);
         if (status != RT_SUCCESS || !original) {
+            if (status == RT_SUCCESS) DobbyDestroy(address);
+            entry.installing.store(false, std::memory_order_release);
             luaL_unref(L, LUA_REGISTRYINDEX, entry.callback_ref);
             entry.callback_ref = LUA_NOREF;
             return luaL_error(L, "DobbyHook failed (%d)", status);
         }
+        entry.original.store((void*)original, std::memory_order_release);
         entry.address = address;
-        entry.original = (void*)original;
-        entry.installed = true;
+        entry.installed.store(true, std::memory_order_release);
+        entry.installing.store(false, std::memory_order_release);
     }
     entry.calls.store(0);
     entry.active.store(true, std::memory_order_release);
@@ -581,7 +625,7 @@ static int l_hook_method(lua_State* L) {
 }
 
 static lua_hook_entry* lua_hook_by_id(int id) {
-    return id >= 1 && id <= lua_hook_slot_count && g_lua_hooks[id - 1].installed ? &g_lua_hooks[id - 1] : nullptr;
+    return id >= 1 && id <= lua_hook_slot_count && g_lua_hooks[id - 1].installed.load(std::memory_order_acquire) ? &g_lua_hooks[id - 1] : nullptr;
 }
 
 static void lua_hook_deactivate(lua_hook_entry& entry) {
@@ -593,7 +637,7 @@ static void lua_hook_deactivate(lua_hook_entry& entry) {
 static int lua_hooks_deactivate_all() {
     int disabled = 0;
     for (auto& entry : g_lua_hooks) {
-        if (!entry.installed || !entry.active.load()) continue;
+        if (!entry.installed.load(std::memory_order_acquire) || !entry.active.load()) continue;
         lua_hook_deactivate(entry);
         ++disabled;
     }
@@ -626,7 +670,7 @@ static int l_hook_list(lua_State* L) {
     int row = 0;
     for (int i = 0; i < lua_hook_slot_count; ++i) {
         lua_hook_entry& entry = g_lua_hooks[i];
-        if (!entry.installed) continue;
+        if (!entry.installed.load(std::memory_order_acquire)) continue;
         lua_newtable(L);
         lua_pushinteger(L, i + 1);
         lua_setfield(L, -2, "id");
@@ -675,7 +719,7 @@ static const char* lua_hook_kind_label(value_kind k) {
 
 static lua_hook_entry* lua_hook_check_entry(lua_State* L) {
     int id = (int)luaL_checkinteger(L, 1);
-    if (id < 1 || id > lua_hook_slot_count || !g_lua_hooks[id - 1].installed)
+    if (id < 1 || id > lua_hook_slot_count || !g_lua_hooks[id - 1].installed.load(std::memory_order_acquire))
         return nullptr;
     return &g_lua_hooks[id - 1];
 }
@@ -757,23 +801,23 @@ static int l_hook_original(lua_State* L) {
     lua_hook_regs regs = *g_lua_hook_current_regs;
     if (lua_gettop(L) > 0) lua_hook_fill_regs(L, *entry, regs);
     if (kind_is_vector(entry->return_kind)) {
-        lua_hook_vec_ret ret = lua_hook_call_original<lua_hook_vec_ret>(entry->original, regs);
+        lua_hook_vec_ret ret = lua_hook_call_original<lua_hook_vec_ret>(lua_hook_original_pointer(*entry), regs);
         push_vec(L, ret.v, kind_components(entry->return_kind), entry->return_kind == value_kind::color);
         return 1;
     }
     switch (entry->return_kind) {
         case value_kind::nothing:
-            lua_hook_call_original<void>(entry->original, regs);
+            lua_hook_call_original<void>(lua_hook_original_pointer(*entry), regs);
             lua_pushnil(L);
             break;
         case value_kind::float32:
-            lua_pushnumber(L, lua_hook_call_original<float>(entry->original, regs));
+            lua_pushnumber(L, lua_hook_call_original<float>(lua_hook_original_pointer(*entry), regs));
             break;
         case value_kind::float64:
-            lua_pushnumber(L, lua_hook_call_original<double>(entry->original, regs));
+            lua_pushnumber(L, lua_hook_call_original<double>(lua_hook_original_pointer(*entry), regs));
             break;
         default:
-            lua_hook_push_word(L, entry->return_kind, lua_hook_call_original<uint64_t>(entry->original, regs));
+            lua_hook_push_word(L, entry->return_kind, lua_hook_call_original<uint64_t>(lua_hook_original_pointer(*entry), regs));
             break;
     }
     return 1;

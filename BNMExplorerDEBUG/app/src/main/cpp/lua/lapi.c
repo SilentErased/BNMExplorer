@@ -6,6 +6,7 @@
 
 
 #include <assert.h>
+#include <exception>
 #include <math.h>
 #include <stdarg.h>
 #include <string.h>
@@ -797,7 +798,21 @@ struct CallS {  /* data to `f_call' */
 
 static void f_call (lua_State *L, void *ud) {
   struct CallS *c = cast(struct CallS *, ud);
-  luaD_call(L, c->func, c->nresults);
+  try {
+    luaD_call(L, c->func, c->nresults);
+  }
+  catch (struct lua_longjmp *) {
+    throw;
+  }
+  catch (const std::exception& e) {
+    const char *message = e.what();
+    lua_pushstring(L, message ? message : "native C++ exception in Lua callback");
+    luaD_throw(L, LUA_ERRRUN);
+  }
+  catch (...) {
+    lua_pushstring(L, "unknown native C++ exception in Lua callback");
+    luaD_throw(L, LUA_ERRRUN);
+  }
 }
 
 
@@ -836,14 +851,28 @@ struct CCallS {  /* data to `f_Ccall' */
 
 static void f_Ccall (lua_State *L, void *ud) {
   struct CCallS *c = cast(struct CCallS *, ud);
-  Closure *cl;
-  cl = luaF_newCclosure(L, 0, getcurrenv(L));
-  cl->c.f = c->func;
-  setclvalue(L, L->top, cl);  /* push function */
-  api_incr_top(L);
-  setpvalue(L->top, c->ud);  /* push only argument */
-  api_incr_top(L);
-  luaD_call(L, L->top - 2, 0);
+  try {
+    Closure *cl;
+    cl = luaF_newCclosure(L, 0, getcurrenv(L));
+    cl->c.f = c->func;
+    setclvalue(L, L->top, cl);
+    api_incr_top(L);
+    setpvalue(L->top, c->ud);
+    api_incr_top(L);
+    luaD_call(L, L->top - 2, 0);
+  }
+  catch (struct lua_longjmp *) {
+    throw;
+  }
+  catch (const std::exception& e) {
+    const char *message = e.what();
+    lua_pushstring(L, message ? message : "native C++ exception in protected C call");
+    luaD_throw(L, LUA_ERRRUN);
+  }
+  catch (...) {
+    lua_pushstring(L, "unknown native C++ exception in protected C call");
+    luaD_throw(L, LUA_ERRRUN);
+  }
 }
 
 

@@ -236,21 +236,9 @@ struct dummy_dll_builder {
     uint32_t failed_types = 0;
 
     static std::string safe_cstr(const char* value, const std::string& fallback = {}) {
-        if (!value || !is_valid_pointer(value) || !is_readable(value, 1)) return fallback;
-        std::string result;
-        result.reserve(48);
-        for (size_t offset = 0; offset < 1024;) {
-            size_t chunk_size = std::min<size_t>(32, 1024 - offset);
-            bool chunk_readable = is_readable(value + offset, chunk_size);
-            for (size_t i = 0; i < chunk_size; ++i) {
-                if (!chunk_readable && !is_readable(value + offset + i, 1)) return result.empty() ? fallback : result;
-                char ch = value[offset + i];
-                if (!ch) return result;
-                result.push_back(ch);
-            }
-            offset += chunk_size;
-        }
-        return result.empty() ? fallback : result;
+        char buffer[1024];
+        if (!safe_copy_cstring(value, buffer, sizeof(buffer))) return fallback;
+        return std::string(buffer);
     }
 
     static std::string image_assembly_name(const Il2CppImage* target) {

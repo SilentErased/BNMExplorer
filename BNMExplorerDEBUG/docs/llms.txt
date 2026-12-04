@@ -154,7 +154,7 @@ If the hand transform returns nil, print `ref.class_name` of the candidate objec
 
 Threads:
 
-- A chunk started with Run executes on the Unity main thread by default, which makes Unity calls from top level code safe.
+- A chunk started with Run requests Unity main-thread execution by default. If a compatible frame hook cannot be installed, execution is rejected with a diagnostic instead of silently falling back to a worker thread.
 - Scheduler callbacks (`every`, `after`, `on_update`, `on_game_start`) run on a background worker thread by default. Many Unity calls survive that, some crash. Install `set_tick_hook` or set `dev.main_tasks(true)` to move task callbacks onto the main thread.
 
 ## require(module_name)
@@ -348,7 +348,7 @@ All timed callbacks share one task list. Every task has a numeric id.
 - `cancel(id) -> boolean`, `cancel_all()`
 - `get_time() -> number` - monotonic seconds, only differences are meaningful
 - `on_game_start(fn) -> id` - waits until the first Unity frame rendered (`Time.frameCount > 0`, checked every 0.25 s) and then runs `fn` once. Use it for code that needs a live scene.
-- `main_thread(fn)` - queues `fn` onto the Unity main thread. The queue is pumped from Unity frames once a frame hook exists; if none can be found the worker thread runs the callback after 3 seconds.
+- `main_thread(fn)` - queues `fn` onto the Unity main thread. The queue is pumped from Unity frames once a frame hook exists; if no frame hook can be installed, registration fails with an explicit error instead of silently running the callback on a worker thread.
 
 Pumping:
 

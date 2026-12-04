@@ -1,14 +1,17 @@
 #pragma once
 #include <thread>
+#include <algorithm>
 #include <mutex>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <vector>
 #include <string>
 #include <functional>
-#include <setjmp.h>
-#include <signal.h>
+#include <unordered_set>
 #include <cstdio>
+#include <exception>
+#include <sys/stat.h>
 #include <ctime>
 #include "lua_objects.hpp"
 #include "main_thread.hpp"
@@ -41,6 +44,7 @@ struct lua_runtime_state {
     std::vector<lua_task> tasks;
     std::vector<int> main_refs;
     std::vector<rt_deferred_cb> deferred;
+    std::unordered_set<int> async_refs;
     double main_pending_since = 0.0;
     std::string exec_output;
     std::string async_output;
@@ -52,12 +56,14 @@ struct lua_runtime_state {
     std::atomic<bool> main_hook_active{false};
     std::atomic<bool> prefer_main{false};
     std::atomic<bool> debug_pcall{false};
-    std::atomic<bool> guard_calls{true};
+    std::atomic<bool> guard_calls{false};
     std::atomic<bool> file_log{true};
+    std::atomic<uint64_t> state_generation{1};
 };
 
 static lua_runtime_state g_rt;
 static const size_t max_async_output = 65536;
+static const size_t max_exec_output = 262144;
 static const double exec_timeout_seconds = 5.0;
 static const double callback_timeout_seconds = 1.0;
 static const char* rt_log_fallbacks[] = {
@@ -114,8 +120,8 @@ static void rt_append_output(const std::string& text) {
     std::string& target = g_rt.exec_depth > 0 ? g_rt.exec_output : g_rt.async_output;
     if (!target.empty()) target += "\n";
     target += text;
-    if (g_rt.exec_depth == 0 && target.size() > max_async_output)
-        target.erase(0, target.size() - max_async_output);
+    size_t limit = g_rt.exec_depth > 0 ? max_exec_output : max_async_output;
+    if (target.size() > limit) target.erase(0, target.size() - limit);
     rt_log_file(text);
 }
 
@@ -137,9 +143,16 @@ static std::string describe_value(lua_State* L, int idx) {
             return buf;
         case LUA_TSTRING: return lua_tostring(L, idx);
         default:
-            if (luaL_callmeta(L, idx, "__tostring")) {
+            if (luaL_getmetafield(L, idx, "__tostring")) {
+                lua_pushvalue(L, idx);
+                if (lua_pcall(L, 1, 1, 0) == 0) {
+                    const char* s = lua_tostring(L, -1);
+                    std::string out = s ? s : "?";
+                    lua_pop(L, 1);
+                    return out;
+                }
                 const char* s = lua_tostring(L, -1);
-                std::string out = s ? s : "?";
+                std::string out = std::string("<__tostring error: ") + (s ? s : "unknown") + ">";
                 lua_pop(L, 1);
                 return out;
             }
@@ -203,22 +216,78 @@ static void rt_push_error_handler(lua_State* L) {
 
 static void rt_ensure_worker();
 
-static void rt_queue_deferred(int cb_ref, std::function<void(lua_State*)> build) {
-    std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
-    rt_deferred_cb entry;
-    entry.cb_ref = cb_ref;
-    entry.build = std::move(build);
-    g_rt.deferred.push_back(std::move(entry));
-    rt_ensure_worker();
+static int rt_deferred_dispatch(lua_State* L) {
+    auto* cb = (rt_deferred_cb*)lua_touserdata(L, lua_upvalueindex(1));
+    if (!cb) return luaL_error(L, "invalid deferred callback");
+    lua_rawgeti(L, LUA_REGISTRYINDEX, cb->cb_ref);
+    if (cb->build) cb->build(L);
+    int nargs = lua_gettop(L) - 1;
+    lua_call(L, nargs, 0);
+    return 0;
+}
+
+static bool rt_register_async_ref(int ref, uint64_t generation) noexcept {
+    if (ref == LUA_NOREF || ref == LUA_REFNIL) return false;
+    try {
+        std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
+        if (!g_rt.state || g_rt.state_generation.load(std::memory_order_acquire) != generation) return false;
+        return g_rt.async_refs.insert(ref).second;
+    } catch (...) {
+        return false;
+    }
+}
+
+static bool rt_queue_deferred(int cb_ref, uint64_t generation, std::function<void(lua_State*)> build) noexcept {
+    try {
+        std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
+        if (!g_rt.state || g_rt.state_generation.load(std::memory_order_acquire) != generation) return false;
+        if (g_rt.async_refs.find(cb_ref) == g_rt.async_refs.end()) return false;
+        rt_deferred_cb entry;
+        entry.cb_ref = cb_ref;
+        entry.build = std::move(build);
+        bool inserted = false;
+        try {
+            g_rt.deferred.push_back(std::move(entry));
+            inserted = true;
+            rt_ensure_worker();
+            g_rt.async_refs.erase(cb_ref);
+            return true;
+        } catch (...) {
+            if (inserted && !g_rt.deferred.empty() && g_rt.deferred.back().cb_ref == cb_ref)
+                g_rt.deferred.pop_back();
+            return false;
+        }
+    } catch (...) {
+        return false;
+    }
+}
+
+static void rt_release_registry_ref(int ref, uint64_t generation) noexcept {
+    if (ref == LUA_NOREF || ref == LUA_REFNIL) return;
+    try {
+        std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
+        if (g_rt.state && g_rt.state_generation.load(std::memory_order_acquire) == generation && g_rt.async_refs.erase(ref) != 0)
+            luaL_unref(g_rt.state, LUA_REGISTRYINDEX, ref);
+    } catch (...) {
+    }
 }
 
 static void rt_defer_callback(lua_State* L, int cb_index, std::function<void(lua_State*)> build) {
     lua_pushvalue(L, cb_index);
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    rt_queue_deferred(ref, std::move(build));
+    uint64_t generation = g_rt.state_generation.load(std::memory_order_acquire);
+    if (!rt_register_async_ref(ref, generation)) {
+        luaL_unref(L, LUA_REGISTRYINDEX, ref);
+        luaL_error(L, "deferred callback runtime is unavailable");
+    }
+    if (!rt_queue_deferred(ref, generation, std::move(build))) {
+        rt_release_registry_ref(ref, generation);
+        luaL_error(L, "deferred callback queue is unavailable");
+    }
 }
 
 static void rt_run_deferred(lua_State* L) {
+    if (!L) return;
     std::vector<rt_deferred_cb> pending;
     {
         std::unique_lock<std::recursive_mutex> lk(g_rt.mtx, std::try_to_lock);
@@ -227,19 +296,24 @@ static void rt_run_deferred(lua_State* L) {
         pending.swap(g_rt.deferred);
     }
     for (auto& cb : pending) {
-        rt_push_error_handler(L);
-        lua_rawgeti(L, LUA_REGISTRYINDEX, cb.cb_ref);
-        if (cb.build) cb.build(L);
-        int top = lua_gettop(L);
-        g_rt.deadline = rt_now() + callback_timeout_seconds;
-        if (lua_pcall(L, top - 2, 0, 1)) {
-            rt_report_error(L, "AsyncCallbackError: ");
-            lua_pop(L, 2);
-        } else {
-            lua_pop(L, 1);
+        int base = lua_gettop(L);
+        double previous_deadline = g_rt.deadline;
+        try {
+            rt_push_error_handler(L);
+            lua_pushlightuserdata(L, &cb);
+            lua_pushcclosure(L, rt_deferred_dispatch, 1);
+            g_rt.deadline = rt_now() + callback_timeout_seconds;
+            if (lua_pcall(L, 0, 0, base + 1))
+                rt_report_error(L, "AsyncCallbackError: ");
+        } catch (const std::exception& e) {
+            try { rt_append_output(std::string("AsyncCallbackError: ") + e.what()); } catch (...) {}
+        } catch (...) {
+            try { rt_append_output("AsyncCallbackError: unknown native exception"); } catch (...) {}
         }
-        g_rt.deadline = 0.0;
-        luaL_unref(L, LUA_REGISTRYINDEX, cb.cb_ref);
+        g_rt.deadline = previous_deadline;
+        try { lua_settop(L, base); } catch (...) {}
+        if (cb.cb_ref != LUA_NOREF && cb.cb_ref != LUA_REFNIL)
+            luaL_unref(L, LUA_REGISTRYINDEX, cb.cb_ref);
     }
 }
 
@@ -264,70 +338,80 @@ static bool rt_frame_count_ready() {
         Class time_cls("UnityEngine", "Time");
         if (time_cls.IsValid()) {
             const auto& cand = find_candidates(time_cls.GetClass(), "get_frameCount", 0);
-            if (!cand.empty() && cand.front()->methodPointer) mi = cand.front();
+            if (!cand.empty() && method_metadata_readable(cand.front()) && cand.front()->methodPointer) mi = cand.front();
         }
     }
     if (!mi) return true;
     char err[128];
     void* ret = invoke_raw(mi, nullptr, nullptr, err, sizeof(err));
-    if (!ret) return false;
-    return *(int*)((uint8_t*)ret + sizeof(Il2CppObject)) > 0;
+    if (!ret || !address_plausible((uintptr_t)ret)) return false;
+    int32_t frame_count = 0;
+    uintptr_t value_address = (uintptr_t)ret;
+    if (value_address > UINTPTR_MAX - sizeof(Il2CppObject)) return false;
+    if (!safe_copy_bytes((const void*)(value_address + sizeof(Il2CppObject)), &frame_count, sizeof(frame_count))) return false;
+    return frame_count > 0;
 }
 
 static bool rt_should_wait_main() {
-    return g_rt.prefer_main.load() && mt_pumping() && !mt_on_main_thread();
+    return g_rt.prefer_main.load() && !mt_on_main_thread();
 }
 
 static void rt_pump_main_locked(lua_State* L) {
-    if (!L || g_rt.main_refs.empty()) return;
+    if (!L || !mt_on_main_thread() || g_rt.main_refs.empty()) return;
     std::vector<int> refs;
     refs.swap(g_rt.main_refs);
     g_rt.main_pending_since = 0.0;
     double previous_deadline = g_rt.deadline;
-    static bool fallback_warned = false;
-    bool on_main = mt_on_main_thread();
-    if (!on_main && !fallback_warned && mt_pumping()) {
-        fallback_warned = true;
-        rt_append_output("Warning: no main-thread hook point found, main_thread callbacks run on a worker thread");
-    }
     for (int ref : refs) {
-        rt_push_error_handler(L);
-        lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-        luaL_unref(L, LUA_REGISTRYINDEX, ref);
-        g_rt.deadline = rt_now() + callback_timeout_seconds;
-        if (lua_pcall(L, 0, 0, -2)) {
-            rt_report_error(L, on_main ? "MainThreadError: " : "MainThreadError (ran on worker thread): ");
-            lua_pop(L, 2);
-        } else {
-            lua_pop(L, 1);
+        int base = lua_gettop(L);
+        try {
+            rt_push_error_handler(L);
+            lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+            g_rt.deadline = rt_now() + callback_timeout_seconds;
+            if (lua_pcall(L, 0, 0, base + 1))
+                rt_report_error(L, "MainThreadError: ");
+        } catch (const std::exception& e) {
+            try { rt_append_output(std::string("MainThreadNativeException: ") + (e.what() ? e.what() : "unknown")); } catch (...) {}
+        } catch (...) {
+            try { rt_append_output("MainThreadNativeException: unknown"); } catch (...) {}
         }
         g_rt.deadline = previous_deadline;
+        try { lua_settop(L, base); } catch (...) {}
+        if (ref != LUA_NOREF && ref != LUA_REFNIL) luaL_unref(L, LUA_REGISTRYINDEX, ref);
     }
 }
 
 static void rt_run_task(lua_State* L, int id) {
     lua_task* t = rt_find_task(id);
-    if (!t || t->dead) return;
+    if (!L || !t || t->dead) return;
     if (t->game_start && !rt_frame_count_ready()) {
         t->next_time = rt_now() + 0.25;
         return;
     }
     int ref = t->ref;
-    rt_push_error_handler(L);
-    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-    g_rt.deadline = rt_now() + callback_timeout_seconds;
-    int err = lua_pcall(L, 0, 0, -2);
-    g_rt.deadline = 0.0;
+    int base = lua_gettop(L);
+    double previous_deadline = g_rt.deadline;
     bool failed = false;
-    if (err) {
-        char label[64];
-        snprintf(label, sizeof(label), "TaskError (task %d): ", id);
-        rt_report_error(L, label);
-        lua_pop(L, 2);
+    try {
+        rt_push_error_handler(L);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+        g_rt.deadline = rt_now() + callback_timeout_seconds;
+        int err = lua_pcall(L, 0, 0, base + 1);
+        if (err) {
+            char label[64];
+            snprintf(label, sizeof(label), "TaskError (task %d): ", id);
+            rt_report_error(L, label);
+            failed = true;
+        }
+    } catch (const std::exception& e) {
         failed = true;
-    } else {
-        lua_pop(L, 1);
+        try { rt_append_output(std::string("TaskError (task ") + std::to_string(id) + "): " + e.what()); } catch (...) {}
+    } catch (...) {
+        failed = true;
+        try { rt_append_output(std::string("TaskError (task ") + std::to_string(id) + "): unknown native exception"); } catch (...) {}
     }
+    g_rt.deadline = previous_deadline;
+    try { lua_settop(L, base); } catch (...) {}
     t = rt_find_task(id);
     if (!t) return;
     if (failed || !t->repeating) {
@@ -359,16 +443,34 @@ static void rt_pump_locked() {
 static void rt_pump_from_main();
 
 static void rt_worker_loop() {
-    BNM::AttachIl2Cpp();
-    while (true) {
+    bool attached = false;
+    bool failure_reported = false;
+    for (;;) {
         std::this_thread::sleep_for(std::chrono::milliseconds(8));
-        if (g_rt.main_hook_active.load()) continue;
-        std::unique_lock<std::recursive_mutex> lk(g_rt.mtx, std::try_to_lock);
-        if (!lk.owns_lock()) continue;
-        rt_pump_locked();
-        rt_run_deferred(g_rt.state);
-        if (!g_rt.main_refs.empty() && g_rt.main_pending_since > 0 && rt_now() - g_rt.main_pending_since > 3.0)
-            rt_pump_main_locked(g_rt.state);
+        try {
+            if (!attached) {
+                BNM::AttachIl2Cpp();
+                attached = BNM::CurrentIl2CppThread() != nullptr;
+                if (!attached) continue;
+            }
+            if (g_rt.main_hook_active.load()) continue;
+            std::unique_lock<std::recursive_mutex> lk(g_rt.mtx, std::try_to_lock);
+            if (!lk.owns_lock()) continue;
+            rt_pump_locked();
+            rt_run_deferred(g_rt.state);
+        } catch (const std::exception& e) {
+            attached = false;
+            if (!failure_reported) {
+                try { rt_append_output(std::string("LuaBNM worker exception: ") + e.what()); } catch (...) {}
+                failure_reported = true;
+            }
+        } catch (...) {
+            attached = false;
+            if (!failure_reported) {
+                try { rt_append_output("LuaBNM worker exception: unknown native exception"); } catch (...) {}
+                failure_reported = true;
+            }
+        }
     }
 }
 
@@ -376,25 +478,43 @@ static void rt_ensure_worker() {
     if (g_rt.worker_started) return;
     g_rt.worker_started = true;
     g_mt_slice_extra = rt_pump_from_main;
-    std::thread(rt_worker_loop).detach();
+    try {
+        std::thread(rt_worker_loop).detach();
+    } catch (...) {
+        g_rt.worker_started = false;
+        throw;
+    }
 }
 
 static void rt_pump_from_main() {
-    std::unique_lock<std::recursive_mutex> lk(g_rt.mtx, std::try_to_lock);
-    if (!lk.owns_lock()) return;
-    double now = rt_now();
-    if (now - g_rt.last_pump < 0.004) return;
-    g_rt.last_pump = now;
-    rt_pump_locked();
-    rt_run_deferred(g_rt.state);
-    rt_pump_main_locked(g_rt.state);
+    try {
+        std::unique_lock<std::recursive_mutex> lk(g_rt.mtx, std::try_to_lock);
+        if (!lk.owns_lock()) return;
+        double now = rt_now();
+        if (now - g_rt.last_pump < 0.004) return;
+        g_rt.last_pump = now;
+        rt_pump_locked();
+        rt_run_deferred(g_rt.state);
+        rt_pump_main_locked(g_rt.state);
+    } catch (const std::exception& e) {
+        try { rt_append_output(std::string("LuaBNM main pump exception: ") + e.what()); } catch (...) {}
+    } catch (...) {
+        try { rt_append_output("LuaBNM main pump exception: unknown native exception"); } catch (...) {}
+    }
 }
 
-static void (*g_tick_original)(void*) = nullptr;
+static std::atomic<void (*)(void*)> g_tick_original{nullptr};
 
-static void tick_trampoline(void* self) {
-    if (g_tick_original) g_tick_original(self);
-    rt_pump_from_main();
+static void tick_trampoline(void* self) noexcept {
+    try {
+        auto original = g_tick_original.load(std::memory_order_acquire);
+        if (original) original(self);
+    } catch (...) {
+    }
+    try {
+        rt_pump_from_main();
+    } catch (...) {
+    }
 }
 
 static int add_task(lua_State* L, double delay, double interval, bool repeating, bool game_start = false) {
@@ -407,8 +527,18 @@ static int add_task(lua_State* L, double delay, double interval, bool repeating,
     t.repeating = repeating;
     t.dead = false;
     t.game_start = game_start;
-    g_rt.tasks.push_back(t);
-    rt_ensure_worker();
+    bool inserted = false;
+    try {
+        g_rt.tasks.push_back(t);
+        inserted = true;
+        rt_ensure_worker();
+    } catch (...) {
+        if (inserted && !g_rt.tasks.empty() && g_rt.tasks.back().id == t.id)
+            g_rt.tasks.pop_back();
+        if (t.ref != LUA_NOREF && t.ref != LUA_REFNIL)
+            luaL_unref(L, LUA_REGISTRYINDEX, t.ref);
+        throw;
+    }
     lua_pushnumber(L, t.id);
     return 1;
 }
@@ -446,13 +576,25 @@ static int l_on_game_start(lua_State* L) {
 static int l_main_thread(lua_State* L) {
     luaL_checktype(L, 1, LUA_TFUNCTION);
     lua_settop(L, 1);
-    mt_install();
+    if (!mt_install()) { std::string error = mt_last_error(); return luaL_error(L, "main-thread hook is unavailable: %s", error.c_str()); }
     lua_pushvalue(L, 1);
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
-    g_rt.main_refs.push_back(ref);
-    g_rt.main_pending_since = rt_now();
-    rt_ensure_worker();
+    bool inserted = false;
+    try {
+        std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
+        g_rt.main_refs.push_back(ref);
+        inserted = true;
+        g_rt.main_pending_since = rt_now();
+        rt_ensure_worker();
+    } catch (...) {
+        if (inserted) {
+            std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
+            auto it = std::find(g_rt.main_refs.begin(), g_rt.main_refs.end(), ref);
+            if (it != g_rt.main_refs.end()) g_rt.main_refs.erase(it);
+        }
+        luaL_unref(L, LUA_REGISTRYINDEX, ref);
+        return luaL_error(L, "unable to queue main-thread callback");
+    }
     return 0;
 }
 
@@ -479,15 +621,31 @@ static int l_set_tick_hook(lua_State* L) {
     const char* method_name = luaL_checkstring(L, 2);
     const char* asm_name = lua_gettop(L) >= 3 && lua_isstring(L, 3) ? lua_tostring(L, 3) : "";
     if (g_rt.main_hook_active.load()) return luaL_error(L, "tick hook is already installed");
+    il2cpp_thread_scope thread_scope;
+    if (!BNM::CurrentIl2CppThread()) return luaL_error(L, "IL2CPP thread attachment is unavailable");
     Il2CppClass* k = find_class_cached(full_name, asm_name);
     if (!k) return luaL_error(L, "class '%s' not found", full_name);
     const auto& cand = find_candidates(k, method_name, 0);
-    if (cand.empty()) return luaL_error(L, "method '%s' without arguments not found", method_name);
-    MethodInfo* mi = cand.front();
-    if (kind_from_type(mi->return_type) != value_kind::nothing) return luaL_error(L, "method '%s' must return void", method_name);
-    bool ok = InvokeHook(MethodBase(mi), tick_trampoline, g_tick_original);
-    if (!ok) return luaL_error(L, "failed to hook '%s'", method_name);
-    g_rt.main_hook_active.store(true);
+    MethodInfo* mi = nullptr;
+    for (auto* candidate : cand) {
+        if (!method_metadata_readable(candidate) || !candidate->methodPointer || candidate->is_generic || !candidate->return_type) continue;
+        if (candidate->flags & 0x10) continue;
+        if (kind_from_type(candidate->return_type) != value_kind::nothing) continue;
+        if (mi) return luaL_error(L, "method '%s' is ambiguous; use a unique instance method", method_name);
+        mi = candidate;
+    }
+    if (!mi) return luaL_error(L, "instance void method '%s' without arguments not found", method_name);
+    if (!MethodBase(mi).IsValid()) return luaL_error(L, "method '%s' is invalid", method_name);
+    void (*original)(void*) = (void (*)(void*))mi->methodPointer;
+    if (!original) return luaL_error(L, "method '%s' has no original body", method_name);
+    g_tick_original.store(original, std::memory_order_release);
+    void (*hook_original)(void*) = nullptr;
+    if (!InvokeHook(MethodBase(mi), tick_trampoline, hook_original) || !hook_original) {
+        g_tick_original.store(nullptr, std::memory_order_release);
+        return luaL_error(L, "failed to hook '%s'", method_name);
+    }
+    g_tick_original.store(hook_original, std::memory_order_release);
+    g_rt.main_hook_active.store(true, std::memory_order_release);
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -497,60 +655,24 @@ static int l_has_tick_hook(lua_State* L) {
     return 1;
 }
 
-static thread_local sigjmp_buf* tls_guard_jmp = nullptr;
-static thread_local volatile sig_atomic_t tls_guard_depth = 0;
-static std::once_flag g_guard_once_flag;
-
-static void rt_crash_handler(int sig, siginfo_t*, void*) {
-    if (tls_guard_jmp && tls_guard_depth > 0) {
-        tls_guard_depth = 0;
-        siglongjmp(*tls_guard_jmp, sig == SIGBUS ? 2 : 1);
-    }
-    signal(sig, SIG_DFL);
-    raise(sig);
-}
-
-static void rt_install_crash_handlers() {
-    std::call_once(g_guard_once_flag, []() {
-        struct sigaction sa;
-        memset(&sa, 0, sizeof(sa));
-        sa.sa_sigaction = rt_crash_handler;
-        sa.sa_flags = SA_SIGINFO;
-        sigaction(SIGSEGV, &sa, nullptr);
-        sigaction(SIGBUS, &sa, nullptr);
-        sigaction(SIGILL, &sa, nullptr);
-        sigaction(SIGFPE, &sa, nullptr);
-    });
-}
-
-static bool rt_guard_begin(sigjmp_buf& jb) {
-    rt_install_crash_handlers();
-    if (sigsetjmp(jb, 1) != 0) {
-        tls_guard_jmp = nullptr;
-        return false;
-    }
-    tls_guard_jmp = &jb;
-    tls_guard_depth = 1;
-    return true;
-}
-
-static void rt_guard_end() {
-    tls_guard_jmp = nullptr;
-    tls_guard_depth = 0;
-}
-
-static void* rt_guarded_invoke(MethodInfo* mi, void* inst, void** args, Il2CppException** exc) {
-    if (tls_guard_depth > 0 || !g_rt.guard_calls.load()) {
-        return BNM::Internal::il2cppMethods.il2cpp_runtime_invoke(mi, inst, args, exc);
-    }
-    sigjmp_buf jb;
-    if (!rt_guard_begin(jb)) {
-        *exc = (Il2CppException*)1;
+static void* rt_guarded_invoke(MethodInfo* mi, void* inst, void** args, Il2CppException** exc) noexcept {
+    if (exc) *exc = nullptr;
+    auto invoke = BNM::Internal::il2cppMethods.il2cpp_runtime_invoke;
+    if (!mi || !mi->methodPointer || !invoke) {
+        if (exc) *exc = rt_invalid_invoke_sentinel;
+        snprintf(g_last_native_exception, sizeof(g_last_native_exception), "IL2CPP runtime invocation is unavailable");
         return nullptr;
     }
-    void* ret = BNM::Internal::il2cppMethods.il2cpp_runtime_invoke(mi, inst, args, exc);
-    rt_guard_end();
-    return ret;
+    try {
+        return invoke(mi, inst, args, exc);
+    } catch (const std::exception& e) {
+        if (exc) *exc = rt_cpp_exception_sentinel;
+        snprintf(g_last_native_exception, sizeof(g_last_native_exception), "%s", e.what() ? e.what() : "unknown C++ exception");
+    } catch (...) {
+        if (exc) *exc = rt_cpp_exception_sentinel;
+        snprintf(g_last_native_exception, sizeof(g_last_native_exception), "unknown C++ exception from IL2CPP runtime invocation");
+    }
+    return nullptr;
 }
 
 static int l_safe_pcall(lua_State* L) {

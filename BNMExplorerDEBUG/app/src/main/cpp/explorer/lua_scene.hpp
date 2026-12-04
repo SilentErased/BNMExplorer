@@ -55,11 +55,23 @@ static int push_objects_of_class(lua_State* L, Il2CppClass* klass) {
     if (err[0] != '\0') return luaL_error(L, "%s", err);
     lua_newtable(L);
     if (arr) {
+        if (!is_readable_bytes(arr, sizeof(Array<Il2CppObject*>)))
+            return luaL_error(L, "FindObjects returned an unreadable array");
+        size_t capacity = (size_t)arr->capacity;
+        if (capacity > 10000) capacity = 10000;
         int n = 0;
-        for (int i = 0; i < (int)arr->capacity; i++) {
-            if (!arr->m_Items[i]) continue;
-            push_object(L, arr->m_Items[i]);
-            lua_rawseti(L, -2, ++n);
+        constexpr size_t chunk_items = 256;
+        for (size_t offset = 0; offset < capacity; offset += chunk_items) {
+            size_t count = std::min(chunk_items, capacity - offset);
+            if (!is_readable_bytes(&arr->m_Items[offset], count * sizeof(Il2CppObject*)))
+                return luaL_error(L, "FindObjects returned an unreadable array buffer");
+            for (size_t i = 0; i < count; ++i) {
+                Il2CppObject* obj = arr->m_Items[offset + i];
+                if (!obj) continue;
+                push_object(L, obj);
+                if (!lua_isnil(L, -1)) lua_rawseti(L, -2, ++n);
+                else lua_pop(L, 1);
+            }
         }
     }
     return 1;
@@ -80,7 +92,11 @@ static int l_wrap(lua_State* L) {
         return 1;
     }
     auto* obj = (Il2CppObject*)addr;
-    if (!address_plausible((uintptr_t)obj->klass)) {
+    if (!is_readable_bytes(obj, sizeof(Il2CppObject))) {
+        lua_pushnil(L);
+        return 1;
+    }
+    if (!address_plausible((uintptr_t)obj->klass) || !is_readable_bytes(obj->klass, 128)) {
         lua_pushnil(L);
         return 1;
     }

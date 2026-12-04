@@ -7,6 +7,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "lua_values.hpp"
 #include "autodetect/variant_namespace.hpp"
 #ifndef BNM_APP_NAMESPACE_OPEN
 namespace BNM_APP_NAMESPACE {
@@ -36,14 +37,18 @@ static bool symbol_plausible(const void* p) {
 }
 
 static std::string symbol_class_name(Il2CppClass* k) {
-    if (!k || !symbol_plausible(k) || !symbol_plausible(k->name)) return "?";
-    std::string name = k->name;
-    if (symbol_plausible(k->namespaze) && k->namespaze[0] != '\0') name = std::string(k->namespaze) + "." + name;
+    if (!class_metadata_readable(k)) return "?";
+    char class_name[512];
+    char namespace_name[512] = {};
+    if (!safe_copy_cstring(k->name, class_name, sizeof(class_name))) return "?";
+    std::string name = class_name;
+    if (k->namespaze && safe_copy_cstring(k->namespaze, namespace_name, sizeof(namespace_name)) && namespace_name[0] != '\0')
+        name = std::string(namespace_name) + "." + name;
     return name;
 }
 
-static void symbols_build() {
-    BNM::AttachIl2Cpp();
+static void symbols_build_impl() {
+    il2cpp_thread_scope thread_scope;
     std::vector<symbol_entry> out;
     for (auto& img : BNM::Image::GetImages()) {
         if (!img.IsValid()) continue;
@@ -51,7 +56,7 @@ static void symbols_build() {
             if (!cls.IsValid()) continue;
             for (auto& m : cls.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (mi && symbol_plausible(mi) && mi->methodPointer && !mi->is_generic)
+                if (method_metadata_readable(mi) && mi->methodPointer && !mi->is_generic)
                     out.push_back({symbol_strip((uintptr_t)mi->methodPointer), mi});
             }
         }
@@ -62,9 +67,24 @@ static void symbols_build() {
     g_symbols.state.store(2, std::memory_order_release);
 }
 
+
+static void symbols_build() noexcept {
+    try {
+        symbols_build_impl();
+    } catch (const std::exception&) {
+        g_symbols.state.store(3, std::memory_order_release);
+    } catch (...) {
+        g_symbols.state.store(3, std::memory_order_release);
+    }
+}
 static void symbols_ensure() {
     int expected = 0;
-    if (g_symbols.state.compare_exchange_strong(expected, 1)) std::thread(symbols_build).detach();
+    if (!g_symbols.state.compare_exchange_strong(expected, 1)) return;
+    try {
+        std::thread(symbols_build).detach();
+    } catch (...) {
+        g_symbols.state.store(3, std::memory_order_release);
+    }
 }
 
 static const symbol_entry* symbols_find(uintptr_t address) {
@@ -95,8 +115,9 @@ static std::string symbols_describe(uintptr_t raw) {
     if (const symbol_entry* e = symbols_find(address)) {
         char buf[32];
         snprintf(buf, sizeof(buf), "+0x%llX", (unsigned long long)(address - e->address));
-        std::string name = symbol_plausible(e->method->name) ? e->method->name : "?";
-        return symbol_class_name(bnm_method_class(e->method)) + "::" + name + (address == e->address ? "" : buf);
+        char method_name[512] = "?";
+        if (method_metadata_readable(e->method)) safe_copy_cstring(e->method->name, method_name, sizeof(method_name));
+        return symbol_class_name(bnm_method_class(e->method)) + "::" + method_name + (address == e->address ? "" : buf);
     }
     return symbols_module_offset(address);
 }

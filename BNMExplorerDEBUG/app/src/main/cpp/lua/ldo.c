@@ -8,6 +8,7 @@
 #include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
+#include <exception>
 
 #define ldo_c
 #define LUA_CORE
@@ -38,14 +39,6 @@
 ** Error-recovery functions
 ** =======================================================
 */
-
-
-/* chain list of long jump buffers */
-struct lua_longjmp {
-  struct lua_longjmp *previous;
-  luai_jmpbuf b;
-  volatile int status;  /* error code */
-};
 
 
 void luaD_seterrorobj (lua_State *L, int errcode, StkId oldtop) {
@@ -91,6 +84,12 @@ static void resetstack (lua_State *L, int status) {
 }
 
 
+struct lua_error_jmp_restore {
+  lua_State *L;
+  struct lua_longjmp *previous;
+  ~lua_error_jmp_restore () { L->errorJmp = previous; }
+};
+
 void luaD_throw (lua_State *L, int errcode) {
   if (L->errorJmp) {
     L->errorJmp->status = errcode;
@@ -111,12 +110,12 @@ void luaD_throw (lua_State *L, int errcode) {
 int luaD_rawrunprotected (lua_State *L, Pfunc f, void *ud) {
   struct lua_longjmp lj;
   lj.status = 0;
-  lj.previous = L->errorJmp;  /* chain new error handler */
+  lj.previous = L->errorJmp;
+  lua_error_jmp_restore restore = {L, lj.previous};
   L->errorJmp = &lj;
   LUAI_TRY(L, &lj,
     (*f)(L, ud);
   );
-  L->errorJmp = lj.previous;  /* restore old error handler */
   return lj.status;
 }
 
@@ -317,7 +316,22 @@ int luaD_precall (lua_State *L, StkId func, int nresults) {
     if (L->hookmask & LUA_MASKCALL)
       luaD_callhook(L, LUA_HOOKCALL, -1);
     lua_unlock(L);
-    n = (*curr_func(L)->c.f)(L);  /* do the actual call */
+    try {
+      n = (*curr_func(L)->c.f)(L);
+    }
+    catch (struct lua_longjmp*) {
+      throw;
+    }
+    catch (const std::exception& e) {
+      lua_lock(L);
+      lua_pushstring(L, e.what() ? e.what() : "native C++ exception in Lua binding");
+      luaD_throw(L, LUA_ERRRUN);
+    }
+    catch (...) {
+      lua_lock(L);
+      lua_pushliteral(L, "unknown native C++ exception in Lua binding");
+      luaD_throw(L, LUA_ERRRUN);
+    }
     lua_lock(L);
     if (n < 0)  /* yielding? */
       return PCRYIELD;

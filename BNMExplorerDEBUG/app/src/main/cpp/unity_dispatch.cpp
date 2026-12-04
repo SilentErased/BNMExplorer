@@ -248,18 +248,23 @@ namespace {
 
         LOGI("Installing the BNM MethodFinder with renamed-symbol mapping and exact ELF-export fallbacks.");
         JNIEnv* env = nullptr;
-        const jint attach_result = vm ? vm->AttachCurrentThread(&env, nullptr) : JNI_ERR;
+        const jint attach_result = vm && vm->functions && vm->functions->AttachCurrentThread
+                                   ? vm->functions->AttachCurrentThread(vm, &env, nullptr)
+                                   : JNI_ERR;
+
         if (attach_result != JNI_OK || !env) {
             LOGE("Could not attach the deferred BNM initialization thread to the JVM: %d", attach_result);
             return;
         }
 
+        struct jni_thread_detacher {
+            JavaVM* vm;
+            ~jni_thread_detacher() { if (vm) vm->DetachCurrentThread(); }
+        } detach_guard{vm};
         LOGI("Starting BNM runtime adapter: %s for Unity %s", variant.c_str(), engine_version.c_str());
         const jint init_result = initializer(vm, nullptr);
         if (init_result == JNI_ERR) LOGE("BNM runtime adapter initialization returned JNI_ERR.");
         else LOGI("BNM runtime adapter entry completed; this does not yet mean BNM has finished loading.");
-
-        vm->DetachCurrentThread();
     }
 }
 
@@ -307,7 +312,17 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     LOGI("Deferring BNM initialization until libunity.so is loaded; JNI_OnLoad ran before UnityPlayer native startup.");
 
     try {
-        std::thread(run_initialization, vm, initializer, variant, engine_version, version.bnm_unity_ver).detach();
+        std::thread([vm, initializer, variant, engine_version, header_version = version.bnm_unity_ver]() noexcept {
+            try {
+                run_initialization(vm, initializer, variant, engine_version, header_version);
+            } catch (const std::exception& error) {
+                LOGE("Deferred BNM initialization exception: %s", error.what());
+                initialization_started.store(false);
+            } catch (...) {
+                LOGE("Deferred BNM initialization exception: unknown native exception");
+                initialization_started.store(false);
+            }
+        }).detach();
     } catch (const std::exception& error) {
         LOGE("Failed to start deferred BNM initialization thread: %s", error.what());
         initialization_started.store(false);

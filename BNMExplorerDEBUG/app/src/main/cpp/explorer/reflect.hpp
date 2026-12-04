@@ -49,16 +49,16 @@ static std::string reflect_lower(std::string text) {
     return text;
 }
 
-static bool reflect_contains(const char* haystack, const std::string& needle_lower) {
+static std::string reflect_safe_string(const char* value, const std::string& fallback = {}) {
+    char buffer[1024];
+    if (!safe_copy_cstring(value, buffer, sizeof(buffer))) return fallback;
+    return std::string(buffer);
+}
+
+static bool reflect_contains(const std::string& haystack, const std::string& needle_lower) {
     if (needle_lower.empty()) return true;
-    if (!haystack) return false;
-    const size_t n = needle_lower.size();
-    for (const char* p = haystack; *p; ++p) {
-        size_t i = 0;
-        while (i < n && p[i] && tolower((unsigned char)p[i]) == (unsigned char)needle_lower[i]) ++i;
-        if (i == n) return true;
-    }
-    return false;
+    std::string lower = reflect_lower(haystack);
+    return lower.find(needle_lower) != std::string::npos;
 }
 
 static std::vector<std::string> reflect_split_path(const std::string& text) {
@@ -74,12 +74,12 @@ static std::vector<std::string> reflect_split_path(const std::string& text) {
     return parts;
 }
 
-static bool reflect_path_match(const char* asm_name, const char* ns, const char* cls, const std::vector<std::string>& p) {
-    switch (p.size()) {
+static bool reflect_path_match(const std::string& asm_name, const std::string& ns, const std::string& cls, const std::vector<std::string>& parts) {
+    switch (parts.size()) {
         case 0: return true;
-        case 1: return reflect_contains(asm_name, p[0]) || reflect_contains(ns, p[0]) || reflect_contains(cls, p[0]);
-        case 2: return reflect_contains(asm_name, p[0]) && (reflect_contains(ns, p[1]) || reflect_contains(cls, p[1]));
-        default: return reflect_contains(asm_name, p[0]) && reflect_contains(ns, p[1]) && reflect_contains(cls, p[2]);
+        case 1: return reflect_contains(asm_name, parts[0]) || reflect_contains(ns, parts[0]) || reflect_contains(cls, parts[0]);
+        case 2: return reflect_contains(asm_name, parts[0]) && (reflect_contains(ns, parts[1]) || reflect_contains(cls, parts[1]));
+        default: return reflect_contains(asm_name, parts[0]) && reflect_contains(ns, parts[1]) && reflect_contains(cls, parts[2]);
     }
 }
 
@@ -98,15 +98,18 @@ static std::string reflect_type_name(const Il2CppType* type) {
 }
 
 static std::string reflect_param_name(const MethodInfo* mi, int index) {
+    if (!method_metadata_readable(mi) || index < 0 || index >= (int)mi->parameters_count) return "arg" + std::to_string(index);
     auto& methods = BNM::Internal::il2cppMethods;
     if (methods.il2cpp_method_get_param_name) {
         const char* name = methods.il2cpp_method_get_param_name(mi, (uint32_t)index);
-        if (name && symbol_plausible(name) && name[0]) return name;
+        std::string copied = reflect_safe_string(name);
+        if (!copied.empty()) return copied;
     }
     return "arg" + std::to_string(index);
 }
 
 static std::string reflect_method_params(const MethodInfo* mi) {
+    if (!method_metadata_readable(mi)) return "";
     std::string out;
     for (int i = 0; i < (int)mi->parameters_count; ++i) {
         if (i) out += ", ";
@@ -116,58 +119,78 @@ static std::string reflect_method_params(const MethodInfo* mi) {
 }
 
 static const char* reflect_class_kind(Il2CppClass* k) {
+    if (!class_metadata_readable(k)) return "?";
     if (k->enumtype) return "enum";
     if (bnm_class_is_value_type(k)) return "struct";
     if (k->flags & 0x20) return "interface";
     return "class";
 }
 
-static const char* reflect_ns(Il2CppClass* k) {
-    return symbol_plausible(k->namespaze) ? k->namespaze : "";
+static std::string reflect_ns(Il2CppClass* k) {
+    if (!class_metadata_readable(k)) return "";
+    return reflect_safe_string(k->namespaze);
 }
 
 static std::string reflect_full_name(Il2CppClass* k) {
-    if (!k || !symbol_plausible(k) || !symbol_plausible(k->name)) return "?";
+    if (!class_metadata_readable(k)) return "?";
+    std::string name = reflect_safe_string(k->name);
+    if (name.empty()) return "?";
     std::string ns = reflect_ns(k);
-    return ns.empty() ? k->name : ns + "." + k->name;
+    return ns.empty() ? name : ns + "." + name;
 }
 
-static const char* reflect_class_asm(Il2CppClass* k) {
-    auto* image = k ? k->image : nullptr;
-    return (image && symbol_plausible(image) && symbol_plausible(image->name)) ? image->name : "";
+static std::string reflect_class_asm(Il2CppClass* k) {
+    if (!class_metadata_readable(k) || !k->image || !is_readable_bytes(k->image, sizeof(Il2CppImage))) return "";
+    return reflect_safe_string(k->image->name);
 }
 
-static reflect_hit reflect_make_hit(Il2CppClass* k, const char* kind, const char* name) {
+static reflect_hit reflect_make_hit(Il2CppClass* k, const char* kind, const std::string& name) {
     reflect_hit hit;
     hit.kind = kind;
     hit.asm_name = reflect_class_asm(k);
     hit.ns = reflect_ns(k);
-    hit.cls = k->name;
+    hit.cls = reflect_safe_string(k && class_metadata_readable(k) ? k->name : nullptr, "?");
     hit.name = name;
     hit.klass = k;
     return hit;
 }
 
 static reflect_hit reflect_method_hit(Il2CppClass* k, const MethodInfo* mi) {
-    reflect_hit hit = reflect_make_hit(k, "method", mi->name);
-    hit.type = (mi->return_type && symbol_plausible(mi->return_type)) ? reflect_type_name(mi->return_type) : "?";
+    std::string name = method_metadata_readable(mi) ? reflect_safe_string(mi->name, "?") : "?";
+    reflect_hit hit = reflect_make_hit(k, "method", name);
+    hit.type = (mi && method_metadata_readable(mi)) ? reflect_type_name(mi->return_type) : "?";
     hit.params = reflect_method_params(mi);
-    hit.is_static = (mi->flags & 0x10) != 0;
-    hit.address = mi->methodPointer ? (uintptr_t)mi->methodPointer & 0x00FFFFFFFFFFFFFFULL : 0;
+    hit.is_static = mi && method_metadata_readable(mi) && (mi->flags & 0x10) != 0;
+    hit.address = mi && method_metadata_readable(mi) && mi->methodPointer ? (uintptr_t)mi->methodPointer & 0x00FFFFFFFFFFFFFFULL : 0;
     return hit;
 }
 
 static reflect_hit reflect_field_hit(Il2CppClass* k, FieldInfo* fi) {
-    reflect_hit hit = reflect_make_hit(k, "field", fi->name);
-    hit.type = (fi->type && symbol_plausible(fi->type)) ? reflect_type_name(fi->type) : "?";
-    hit.is_static = fi->type && symbol_plausible(fi->type) && (fi->type->attrs & 0x10) != 0;
+    std::string name = field_metadata_readable(fi) ? reflect_safe_string(fi->name, "?") : "?";
+    reflect_hit hit = reflect_make_hit(k, "field", name);
+    hit.type = (fi && field_metadata_readable(fi)) ? reflect_type_name(fi->type) : "?";
+    hit.is_static = fi && field_metadata_readable(fi) && (fi->type->attrs & 0x10) != 0;
     return hit;
 }
 
+static bool reflect_property_readable(const PropertyInfo* property) {
+    if (!property || !symbol_plausible(property) || !is_readable_bytes(property, sizeof(PropertyInfo))) return false;
+    PropertyInfo copy{};
+    if (!safe_copy_bytes(property, &copy, sizeof(copy))) return false;
+    char property_name[512];
+    if (!safe_copy_cstring(copy.name, property_name, sizeof(property_name))) return false;
+    if (copy.get && !method_metadata_readable(copy.get)) return false;
+    if (copy.set && !method_metadata_readable(copy.set)) return false;
+    return true;
+}
+
 static reflect_hit reflect_property_hit(Il2CppClass* k, const PropertyInfo* pi) {
-    reflect_hit hit = reflect_make_hit(k, "property", pi->name);
-    const MethodInfo* getter = pi->get && symbol_plausible(pi->get) ? pi->get : nullptr;
-    const MethodInfo* setter = pi->set && symbol_plausible(pi->set) ? pi->set : nullptr;
+    PropertyInfo copy{};
+    if (!pi || !safe_copy_bytes(pi, &copy, sizeof(copy))) return reflect_make_hit(k, "property", "?");
+    std::string name = reflect_safe_string(copy.name, "?");
+    reflect_hit hit = reflect_make_hit(k, "property", name);
+    const MethodInfo* getter = copy.get && method_metadata_readable(copy.get) ? copy.get : nullptr;
+    const MethodInfo* setter = copy.set && method_metadata_readable(copy.set) ? copy.set : nullptr;
     if (getter && getter->return_type) hit.type = reflect_type_name(getter->return_type);
     else if (setter && setter->parameters_count) hit.type = reflect_type_name(bnm_method_parameter_type(setter, 0));
     else hit.type = "?";
@@ -190,7 +213,8 @@ static std::vector<Il2CppClass*> g_reflect_classes;
 static size_t g_reflect_image_count = 0;
 
 static std::vector<Il2CppClass*> reflect_classes() {
-    BNM::AttachIl2Cpp();
+    il2cpp_thread_scope thread_scope;
+    if (!BNM::CurrentIl2CppThread()) return {};
     std::lock_guard<std::mutex> lock(g_reflect_mutex);
     auto images = BNM::Image::GetImages();
     if (!g_reflect_classes.empty() && images.size() == g_reflect_image_count) return g_reflect_classes;
@@ -200,7 +224,10 @@ static std::vector<Il2CppClass*> reflect_classes() {
         if (!img.IsValid()) continue;
         for (auto& cls : img.GetClasses(true)) {
             Il2CppClass* k = cls.IsValid() ? cls.GetClass() : nullptr;
-            if (k && symbol_plausible(k) && symbol_plausible(k->name) && k->name[0] != '<') out.push_back(k);
+            if (!class_metadata_readable(k)) continue;
+            char name[512];
+            if (!safe_copy_cstring(k->name, name, sizeof(name)) || name[0] == '<') continue;
+            out.push_back(k);
         }
     }
     g_reflect_classes = std::move(out);
@@ -235,36 +262,55 @@ static reflect_result reflect_search(const reflect_query& query) {
     };
 
     for (Il2CppClass* k : reflect_classes()) {
-        if (!reflect_path_match(reflect_class_asm(k), reflect_ns(k), k->name, path_parts)) continue;
-        if (qualified && !reflect_contains(k->name, class_part)) continue;
+        if (!class_metadata_readable(k)) continue;
+        std::string class_name = reflect_safe_string(k->name);
+        std::string namespace_name = reflect_ns(k);
+        std::string assembly_name = reflect_class_asm(k);
+        if (class_name.empty() || !reflect_path_match(assembly_name, namespace_name, class_name, path_parts)) continue;
+        if (qualified && !reflect_contains(class_name, class_part)) continue;
         ++result.scanned;
 
-        if (!qualified && (query.kinds & reflect_class) && reflect_contains(k->name, member_part)) {
-            reflect_hit hit = reflect_make_hit(k, "class", k->name);
+        if (!qualified && (query.kinds & reflect_class) && reflect_contains(class_name, member_part)) {
+            reflect_hit hit = reflect_make_hit(k, "class", class_name);
             hit.type = reflect_class_kind(k);
             if (!push(std::move(hit))) return result;
         }
         if (member_part.empty()) continue;
 
-        if ((query.kinds & reflect_method) && k->methods) {
+        if ((query.kinds & reflect_method) && k->methods && k->method_count <= 8192 &&
+            address_plausible((uintptr_t)k->methods) && is_readable_bytes(k->methods, (size_t)k->method_count * sizeof(MethodInfo*))) {
             for (uint16_t i = 0; i < k->method_count; ++i) {
-                const MethodInfo* mi = k->methods[i];
-                if (!mi || !symbol_plausible(mi) || !symbol_plausible(mi->name) || !reflect_contains(mi->name, member_part)) continue;
+                MethodInfo* mi = nullptr;
+                uintptr_t slot = (uintptr_t)k->methods + (size_t)i * sizeof(MethodInfo*);
+                if (!safe_copy_bytes((const void*)slot, &mi, sizeof(mi)) || !method_metadata_readable(mi)) continue;
+                std::string name = reflect_safe_string(mi->name);
+                if (name.empty() || !reflect_contains(name, member_part)) continue;
                 if (!push(reflect_method_hit(k, mi))) return result;
             }
         }
-        if ((query.kinds & reflect_field) && k->fields) {
+        if ((query.kinds & reflect_field) && k->fields && k->field_count <= 8192 &&
+            address_plausible((uintptr_t)k->fields) && is_readable_bytes(k->fields, (size_t)k->field_count * sizeof(FieldInfo))) {
             for (uint16_t i = 0; i < k->field_count; ++i) {
-                FieldInfo* fi = &k->fields[i];
-                if (!symbol_plausible(fi->name) || !reflect_contains(fi->name, member_part)) continue;
+                FieldInfo field_copy{};
+                uintptr_t source_address = (uintptr_t)k->fields + (size_t)i * sizeof(FieldInfo);
+                const auto* source = reinterpret_cast<const uint8_t*>(source_address);
+                if (!safe_copy_bytes(source, &field_copy, sizeof(field_copy))) continue;
+                FieldInfo* fi = reinterpret_cast<FieldInfo*>(source_address);
+                if (!field_metadata_readable(fi)) continue;
+                std::string name = reflect_safe_string(field_copy.name);
+                if (name.empty() || !reflect_contains(name, member_part)) continue;
                 if (!push(reflect_field_hit(k, fi))) return result;
             }
         }
-        if ((query.kinds & reflect_property) && k->properties) {
-            const PropertyInfo* properties = (const PropertyInfo*)k->properties;
+        if ((query.kinds & reflect_property) && k->properties && k->property_count <= 8192 &&
+            address_plausible((uintptr_t)k->properties) && is_readable_bytes(k->properties, (size_t)k->property_count * sizeof(PropertyInfo))) {
             for (uint16_t i = 0; i < k->property_count; ++i) {
-                const PropertyInfo* pi = &properties[i];
-                if (!symbol_plausible(pi->name) || !reflect_contains(pi->name, member_part)) continue;
+                uintptr_t property_address = (uintptr_t)k->properties + (size_t)i * sizeof(PropertyInfo);
+                const PropertyInfo* pi = reinterpret_cast<const PropertyInfo*>(property_address);
+                PropertyInfo property_copy{};
+                if (!safe_copy_bytes(pi, &property_copy, sizeof(property_copy)) || !reflect_property_readable(pi)) continue;
+                std::string name = reflect_safe_string(property_copy.name);
+                if (name.empty() || !reflect_contains(name, member_part)) continue;
                 if (!push(reflect_property_hit(k, pi))) return result;
             }
         }

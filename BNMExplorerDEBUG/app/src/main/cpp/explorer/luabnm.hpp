@@ -1,4 +1,5 @@
 #pragma once
+#include <stdexcept>
 #include "lua_values.hpp"
 #include "lua_objects.hpp"
 #include "lua_scene.hpp"
@@ -197,23 +198,44 @@ static void luabnm_openlibs(lua_State* L) {
     register_xr(L);
 }
 
+static int rt_open_libraries(lua_State* L) {
+    luaL_openlibs(L);
+    return 0;
+}
+
+static int rt_register_luabnm(lua_State* L) {
+    luabnm_openlibs(L);
+    return 0;
+}
+
 static lua_State* rt_ensure_state() {
     if (g_rt.state) return g_rt.state;
     lua_State* L = luaL_newstate();
     if (!L) return nullptr;
-    luabnm_openlibs(L);
-    lua_sethook(L, rt_deadline_hook, LUA_MASKCOUNT, 10000);
-    g_rt.state = L;
-    g_rt.deadline = rt_now() + exec_timeout_seconds;
-    int err = luaL_loadbuffer(L, lua_prelude_source, strlen(lua_prelude_source), "=prelude");
-    if (!err) err = lua_pcall(L, 0, 0, 0);
-    g_rt.deadline = 0.0;
-    if (err) {
-        const char* msg = lua_tostring(L, -1);
-        rt_append_output(std::string("PreludeError: ") + (msg ? msg : "unknown"));
-        lua_pop(L, 1);
+    try {
+        int err = lua_cpcall(L, rt_open_libraries, nullptr);
+        if (!err) err = lua_cpcall(L, rt_register_luabnm, nullptr);
+        if (!err) {
+            lua_sethook(L, rt_deadline_hook, LUA_MASKCOUNT, 10000);
+            g_rt.deadline = rt_now() + exec_timeout_seconds;
+            err = luaL_loadbuffer(L, lua_prelude_source, strlen(lua_prelude_source), "=prelude");
+            if (!err) err = lua_pcall(L, 0, 0, 0);
+            g_rt.deadline = 0.0;
+        }
+        if (err) {
+            const char* msg = lua_tostring(L, -1);
+            try { rt_append_output(std::string("LuaInitError: ") + (msg ? msg : "unknown Lua initialization error")); } catch (...) {}
+            try { lua_close(L); } catch (...) {}
+            g_rt.deadline = 0.0;
+            return nullptr;
+        }
+        g_rt.state = L;
+        return L;
+    } catch (...) {
+        g_rt.deadline = 0.0;
+        try { lua_close(L); } catch (...) {}
+        throw;
     }
-    return L;
 }
 
 struct rt_exec_job {
@@ -225,69 +247,102 @@ struct rt_exec_job {
 };
 
 static std::string execute_lua_chunk_impl(const std::string& code, const std::string& chunk_name, bool restart) {
+    std::unique_lock<std::recursive_mutex> runtime_lock(g_rt.mtx);
+    lua_State* L = nullptr;
+    int base = 0;
+    bool stack_saved = false;
+    bool output_scope = false;
+    double previous_deadline = g_rt.deadline;
+    const char* stage = "capture_output";
+    std::string error_text;
+    {
+        std::lock_guard<std::mutex> out_lk(g_rt.out_mtx);
+        if (g_rt.exec_depth == 0) g_rt.exec_output.clear();
+        g_rt.exec_depth++;
+        output_scope = true;
+    }
     try {
-        std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
-        BNM::AttachIl2Cpp();
-        rt_install_crash_handlers();
-        lua_State* L = rt_ensure_state();
-        if (!L) return "Error: failed to create Lua state";
-        if (restart) {
-            for (auto& t : g_rt.tasks) t.dead = true;
-            lua_hooks_deactivate_all();
-            module_cache_reset(L);
-        }
-        {
-            std::lock_guard<std::mutex> out_lk(g_rt.out_mtx);
-            g_rt.exec_output.clear();
-            g_rt.exec_depth++;
-        }
-        int base = lua_gettop(L);
-        std::string error_text;
-        g_rt.deadline = rt_now() + exec_timeout_seconds;
-        int err = luaL_loadbuffer(L, code.c_str(), code.size(), chunk_name.c_str());
-        if (err) {
-            const char* msg = lua_tostring(L, -1);
-            error_text = std::string("SyntaxError: ") + (msg ? msg : "unknown");
+        stage = "attach_il2cpp";
+        il2cpp_thread_scope thread_scope;
+        if (!BNM::CurrentIl2CppThread())
+            throw std::runtime_error("IL2CPP thread attachment is unavailable");
+        stage = "initialize_runtime";
+        L = rt_ensure_state();
+        if (!L) {
+            error_text = "Error: failed to initialize Lua state";
         } else {
-            rt_push_error_handler(L);
-            lua_insert(L, base + 1);
-            err = lua_pcall(L, 0, LUA_MULTRET, base + 1);
+            if (restart) {
+                stage = "restart_runtime";
+                for (auto& t : g_rt.tasks) t.dead = true;
+                lua_hooks_deactivate_all();
+                module_cache_reset(L);
+            }
+            base = lua_gettop(L);
+            stack_saved = true;
+            stage = "compile_chunk";
+            g_rt.deadline = rt_now() + exec_timeout_seconds;
+            int err = luaL_loadbuffer(L, code.c_str(), code.size(), chunk_name.c_str());
             if (err) {
-                error_text = "RuntimeError: ";
-                if (lua_isstring(L, -1)) {
-                    const char* msg = lua_tostring(L, -1);
-                    error_text += msg ? msg : "unknown";
-                } else {
-                    error_text += std::string(luaL_typename(L, -1)) + " error object";
-                }
+                const char* msg = lua_tostring(L, -1);
+                error_text = std::string("SyntaxError: ") + (msg ? msg : "unknown");
             } else {
-                int top = lua_gettop(L);
-                for (int i = base + 2; i <= top; i++) rt_append_output(describe_value(L, i));
+                stage = "execute_chunk";
+                rt_push_error_handler(L);
+                lua_insert(L, base + 1);
+                err = lua_pcall(L, 0, LUA_MULTRET, base + 1);
+                if (err) {
+                    error_text = "RuntimeError: ";
+                    if (lua_isstring(L, -1)) {
+                        const char* msg = lua_tostring(L, -1);
+                        error_text += msg ? msg : "unknown";
+                    } else {
+                        error_text += std::string(luaL_typename(L, -1)) + " error object";
+                    }
+                } else {
+                    stage = "format_results";
+                    int top = lua_gettop(L);
+                    for (int i = base + 2; i <= top; i++) rt_append_output(describe_value(L, i));
+                }
             }
         }
-        g_rt.deadline = 0.0;
-        lua_settop(L, base);
-        std::string out;
-        {
-            std::lock_guard<std::mutex> out_lk(g_rt.out_mtx);
-            g_rt.exec_depth--;
-            out = g_rt.exec_output;
-        }
-        if (!error_text.empty()) out += (out.empty() ? "" : "\n") + error_text;
-        return out;
     } catch (const std::exception& e) {
-        return std::string("C++ Exception: ") + e.what();
+        try { error_text = std::string("C++ Exception at ") + stage + ": " + e.what(); }
+        catch (...) { error_text = "C++ Exception while formatting a native exception"; }
     } catch (...) {
-        return "C++ Exception: unknown";
+        error_text = std::string("C++ Exception at ") + stage + ": unknown native exception";
     }
+    g_rt.deadline = previous_deadline;
+    if (L && stack_saved) {
+        try { lua_settop(L, base); } catch (...) { error_text += "\nLua stack cleanup failed"; }
+    }
+    std::string out;
+    if (output_scope) {
+        std::lock_guard<std::mutex> out_lk(g_rt.out_mtx);
+        if (g_rt.exec_depth > 0) g_rt.exec_depth--;
+        out = g_rt.exec_output;
+        if (g_rt.exec_depth == 0) g_rt.exec_output.clear();
+    }
+    if (!error_text.empty()) {
+        if (!out.empty()) out += "\n";
+        out += error_text;
+    }
+    return out;
 }
 
 static std::string execute_lua_chunk(const std::string& code, const std::string& chunk_name, bool restart, bool prefer_main) {
-    if (!prefer_main || mt_on_main_thread() || !mt_pumping())
+    if (!prefer_main || mt_on_main_thread())
         return execute_lua_chunk_impl(code, chunk_name, restart);
+    if (!mt_install()) return "Error: main-thread execution refused: " + mt_last_error();
     auto job = std::make_shared<rt_exec_job>();
-    mt_post([job, code, chunk_name, restart]() -> bool {
-        std::string out = execute_lua_chunk_impl(code, chunk_name, restart);
+    if (!mt_post([job, code, chunk_name, restart]() -> bool {
+        std::string out;
+        try {
+            out = execute_lua_chunk_impl(code, chunk_name, restart);
+        } catch (const std::exception& e) {
+            out = std::string("MainThreadLuaException: ") + (e.what() ? e.what() : "unknown");
+        } catch (...) {
+            out = "MainThreadLuaException: unknown native exception";
+        }
         bool abandoned = false;
         {
             std::lock_guard<std::mutex> lk(job->m);
@@ -298,10 +353,12 @@ static std::string execute_lua_chunk(const std::string& code, const std::string&
         if (abandoned) {
             std::lock_guard<std::mutex> out_lk(g_rt.out_mtx);
             g_rt.async_output += (g_rt.async_output.empty() ? "" : "\n") + job->out;
+            if (g_rt.async_output.size() > max_async_output)
+                g_rt.async_output.erase(0, g_rt.async_output.size() - max_async_output);
         }
         job->cv.notify_all();
         return true;
-    }, true);
+    }, true)) return "Error: main-thread hook is unavailable: " + mt_last_error();
     std::unique_lock<std::mutex> lk(job->m);
     if (!job->cv.wait_for(lk, std::chrono::seconds(15), [&] { return job->done; })) {
         job->abandoned = true;
@@ -324,21 +381,56 @@ static std::string execute_lua_workspace(const std::string& rel_path, bool prefe
 
 static void stop_lua_bnm() {
     std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
-    for (auto& t : g_rt.tasks) t.dead = true;
+    if (g_rt.state) {
+        for (auto& t : g_rt.tasks)
+            if (t.ref != LUA_NOREF && t.ref != LUA_REFNIL) luaL_unref(g_rt.state, LUA_REGISTRYINDEX, t.ref);
+        for (auto& cb : g_rt.deferred)
+            if (cb.cb_ref != LUA_NOREF && cb.cb_ref != LUA_REFNIL) luaL_unref(g_rt.state, LUA_REGISTRYINDEX, cb.cb_ref);
+        for (int ref : g_rt.async_refs)
+            if (ref != LUA_NOREF && ref != LUA_REFNIL) luaL_unref(g_rt.state, LUA_REGISTRYINDEX, ref);
+        for (int ref : g_rt.main_refs)
+            if (ref != LUA_NOREF && ref != LUA_REFNIL) luaL_unref(g_rt.state, LUA_REGISTRYINDEX, ref);
+    }
+    g_rt.state_generation.fetch_add(1, std::memory_order_acq_rel);
+    g_rt.tasks.clear();
     g_rt.deferred.clear();
+    g_rt.async_refs.clear();
+    g_rt.main_refs.clear();
+    g_rt.main_pending_since = 0.0;
     lua_hooks_deactivate_all();
 }
 
-static void reset_lua_bnm() {
-    std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
-    BNM::AttachIl2Cpp();
-    g_rt.tasks.clear();
-    g_rt.deferred.clear();
-    lua_hooks_deactivate_all();
-    if (g_rt.state) {
-        lua_close(g_rt.state);
-        g_rt.state = nullptr;
+static bool reset_lua_bnm(std::string& error) noexcept {
+    try {
+        std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
+        il2cpp_thread_scope thread_scope;
+        if (!BNM::CurrentIl2CppThread()) {
+            error = "IL2CPP thread attachment is unavailable";
+            return false;
+        }
+        g_rt.state_generation.fetch_add(1, std::memory_order_acq_rel);
+        lua_hooks_deactivate_all();
+        g_rt.tasks.clear();
+        g_rt.deferred.clear();
+        g_rt.async_refs.clear();
+        g_rt.main_refs.clear();
+        g_rt.main_pending_since = 0.0;
+        g_rt.deadline = 0.0;
+        g_rt.exec_depth = 0;
+        g_rt.exec_output.clear();
+        if (g_rt.state) {
+            lua_State* old = g_rt.state;
+            g_rt.state = nullptr;
+            lua_close(old);
+        }
+        error.clear();
+        return true;
+    } catch (const std::exception& e) {
+        try { error = e.what() ? e.what() : "native exception while resetting Lua runtime"; } catch (...) {}
+    } catch (...) {
+        try { error = "unknown native exception while resetting Lua runtime"; } catch (...) {}
     }
+    return false;
 }
 
 static std::string poll_lua_bnm_output() {

@@ -91,7 +91,7 @@ namespace BNM_APP_NAMESPACE {
             if (pipe2(g_probe_fds, O_CLOEXEC | O_NONBLOCK) != 0) {
                 g_probe_fds[0] = -1;
                 g_probe_fds[1] = -1;
-                return true;
+                return false;
             }
         }
         ssize_t w = write(g_probe_fds[1], ptr, size);
@@ -2757,16 +2757,48 @@ namespace BNM_APP_NAMESPACE {
                 g_loops[id] = e;
             }
 
-            std::thread([e, id]() {
-                attach_thread();
-                while (e->active) {
-                    apply_loop_entry(e);
-                    std::this_thread::sleep_for(std::chrono::milliseconds(e->interval_ms));
+            try {
+                std::thread([e, id]() noexcept {
+                    try {
+                        il2cpp_thread_scope thread_scope;
+                        while (e->active.load(std::memory_order_acquire)) {
+                            apply_loop_entry(e);
+                            std::this_thread::sleep_for(std::chrono::milliseconds(e->interval_ms));
+                        }
+                    } catch (const std::exception& error) {
+                        LOGE("Loop worker exception: %s", error.what());
+                    } catch (...) {
+                        LOGE("Loop worker exception: unknown native exception");
+                    }
+                    e->active.store(false, std::memory_order_release);
+                    try {
+                        std::lock_guard<std::mutex> lk(g_loop_mtx);
+                        auto it = g_loops.find(id);
+                        if (it != g_loops.end() && it->second == e) g_loops.erase(it);
+                    } catch (...) {
+                    }
+                }).detach();
+            } catch (const std::exception& error) {
+                e->active.store(false, std::memory_order_release);
+                {
+                    std::lock_guard<std::mutex> lk(g_loop_mtx);
+                    auto it = g_loops.find(id);
+                    if (it != g_loops.end() && it->second == e) g_loops.erase(it);
                 }
-                std::lock_guard<std::mutex> lk(g_loop_mtx);
-                auto it = g_loops.find(id);
-                if (it != g_loops.end() && it->second == e) g_loops.erase(it);
-            }).detach();
+                res.status = 503;
+                res.set_content(std::string("{\"ok\":false,\"error\":\"") + js_esc(error.what()) + "\"}", "application/json");
+                return;
+            } catch (...) {
+                e->active.store(false, std::memory_order_release);
+                {
+                    std::lock_guard<std::mutex> lk(g_loop_mtx);
+                    auto it = g_loops.find(id);
+                    if (it != g_loops.end() && it->second == e) g_loops.erase(it);
+                }
+                res.status = 503;
+                res.set_content("{\"ok\":false,\"error\":\"unable to start loop worker\"}", "application/json");
+                return;
+            }
 
             std::ostringstream j;
             j << "{\"ok\":true,\"id\":\"" << js_esc(id) << "\"}";
@@ -3269,7 +3301,12 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Post("/api/lua/reset",[](const httplib::Request&, httplib::Response& res) {
-            reset_lua_bnm();
+            std::string error;
+            if (!reset_lua_bnm(error)) {
+                res.status = 503;
+                res.set_content("{\"ok\":false,\"error\":\"" + js_esc(error) + "\"}", "application/json");
+                return;
+            }
             res.set_content("{\"ok\":true}", "application/json");
         });
 
@@ -3352,15 +3389,41 @@ namespace BNM_APP_NAMESPACE {
 
     static std::atomic<bool> bnm_loaded_flag{false};
 
-    static void on_loaded() {
+    static void on_loaded() noexcept {
         bnm_loaded_flag.store(true);
         LOGI("BNM loaded successfully on the IL2CPP thread; starting BNMExplorer services.");
-        hook_debug_log();
-        std::thread(start_server).detach();
-        manager_boot();
+        try {
+            hook_debug_log();
+        } catch (const std::exception& error) {
+            LOGE("Debug log hook initialization failed: %s", error.what());
+        } catch (...) {
+            LOGE("Debug log hook initialization failed: unknown native exception");
+        }
+        try {
+            std::thread([]() noexcept {
+                try {
+                    start_server();
+                } catch (const std::exception& error) {
+                    LOGE("HTTP server worker exception: %s", error.what());
+                } catch (...) {
+                    LOGE("HTTP server worker exception: unknown native exception");
+                }
+            }).detach();
+        } catch (const std::exception& error) {
+            LOGE("Failed to start HTTP server worker: %s", error.what());
+        } catch (...) {
+            LOGE("Failed to start HTTP server worker: unknown native exception");
+        }
+        try {
+            manager_boot();
+        } catch (const std::exception& error) {
+            LOGE("Manager initialization exception: %s", error.what());
+        } catch (...) {
+            LOGE("Manager initialization exception: unknown native exception");
+        }
     }
 
-    static void il2cpp_late_load_watchdog() {
+    static void il2cpp_late_load_watchdog_impl() {
         using domain_get_function = void* (*)();
         using thread_attach_function = void* (*)(void*);
         using thread_detach_function = void (*)(void*);
@@ -3375,8 +3438,16 @@ namespace BNM_APP_NAMESPACE {
                 if (bnm_loaded_flag.load()) return;
                 LOGW("IL2CPP is initialized but the il2cpp_init hook did not load BNM; loading BNM through the users finder.");
                 void* attached = thread_attach(domain);
+                struct watchdog_thread_detacher {
+                    void* thread;
+                    thread_detach_function detach;
+                    ~watchdog_thread_detacher() noexcept {
+                        if (thread && detach) {
+                            try { detach(thread); } catch (...) {}
+                        }
+                    }
+                } detach_scope{attached, thread_detach};
                 BNM::Loading::TrySetupByUsersFinder();
-                if (attached && thread_detach) thread_detach(attached);
                 if (!bnm_loaded_flag.load()) LOGE("BNM manual load finished without the on-loaded callback.");
                 return;
             }
@@ -3387,6 +3458,16 @@ namespace BNM_APP_NAMESPACE {
             std::this_thread::sleep_for(std::chrono::seconds(1));
         }
         if (!bnm_loaded_flag.load()) LOGE("BNM has not finished loading 60 s after startup.");
+    }
+
+    static void il2cpp_late_load_watchdog() noexcept {
+        try {
+            il2cpp_late_load_watchdog_impl();
+        } catch (const std::exception& error) {
+            LOGE("IL2CPP late-load watchdog exception: %s", error.what());
+        } catch (...) {
+            LOGE("IL2CPP late-load watchdog exception: unknown native exception");
+        }
     }
 
 #ifndef BNM_INIT_ENTRY
@@ -3401,7 +3482,13 @@ namespace BNM_APP_NAMESPACE {
         const bool loading_started = BNM::Loading::TryLoadByJNI(env);
         if (loading_started) {
             LOGI("BNM TryLoadByJNI installed its IL2CPP init hook; waiting for the BNM on-loaded callback.");
-            std::thread(il2cpp_late_load_watchdog).detach();
+            try {
+                std::thread(il2cpp_late_load_watchdog).detach();
+            } catch (const std::exception& error) {
+                LOGE("Failed to start IL2CPP late-load watchdog: %s", error.what());
+            } catch (...) {
+                LOGE("Failed to start IL2CPP late-load watchdog: unknown native exception");
+            }
             return JNI_VERSION_1_6;
         }
         LOGE("BNM TryLoadByJNI could not resolve or hook il2cpp_init; BNM initialization failed.");

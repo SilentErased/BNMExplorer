@@ -254,7 +254,19 @@ static void register_dump_routes(httplib::Server& svr) {
             g_dump.error.clear();
         }
         auto job = std::make_shared<dump_job>();
-        mt_post([job]() { return dump_step(job); }, false);
+        if (!mt_post([job]() { return dump_step(job); }, false)) {
+            {
+                std::lock_guard<std::mutex> lk(g_dump.mtx);
+                g_dump.running = false;
+                g_dump.done = true;
+                g_dump.error = "main-thread hook is unavailable";
+            }
+            j["ok"] = false;
+            j["error"] = "main-thread hook is unavailable";
+            res.status = 503;
+            res.set_content(j.dump(), "application/json");
+            return;
+        }
         j["ok"] = true;
         res.set_content(j.dump(), "application/json");
     });

@@ -280,6 +280,50 @@ static void l_http_push_result(lua_State* L, const l_http_result& r) {
     }
 }
 
+static void l_http_run_async(std::shared_ptr<l_http_options> opts, int ref, uint64_t generation) noexcept {
+    l_http_result result;
+    try {
+        result = l_http_perform(*opts);
+    } catch (const std::exception& e) {
+        result.ok = false;
+        result.error = e.what() ? e.what() : "native HTTP worker exception";
+        result.error_code = -1;
+    } catch (...) {
+        result.ok = false;
+        result.error = "unknown native HTTP worker exception";
+        result.error_code = -1;
+    }
+    bool queued = false;
+    try {
+        queued = rt_queue_deferred(ref, generation, [result = std::move(result)](lua_State* L2) {
+            l_http_push_result(L2, result);
+        });
+    } catch (...) {
+        queued = false;
+    }
+    if (!queued) {
+        rt_release_registry_ref(ref, generation);
+        try { rt_append_output("HTTP async result was discarded because the Lua runtime is unavailable"); } catch (...) {}
+    }
+}
+
+static bool l_http_start_async(lua_State* L, std::shared_ptr<l_http_options> opts, int ref) {
+    uint64_t generation = g_rt.state_generation.load(std::memory_order_acquire);
+    if (!rt_register_async_ref(ref, generation)) {
+        luaL_unref(L, LUA_REGISTRYINDEX, ref);
+        return false;
+    }
+    try {
+        std::thread([opts = std::move(opts), ref, generation]() noexcept {
+            l_http_run_async(opts, ref, generation);
+        }).detach();
+        return true;
+    } catch (...) {
+        rt_release_registry_ref(ref, generation);
+        throw;
+    }
+}
+
 static int l_http_request(lua_State* L) {
     l_http_options o;
     l_http_read_options(L, 1, o);
@@ -296,12 +340,7 @@ static int l_http_request_async(lua_State* L) {
     auto opts = std::make_shared<l_http_options>(std::move(o));
     lua_pushvalue(L, 2);
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    std::thread([opts, ref]() {
-        l_http_result r = l_http_perform(*opts);
-        rt_queue_deferred(ref, [r](lua_State* L2) {
-            l_http_push_result(L2, r);
-        });
-    }).detach();
+    if (!l_http_start_async(L, opts, ref)) return luaL_error(L, "http async runtime is unavailable");
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -357,12 +396,7 @@ static int l_http_get_async(lua_State* L) {
     auto opts = std::make_shared<l_http_options>(std::move(o));
     lua_pushvalue(L, 2);
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    std::thread([opts, ref]() {
-        l_http_result r = l_http_perform(*opts);
-        rt_queue_deferred(ref, [r](lua_State* L2) {
-            l_http_push_result(L2, r);
-        });
-    }).detach();
+    if (!l_http_start_async(L, opts, ref)) return luaL_error(L, "http async runtime is unavailable");
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -409,12 +443,7 @@ static int l_http_post_async(lua_State* L) {
     auto opts = std::make_shared<l_http_options>(std::move(o));
     lua_pushvalue(L, 3);
     int ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    std::thread([opts, ref]() {
-        l_http_result r = l_http_perform(*opts);
-        rt_queue_deferred(ref, [r](lua_State* L2) {
-            l_http_push_result(L2, r);
-        });
-    }).detach();
+    if (!l_http_start_async(L, opts, ref)) return luaL_error(L, "http async runtime is unavailable");
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -978,21 +1007,22 @@ static int l_mem_index(lua_State* L) {
 
 static int l_enum_values(lua_State* L) {
     Il2CppClass* klass = class_from_arg(L, 1);
-    if (!klass) return luaL_error(L, "enum class not found");
+    if (!class_metadata_readable(klass)) return luaL_error(L, "enum class not found or invalid");
     auto& m = BNM::Internal::il2cppMethods;
+    if (!m.il2cpp_field_static_get_value) return luaL_error(L, "static field access is unavailable");
     if (m.il2cpp_runtime_class_init) m.il2cpp_runtime_class_init(klass);
     lua_newtable(L);
     try {
         Class c(klass);
         for (auto& f : c.GetFields(false)) {
             auto* fi = f.GetInfo();
-            if (!fi || !fi->name || !fi->type) continue;
-            if (!(fi->type->attrs & 0x10)) continue;
-            if (!strcmp(fi->name, "value__")) continue;
+            if (!field_metadata_readable(fi) || !(fi->type->attrs & 0x10)) continue;
+            char field_name[512];
+            if (!safe_copy_cstring(fi->name, field_name, sizeof(field_name)) || safe_cstring_equals(field_name, "value__")) continue;
             int32_t v = 0;
             m.il2cpp_field_static_get_value(fi, &v);
             lua_pushnumber(L, v);
-            lua_setfield(L, -2, fi->name);
+            lua_setfield(L, -2, field_name);
         }
     } catch (...) {
     }
@@ -1001,21 +1031,22 @@ static int l_enum_values(lua_State* L) {
 
 static int l_enum_name(lua_State* L) {
     Il2CppClass* klass = class_from_arg(L, 1);
-    if (!klass) return luaL_error(L, "enum class not found");
+    if (!class_metadata_readable(klass)) return luaL_error(L, "enum class not found or invalid");
     int32_t wanted = (int32_t)luaL_checknumber(L, 2);
     auto& m = BNM::Internal::il2cppMethods;
+    if (!m.il2cpp_field_static_get_value) return luaL_error(L, "static field access is unavailable");
     if (m.il2cpp_runtime_class_init) m.il2cpp_runtime_class_init(klass);
     try {
         Class c(klass);
         for (auto& f : c.GetFields(false)) {
             auto* fi = f.GetInfo();
-            if (!fi || !fi->name || !fi->type) continue;
-            if (!(fi->type->attrs & 0x10)) continue;
-            if (!strcmp(fi->name, "value__")) continue;
+            if (!field_metadata_readable(fi) || !(fi->type->attrs & 0x10)) continue;
+            char field_name[512];
+            if (!safe_copy_cstring(fi->name, field_name, sizeof(field_name)) || safe_cstring_equals(field_name, "value__")) continue;
             int32_t v = 0;
             m.il2cpp_field_static_get_value(fi, &v);
             if (v == wanted) {
-                lua_pushstring(L, fi->name);
+                lua_pushstring(L, field_name);
                 return 1;
             }
         }
@@ -1051,52 +1082,90 @@ static int l_to_table(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
-    auto* obj = (Il2CppObject*)addr;
-    Il2CppClass* klass = obj->klass;
-    if (!klass || !address_plausible((uintptr_t)klass)) {
+    auto* obj = reinterpret_cast<Il2CppObject*>(addr);
+    if (!unity_object_alive(obj)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    Il2CppClass* klass = nullptr;
+    if (!safe_copy_bytes((const void*)addr, &klass, sizeof(klass)) || !class_metadata_readable(klass)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    char class_name[512];
+    if (!safe_copy_cstring(klass->name, class_name, sizeof(class_name))) {
         lua_pushnil(L);
         return 1;
     }
     Il2CppObject* items = obj;
-    int count = 0;
+    int32_t count = 0;
     bool count_known = false;
-    std::string name = klass->name ? klass->name : "";
-    if (name.size() > 2 && name.compare(name.size() - 2, 2, "[]") == 0) {
-        count_known = false;
-    } else {
+    std::string name = class_name;
+    if (name.size() <= 2 || name.compare(name.size() - 2, 2, "[]") != 0) {
         member_info items_m = find_member(klass, "_items");
         member_info size_m = find_member(klass, "_size");
-        if (items_m.field && size_m.field) {
-            items = *(Il2CppObject**)((uint8_t*)addr + items_m.field->offset);
-            count = *(int32_t*)((uint8_t*)addr + size_m.field->offset);
-            count_known = true;
-            if (!items || !address_plausible((uintptr_t)items) || count < 0) {
-                lua_pushnil(L);
-                return 1;
-            }
-        } else {
+        if (!items_m.field || !size_m.field || !field_metadata_readable(items_m.field) || !field_metadata_readable(size_m.field)) {
             lua_pushnil(L);
             return 1;
         }
+        size_t object_size = klass->instance_size > 0 ? (size_t)klass->instance_size : 0;
+        size_t items_offset = (size_t)items_m.field->offset;
+        size_t size_offset = (size_t)size_m.field->offset;
+        if (items_m.field->offset < (int32_t)sizeof(Il2CppObject) || size_m.field->offset < (int32_t)sizeof(Il2CppObject) ||
+            object_size < sizeof(Il2CppObject) || items_offset > object_size || sizeof(items) > object_size - items_offset ||
+            size_offset > object_size || sizeof(count) > object_size - size_offset ||
+            !safe_copy_bytes((const void*)(addr + items_offset), &items, sizeof(items)) ||
+            !safe_copy_bytes((const void*)(addr + size_offset), &count, sizeof(count)) ||
+            !items || !address_plausible((uintptr_t)items) || count < 0) {
+            lua_pushnil(L);
+            return 1;
+        }
+        count_known = true;
     }
-    Il2CppClass* arr_klass = items->klass;
-    if (!arr_klass || !arr_klass->element_class) {
+    uintptr_t items_addr = (uintptr_t)items;
+    if (!is_readable_bytes(items, sizeof(Il2CppObject))) {
         lua_pushnil(L);
         return 1;
     }
-    Il2CppClass* elem_class = arr_klass->element_class;
-    int32_t capacity = *(int32_t*)((uint8_t*)items + 0x18);
-    if (!count_known || count > capacity) count = capacity;
-    if (count < 0 || count > 1000000) count = 0;
-    size_t elem_size = arr_klass->element_size ? arr_klass->element_size : sizeof(void*);
-    const uint8_t* base = (const uint8_t*)items + 0x20;
-    if (count > 0 && !is_readable_bytes(base, elem_size)) {
+    Il2CppClass* array_class = nullptr;
+    if (!safe_copy_bytes((const void*)items_addr, &array_class, sizeof(array_class)) || !class_metadata_readable(array_class)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    Il2CppClass* elem_class = nullptr;
+    uint32_t capacity = 0;
+    size_t elem_size = 0;
+    uint8_t rank = 0;
+    if (!safe_copy_bytes(&array_class->element_class, &elem_class, sizeof(elem_class)) ||
+        !safe_copy_bytes(&array_class->element_size, &elem_size, sizeof(elem_size)) ||
+        !safe_copy_bytes(&array_class->rank, &rank, sizeof(rank)) || !elem_class || !class_metadata_readable(elem_class) || rank != 1 ||
+        !safe_copy_bytes((const void*)(items_addr + 0x18), &capacity, sizeof(capacity))) {
+        lua_pushnil(L);
+        return 1;
+    }
+    if (elem_size == 0) elem_size = sizeof(void*);
+    if (capacity > 1000000U) {
+        lua_pushnil(L);
+        return 1;
+    }
+    if (!count_known || count > (int32_t)capacity) count = (int32_t)capacity;
+    if (count < 0) {
+        lua_pushnil(L);
+        return 1;
+    }
+    if ((size_t)count > SIZE_MAX / elem_size) {
+        lua_pushnil(L);
+        return 1;
+    }
+    size_t bytes = (size_t)count * elem_size;
+    uintptr_t data_address = items_addr + 0x20;
+    if (data_address < items_addr || (bytes && !is_readable_bytes((const void*)data_address, bytes))) {
         lua_pushnil(L);
         return 1;
     }
     lua_newtable(L);
-    for (int i = 0; i < count; i++) {
-        l_push_array_element(L, elem_class, base + (size_t)i * elem_size, elem_size);
+    for (int i = 0; i < count; ++i) {
+        l_push_array_element(L, elem_class, (const uint8_t*)data_address + (size_t)i * elem_size, elem_size);
         lua_rawseti(L, -2, i + 1);
     }
     return 1;
@@ -1113,28 +1182,45 @@ struct l_array_view {
     value_kind elem_kind = value_kind::object;
 };
 
+static bool l_array_view_init(Il2CppObject* obj, l_array_view& view) {
+    uintptr_t addr = (uintptr_t)obj;
+    if (!obj || !address_plausible(addr) || !is_readable_bytes(obj, sizeof(Il2CppObject))) return false;
+    Il2CppClass* klass = nullptr;
+    if (!safe_copy_bytes((const void*)addr, &klass, sizeof(klass)) || !class_metadata_readable(klass)) return false;
+    Il2CppClass* elem_class = nullptr;
+    size_t elem_size = 0;
+    uint8_t rank = 0;
+    uint32_t length = 0;
+    if (!safe_copy_bytes(&klass->element_class, &elem_class, sizeof(elem_class)) ||
+        !safe_copy_bytes(&klass->element_size, &elem_size, sizeof(elem_size)) ||
+        !safe_copy_bytes(&klass->rank, &rank, sizeof(rank)) ||
+        !safe_copy_bytes((const void*)(addr + 0x18), &length, sizeof(length)) ||
+        !elem_class || !class_metadata_readable(elem_class) || rank != 1 || length > 1000000U) return false;
+    if (!elem_size) elem_size = sizeof(void*);
+    if ((size_t)length > SIZE_MAX / elem_size) return false;
+    uintptr_t base_address = addr + 0x20;
+    if (base_address < addr) return false;
+    size_t bytes = (size_t)length * elem_size;
+    if (bytes && !is_readable_bytes((const void*)base_address, bytes)) return false;
+    view.arr = obj;
+    view.elem_class = elem_class;
+    view.elem_size = elem_size;
+    view.length = (int32_t)length;
+    view.base = (uint8_t*)base_address;
+    const Il2CppType* elem_type = l_class_type(elem_class);
+    view.elem_is_string = elem_class == find_class_cached("System.String", "");
+    view.elem_is_value = bnm_type_is_value_type(elem_type);
+    view.elem_kind = view.elem_is_value ? kind_from_type(elem_type) : value_kind::object;
+    return true;
+}
+
 static bool l_array_view_from(lua_State* L, int idx, l_array_view& view, const char* context) {
     bool is_ref = false;
     uintptr_t addr = ref_address_at(L, idx, is_ref);
-    if (!addr || !address_plausible(addr)) {
-        luaL_error(L, "%s: il2cpp array expected", context);
+    if (!addr || !l_array_view_init((Il2CppObject*)addr, view)) {
+        luaL_error(L, "%s: object is not a valid one-dimensional il2cpp array", context);
         return false;
     }
-    auto* obj = (Il2CppObject*)addr;
-    Il2CppClass* klass = obj->klass;
-    if (!klass || !address_plausible((uintptr_t)klass) || !klass->element_class || klass->rank != 1) {
-        luaL_error(L, "%s: object is not an il2cpp array", context);
-        return false;
-    }
-    view.arr = obj;
-    view.elem_class = klass->element_class;
-    view.elem_size = klass->element_size ? klass->element_size : sizeof(void*);
-    view.length = *(int32_t*)((uint8_t*)obj + 0x18);
-    view.base = (uint8_t*)obj + 0x20;
-    const Il2CppType* elem_type = l_class_type(view.elem_class);
-    view.elem_is_string = view.elem_class == find_class_cached("System.String", "");
-    view.elem_is_value = bnm_type_is_value_type(elem_type);
-    view.elem_kind = view.elem_is_value ? kind_from_type(elem_type) : value_kind::object;
     return true;
 }
 
@@ -1200,26 +1286,19 @@ static void l_array_fill_element(lua_State* L, l_array_view& view, int table_ind
 
 static int l_make_array(lua_State* L) {
     Il2CppClass* elem_class = class_from_arg(L, 1);
-    if (!elem_class) return luaL_error(L, "element class not found");
+    if (!class_metadata_readable(elem_class)) return luaL_error(L, "element class not found or invalid");
     luaL_checktype(L, 2, LUA_TTABLE);
-    int n = (int)lua_objlen(L, 2);
+    size_t requested = lua_objlen(L, 2);
+    if (requested > 1000000U) return luaL_error(L, "array allocation exceeds the one-million-element safety limit");
     auto& m = BNM::Internal::il2cppMethods;
     if (!m.il2cpp_array_new) return luaL_error(L, "il2cpp_array_new unavailable");
-    auto* arr = (Il2CppObject*)m.il2cpp_array_new(elem_class, (il2cpp_array_size_t)n);
+    auto* arr = (Il2CppObject*)m.il2cpp_array_new(elem_class, (il2cpp_array_size_t)requested);
     if (!arr) return luaL_error(L, "array allocation failed");
     l_array_view view;
-    view.arr = arr;
-    view.elem_class = elem_class;
-    Il2CppClass* arr_klass = *(Il2CppClass**)arr;
-    view.elem_size = arr_klass && arr_klass->element_size ? arr_klass->element_size : sizeof(void*);
-    view.length = n;
-    view.base = (uint8_t*)arr + 0x20;
-    const Il2CppType* elem_type = l_class_type(elem_class);
-    view.elem_is_string = elem_class == find_class_cached("System.String", "");
-    view.elem_is_value = bnm_type_is_value_type(elem_type);
-    view.elem_kind = view.elem_is_value ? kind_from_type(elem_type) : value_kind::object;
-    for (int i = 0; i < n; i++)
-        l_array_fill_element(L, view, 2, i + 1, view.base + (size_t)i * view.elem_size);
+    if (!l_array_view_init(arr, view) || view.elem_class != elem_class || view.length < (int32_t)requested)
+        return luaL_error(L, "array allocation returned invalid metadata");
+    for (size_t i = 0; i < requested; i++)
+        l_array_fill_element(L, view, 2, (int)i + 1, view.base + i * view.elem_size);
     push_object(L, arr);
     return 1;
 }
@@ -1230,8 +1309,9 @@ static int l_array_set(lua_State* L) {
     luaL_checktype(L, 2, LUA_TTABLE);
     int start = lua_gettop(L) >= 3 && lua_isnumber(L, 3) ? (int)lua_tonumber(L, 3) : 0;
     if (start < 0 || start >= view.length) return luaL_error(L, "array_set: start offset %d out of range (length %d)", start, (int)view.length);
-    int n = (int)lua_objlen(L, 2);
-    if (start + n > view.length) return luaL_error(L, "array_set: table of %d elements does not fit at offset %d (length %d)", n, start, (int)view.length);
+    size_t requested = lua_objlen(L, 2);
+    if (requested > (size_t)(view.length - start)) return luaL_error(L, "array_set: table of %d elements does not fit at offset %d (length %d)", (int)std::min<size_t>(requested, INT_MAX), start, (int)view.length);
+    int n = (int)requested;
     for (int i = 0; i < n; i++)
         l_array_fill_element(L, view, 2, i + 1, view.base + (size_t)(start + i) * view.elem_size);
     lua_pushnumber(L, (double)n);
@@ -1246,8 +1326,9 @@ static int l_array_set_floats(lua_State* L) {
     int start = lua_gettop(L) >= 3 && lua_isnumber(L, 3) ? (int)lua_tonumber(L, 3) : 0;
     if (start < 0 || start >= view.length) return luaL_error(L, "array_set_floats: start offset %d out of range (length %d)", start, (int)view.length);
     if (lua_istable(L, 2)) {
-        int n = (int)lua_objlen(L, 2);
-        if (start + n > view.length) return luaL_error(L, "array_set_floats: table of %d elements does not fit at offset %d (length %d)", n, start, (int)view.length);
+        size_t requested = lua_objlen(L, 2);
+        if (requested > (size_t)(view.length - start)) return luaL_error(L, "array_set_floats: table of %d elements does not fit at offset %d (length %d)", (int)std::min<size_t>(requested, INT_MAX), start, (int)view.length);
+        int n = (int)requested;
         bool wide = view.elem_kind == value_kind::float64;
         for (int i = 0; i < n; i++) {
             lua_rawgeti(L, 2, i + 1);
@@ -1267,8 +1348,8 @@ static int l_array_set_floats(lua_State* L) {
         const char* data = lua_tolstring(L, 2, &size);
         if (size % 4 != 0) return luaL_error(L, "array_set_floats: binary string length must be a multiple of 4");
         size_t count = size / 4;
-        if (start + (int)count > view.length)
-            return luaL_error(L, "array_set_floats: %d floats do not fit at offset %d (length %d)", (int)count, start, (int)view.length);
+        if (count > (size_t)(view.length - start))
+            return luaL_error(L, "array_set_floats: %d floats do not fit at offset %d (length %d)", (int)std::min<size_t>(count, INT_MAX), start, (int)view.length);
         if (view.elem_kind == value_kind::float32) {
             memcpy(view.base + (size_t)start * 4, data, size);
         } else {
@@ -1314,9 +1395,13 @@ static int l_make_float_array(lua_State* L) {
     const char* data = lua_tolstring(L, 1, &size);
     if (size % 4 != 0) return luaL_error(L, "make_float_array: binary string length must be a multiple of 4");
     size_t count = size / 4;
+    if (count > 1000000U) return luaL_error(L, "make_float_array: array exceeds the one-million-element safety limit");
     auto* arr = (Il2CppObject*)m.il2cpp_array_new(single, (il2cpp_array_size_t)count);
     if (!arr) return luaL_error(L, "array allocation failed");
-    if (count > 0) memcpy((uint8_t*)arr + 0x20, data, size);
+    l_array_view view;
+    if (!l_array_view_init(arr, view) || view.elem_class != single || view.elem_kind != value_kind::float32 || view.length < (int32_t)count)
+        return luaL_error(L, "make_float_array: allocated array metadata is invalid");
+    if (size) memcpy(view.base, data, size);
     push_object(L, arr);
     return 1;
 }
@@ -1330,10 +1415,13 @@ static int l_make_byte_array(lua_State* L) {
     if (lua_isstring(L, 1)) {
         size_t size = 0;
         const char* raw = lua_tolstring(L, 1, &size);
+        if (size > 1000000U) return luaL_error(L, "make_byte_array: array exceeds the one-million-element safety limit");
         data.assign(raw, size);
     } else if (lua_istable(L, 1)) {
-        int n = (int)lua_objlen(L, 1);
-        data.resize((size_t)n);
+        size_t requested = lua_objlen(L, 1);
+        if (requested > 1000000U) return luaL_error(L, "make_byte_array: array exceeds the one-million-element safety limit");
+        int n = (int)requested;
+        data.resize(requested);
         for (int i = 0; i < n; i++) {
             lua_rawgeti(L, 1, i + 1);
             data[(size_t)i] = lua_isnumber(L, -1) ? (char)(uint8_t)lua_tonumber(L, -1) : 0;
@@ -1342,10 +1430,13 @@ static int l_make_byte_array(lua_State* L) {
     } else {
         return luaL_error(L, "make_byte_array: string or table expected");
     }
-    auto* arr = (Array<uint8_t>*)m.il2cpp_array_new(byte_class, (il2cpp_array_size_t)data.size());
+    auto* arr = (Il2CppObject*)m.il2cpp_array_new(byte_class, (il2cpp_array_size_t)data.size());
     if (!arr) return luaL_error(L, "array allocation failed");
-    if (!data.empty()) memcpy(arr->m_Items, data.data(), data.size());
-    push_object(L, (Il2CppObject*)arr);
+    l_array_view view;
+    if (!l_array_view_init(arr, view) || view.elem_class != byte_class || view.elem_size != 1 || view.length < (int32_t)data.size())
+        return luaL_error(L, "make_byte_array: allocated array metadata is invalid");
+    if (!data.empty()) memcpy(view.base, data.data(), data.size());
+    push_object(L, arr);
     return 1;
 }
 
@@ -1614,35 +1705,24 @@ static int l_dev_guard(lua_State* L) {
     int base = lua_gettop(L);
     lua_State* co = lua_newthread(L);
     int co_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_pushvalue(L, 1);
     for (int i = 2; i <= base; i++) lua_pushvalue(L, i);
-    lua_xmove(L, co, base - 1);
-    int top0 = lua_gettop(L);
-    sigjmp_buf jb;
-    if (!rt_guard_begin(jb)) {
-        lua_settop(L, top0);
-        luaL_unref(L, LUA_REGISTRYINDEX, co_ref);
-        lua_pushboolean(L, 0);
-        lua_pushstring(L, "native crash (signal) inside guarded call");
-        return 2;
-    }
+    lua_xmove(L, co, base);
     int status = lua_resume(co, base - 1);
-    rt_guard_end();
     if (status == 0) {
-        int n = lua_gettop(co);
-        if (n > 0) lua_xmove(co, L, n);
+        int count = lua_gettop(co);
+        if (count > 0) lua_xmove(co, L, count);
         lua_pushboolean(L, 1);
-        lua_insert(L, top0 + 1);
+        lua_insert(L, base + 1);
         luaL_unref(L, LUA_REGISTRYINDEX, co_ref);
-        return lua_gettop(L) - top0;
+        return count + 1;
     }
-    const char* msg = lua_tostring(co, -1);
-    lua_settop(L, top0);
-    luaL_unref(L, LUA_REGISTRYINDEX, co_ref);
+    const char* message = status == LUA_YIELD ? "guarded function yielded" : lua_tostring(co, -1);
     lua_pushboolean(L, 0);
-    lua_pushstring(L, msg ? msg : "call failed");
+    lua_pushstring(L, message ? message : "guarded function failed");
+    luaL_unref(L, LUA_REGISTRYINDEX, co_ref);
     return 2;
 }
-
 static int l_dev_info(lua_State* L) {
     lua_newtable(L);
     lua_pushnumber(L, (double)g_rt.tasks.size());
@@ -1665,7 +1745,8 @@ static int l_dev_info(lua_State* L) {
 }
 
 static int l_dev_self_test(lua_State* L) {
-    BNM::AttachIl2Cpp();
+    il2cpp_thread_scope thread_scope;
+    if (!BNM::CurrentIl2CppThread()) return luaL_error(L, "IL2CPP thread attachment is unavailable");
     auto& m = BNM::Internal::il2cppMethods;
     if (!m.il2cpp_array_new) return luaL_error(L, "il2cpp_array_new unavailable");
     Il2CppClass* single = find_class_cached("System.Single", "");
@@ -1686,14 +1767,11 @@ static int l_dev_self_test(lua_State* L) {
         auto* arr = (Il2CppObject*)m.il2cpp_array_new(single, 4);
         if (arr) {
             l_array_view view;
-            view.arr = arr;
-            view.elem_class = single;
-            Il2CppClass* arr_klass = *(Il2CppClass**)arr;
-            view.elem_size = arr_klass && arr_klass->element_size ? arr_klass->element_size : 4;
-            view.length = 4;
-            view.base = (uint8_t*)arr + 0x20;
-            view.elem_is_value = true;
-            view.elem_kind = value_kind::float32;
+            if (!l_array_view_init(arr, view) || view.elem_class != single || view.elem_kind != value_kind::float32 || view.length < 4) {
+                set_bool("small_ok", false);
+                set_bool("all_ok", false);
+                return 1;
+            }
             lua_createtable(L, 4, 0);
             int tbl = lua_gettop(L);
             for (int i = 0; i < 4; i++) {
@@ -1725,21 +1803,21 @@ static int l_dev_self_test(lua_State* L) {
         const int count = 32000;
         auto* arr = (Il2CppObject*)m.il2cpp_array_new(single, count);
         if (arr) {
-            uint8_t* base = (uint8_t*)arr + 0x20;
+            l_array_view view;
+            if (!l_array_view_init(arr, view) || view.elem_class != single || view.elem_kind != value_kind::float32 || view.length < count) {
+                set_num("big_count", 0);
+                set_num("big_peak", 0);
+                set_bool("big_ok", false);
+                set_bool("all_ok", false);
+                return 1;
+            }
+            uint8_t* base = view.base;
             lua_createtable(L, count, 0);
             int tbl = lua_gettop(L);
             for (int i = 1; i <= count; i++) {
                 lua_pushnumber(L, std::sin(i / 10.0) * 0.9);
                 lua_rawseti(L, tbl, i);
             }
-            l_array_view view;
-            view.arr = arr;
-            view.elem_class = single;
-            view.elem_size = 4;
-            view.length = count;
-            view.base = base;
-            view.elem_is_value = true;
-            view.elem_kind = value_kind::float32;
             for (int i = 1; i <= count; i++)
                 l_array_fill_element(L, view, tbl, i, base + (size_t)(i - 1) * 4);
             lua_pop(L, 1);
@@ -1759,9 +1837,15 @@ static int l_dev_self_test(lua_State* L) {
     {
         auto* arr = (Il2CppObject*)m.il2cpp_array_new(single, 3);
         if (arr) {
+            l_array_view view;
+            if (!l_array_view_init(arr, view) || view.elem_class != single || view.elem_kind != value_kind::float32 || view.length < 3) {
+                set_bool("float_string_ok", false);
+                set_bool("all_ok", false);
+                return 1;
+            }
             float values[3] = {1.25f, -0.5f, 2.0f};
-            memcpy((uint8_t*)arr + 0x20, values, 12);
-            lua_pushlstring(L, (const char*)((uint8_t*)arr + 0x20), 12);
+            memcpy(view.base, values, 12);
+            lua_pushlstring(L, (const char*)view.base, 12);
             lua_setfield(L, -2, "float_string");
             int top = lua_gettop(L);
             lua_pushcfunction(L, l_make_float_array);
@@ -1769,8 +1853,12 @@ static int l_dev_self_test(lua_State* L) {
             if (lua_pcall(L, 1, 1, 0) == 0) {
                 bool is_ref = false;
                 uintptr_t addr = ref_address_at(L, -1, is_ref);
-                if (addr && address_plausible(addr))
-                    str_ok = memcmp((const void*)(addr + 0x20), values, 12) == 0;
+                l_array_view result_view;
+                if (addr && l_array_view_init((Il2CppObject*)addr, result_view) && result_view.elem_class == single && result_view.length >= 3) {
+                    float check_values[3] = {};
+                    if (safe_copy_bytes(result_view.base, check_values, sizeof(check_values)))
+                        str_ok = memcmp(check_values, values, sizeof(values)) == 0;
+                }
             } else {
                 lua_pop(L, 1);
             }

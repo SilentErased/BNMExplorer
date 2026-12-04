@@ -10,6 +10,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -64,9 +65,10 @@ static std::vector<fz_method_symbol> g_fz_syms;
 static bool g_fz_syms_built = false;
 
 static std::string fz_image_name(BNM::IL2CPP::Il2CppClass* klass) {
-    if (!klass || !klass->image || !klass->image->name) return "unknown";
-
-    std::string name = klass->image->name;
+    if (!class_metadata_readable(klass) || !klass->image || !is_readable_bytes(klass->image, sizeof(Il2CppImage))) return "unknown";
+    char image_name[512];
+    if (!safe_copy_cstring(klass->image->name, image_name, sizeof(image_name))) return "unknown";
+    std::string name = image_name;
     const size_t dll = name.rfind(".dll");
     if (dll != std::string::npos) name.resize(dll);
     return name.empty() ? "unknown" : name;
@@ -81,7 +83,8 @@ static bool fz_build_symbol_table(bool force_rebuild = false) {
     std::vector<fz_method_symbol> fresh;
 
     try {
-        BNM::AttachIl2Cpp();
+        il2cpp_thread_scope thread_scope;
+        if (!BNM::CurrentIl2CppThread()) return false;
         const auto images = BNM::Image::GetImages();
         if (images.empty()) return false;
 
@@ -93,18 +96,21 @@ static bool fz_build_symbol_table(bool force_rebuild = false) {
                     if (!cls.IsValid()) continue;
 
                     auto* klass = cls.GetClass();
-                    if (!klass || !klass->name) continue;
+                    if (!class_metadata_readable(klass)) continue;
 
+                    char class_buffer[512];
+                    char namespace_buffer[512] = {};
+                    if (!safe_copy_cstring(klass->name, class_buffer, sizeof(class_buffer))) continue;
+                    if (klass->namespaze) safe_copy_cstring(klass->namespaze, namespace_buffer, sizeof(namespace_buffer));
                     const std::string assembly = fz_image_name(klass);
-                    const std::string namespaze =
-                            (klass->namespaze && klass->namespaze[0] != '\0')
-                            ? klass->namespaze
-                            : "global";
-                    const std::string class_name = klass->name;
+                    const std::string namespaze = namespace_buffer[0] ? namespace_buffer : "global";
+                    const std::string class_name = class_buffer;
 
                     for (const auto& method : cls.GetMethods(false)) {
                         auto* mi = method.GetInfo();
-                        if (!mi || !mi->methodPointer || !mi->name) continue;
+                        if (!method_metadata_readable(mi) || !mi->methodPointer) continue;
+                        char method_buffer[512];
+                        if (!safe_copy_cstring(mi->name, method_buffer, sizeof(method_buffer))) continue;
 
                         fz_method_symbol symbol;
                         symbol.start = reinterpret_cast<uintptr_t>(mi->methodPointer);
@@ -115,7 +121,7 @@ static bool fz_build_symbol_table(bool force_rebuild = false) {
                                     reinterpret_cast<uintptr_t>(method_info.dli_fbase);
                         }
                         symbol.label = assembly + ":" + namespaze + ":" +
-                                       class_name + "." + mi->name;
+                                       class_name + "." + method_buffer;
                         fresh.push_back(std::move(symbol));
                     }
                 }
@@ -240,7 +246,8 @@ static std::vector<std::string> fz_extract_managed_stack() {
     freeze_bypass_guard guard;
 
     try {
-        BNM::AttachIl2Cpp();
+        il2cpp_thread_scope thread_scope;
+        if (!BNM::CurrentIl2CppThread()) return frames;
         BNM::Class env("System", "Environment");
         if (!env.IsValid()) return frames;
 
@@ -250,7 +257,8 @@ static std::vector<std::string> fz_extract_managed_stack() {
         auto* stack_string = get_stack();
         if (!stack_string) return frames;
 
-        const std::string stack = stack_string->str();
+        std::string stack;
+        if (!safe_managed_string_to_utf8(stack_string, stack, 1024)) return frames;
         size_t pos = 0;
 
         while (pos < stack.size() && frames.size() < 32) {
@@ -314,19 +322,22 @@ struct fz_unwind_state {
     std::vector<uintptr_t>* frames;
 };
 
-static _Unwind_Reason_Code fz_unwind_callback(_Unwind_Context* context, void* user_data) {
+static _Unwind_Reason_Code fz_unwind_callback(_Unwind_Context* context, void* user_data) noexcept {
     auto* state = static_cast<fz_unwind_state*>(user_data);
     if (!state || !state->frames) return _URC_END_OF_STACK;
-
-    const uintptr_t ip = static_cast<uintptr_t>(_Unwind_GetIP(context));
-    if (ip) state->frames->push_back(ip);
-
-    return state->frames->size() >= 64 ? _URC_END_OF_STACK : _URC_NO_REASON;
+    try {
+        const uintptr_t ip = static_cast<uintptr_t>(_Unwind_GetIP(context));
+        if (ip && state->frames->size() < 64) state->frames->push_back(ip);
+        return state->frames->size() >= 64 ? _URC_END_OF_STACK : _URC_NO_REASON;
+    } catch (...) {
+        return _URC_END_OF_STACK;
+    }
 }
 
 static std::vector<std::string> fz_extract_native_stack(void* ret_addr) {
     std::vector<std::string> frames;
     std::vector<uintptr_t> addresses;
+    addresses.reserve(64);
 
     if (ret_addr) addresses.push_back(reinterpret_cast<uintptr_t>(ret_addr));
 
@@ -373,14 +384,20 @@ static fz_target_info fz_inspect_target(uint64_t obj_ptr, bool has_obj) {
     fz_target_info out;
     if (!has_obj || !obj_ptr) return out;
     freeze_bypass_guard guard;
-    BNM::AttachIl2Cpp();
+    il2cpp_thread_scope thread_scope;
+    if (!BNM::CurrentIl2CppThread()) return out;
     try {
         auto* obj = (BNM::IL2CPP::Il2CppObject*)obj_ptr;
-        if (!is_valid_pointer(obj) || !is_valid_pointer(obj->klass)) return out;
+        if (!is_valid_pointer(obj) || !is_readable_bytes(obj, sizeof(Il2CppObject))) return out;
         Il2CppClass* k = obj->klass;
-        std::string cls_name = (k->name && is_valid_pointer(k->name)) ? k->name : "Object";
-        if (k->namespaze && is_valid_pointer(k->namespaze) && k->namespaze[0] != '\0') {
-            cls_name = std::string(k->namespaze) + "." + cls_name;
+        if (!class_metadata_readable(k)) return out;
+        char class_name[512] = "Object";
+        if (k->name) safe_copy_cstring(k->name, class_name, sizeof(class_name));
+        std::string cls_name = class_name;
+        if (k->namespaze) {
+            char namespaze[512];
+            if (safe_copy_cstring(k->namespaze, namespaze, sizeof(namespaze)) && namespaze[0] != '\0')
+                cls_name = std::string(namespaze) + "." + cls_name;
         }
 
         std::string obj_name;
@@ -389,7 +406,7 @@ static fz_target_info fz_inspect_target(uint64_t obj_ptr, bool has_obj) {
             BNM::Method<BNM::Structures::Mono::String*> get_name = oc.GetMethod("get_name");
             if (get_name.IsValid()) {
                 auto* s = get_name[obj]();
-                if (s) obj_name = s->str();
+                if (s) safe_managed_string_to_utf8(s, obj_name);
             }
         }
 
@@ -425,7 +442,10 @@ static fz_target_info fz_inspect_target(uint64_t obj_ptr, bool has_obj) {
                 int depth = 0;
                 while (cur_tr && is_valid_pointer(cur_tr) && depth < 6) {
                     auto* ps = tr_name.IsValid() ? tr_name[cur_tr]() : nullptr;
-                    if (ps) path = ps->str() + "/" + path;
+                    if (ps) {
+                        std::string parent_name;
+                        if (safe_managed_string_to_utf8(ps, parent_name)) path = parent_name + "/" + path;
+                    }
                     cur_tr = get_parent[cur_tr]();
                     depth++;
                 }
@@ -491,7 +511,9 @@ enum class freeze_kind {
 };
 
 static const int freeze_slots = 48;
-static uint64_t (*g_fz_orig[freeze_slots])(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) = {};
+using fz_fn = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+static std::atomic<fz_fn> g_fz_orig[freeze_slots] = {};
+static std::atomic<bool> g_fz_installing[freeze_slots] = {};
 static freeze_kind g_fz_kind[freeze_slots] = {};
 static int g_fz_complete_reg[freeze_slots] = {};
 static const char* g_fz_name[freeze_slots] = {};
@@ -502,6 +524,16 @@ static std::mutex g_fz_mtx;
 static bool g_fz_installed = false;
 static std::string g_fz_error;
 static int g_fz_hook_count = 0;
+
+template<int N>
+static fz_fn fz_original_pointer() noexcept {
+    fz_fn original = g_fz_orig[N].load(std::memory_order_acquire);
+    while (!original && g_fz_installing[N].load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+        original = g_fz_orig[N].load(std::memory_order_acquire);
+    }
+    return original;
+}
 
 static void fz_force_no_activation(uint64_t op) {
     if (!op) return;
@@ -518,9 +550,9 @@ static void fz_force_no_activation(uint64_t op) {
 }
 
 template <int N>
-static uint64_t fz_hook(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
+static uint64_t fz_hook_impl(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
     void* ret_addr = __builtin_return_address(0);
-    auto orig = g_fz_orig[N];
+    auto orig = fz_original_pointer<N>();
     if (freeze_active()) {
         switch (g_fz_kind[N]) {
             case freeze_kind::block:
@@ -575,7 +607,14 @@ static uint64_t fz_hook(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint
     return orig ? orig(a0, a1, a2, a3, a4, a5, a6, a7) : 0;
 }
 
-using fz_fn = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+template<int N>
+static uint64_t fz_hook(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) noexcept {
+    try {
+        return fz_hook_impl<N>(a0, a1, a2, a3, a4, a5, a6, a7);
+    } catch (...) {
+        return 0;
+    }
+}
 
 template <int... I>
 static constexpr std::array<fz_fn, sizeof...(I)> fz_make_table(std::integer_sequence<int, I...>) {
@@ -585,7 +624,7 @@ static constexpr std::array<fz_fn, sizeof...(I)> fz_make_table(std::integer_sequ
 static const std::array<fz_fn, freeze_slots> g_fz_fns = fz_make_table(std::make_integer_sequence<int, freeze_slots>{});
 
 static bool fz_hook_generic(BNM::IL2CPP::MethodInfo* mi, freeze_kind kind, int complete_reg, const char* label, bool has_obj = false) {
-    if (!mi || !mi->methodPointer || mi->is_generic) return false;
+    if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) return false;
     void* addr = (void*)mi->methodPointer;
     if (g_fz_hooked.count(addr) || g_fz_used >= freeze_slots) return false;
     int slot = g_fz_used;
@@ -593,8 +632,16 @@ static bool fz_hook_generic(BNM::IL2CPP::MethodInfo* mi, freeze_kind kind, int c
     g_fz_complete_reg[slot] = complete_reg;
     g_fz_name[slot] = label;
     g_fz_has_obj[slot] = has_obj;
-    int rc = DobbyHook(addr, (dobby_dummy_func_t)g_fz_fns[slot], (dobby_dummy_func_t*)&g_fz_orig[slot]);
-    if (rc != RT_SUCCESS) return false;
+    fz_fn original = nullptr;
+    g_fz_installing[slot].store(true, std::memory_order_release);
+    int rc = DobbyHook(addr, (dobby_dummy_func_t)g_fz_fns[slot], (dobby_dummy_func_t*)&original);
+    if (rc != RT_SUCCESS || !original) {
+        if (rc == RT_SUCCESS) DobbyDestroy(addr);
+        g_fz_installing[slot].store(false, std::memory_order_release);
+        return false;
+    }
+    g_fz_orig[slot].store(original, std::memory_order_release);
+    g_fz_installing[slot].store(false, std::memory_order_release);
     g_fz_used++;
     g_fz_hooked.insert(addr);
     g_fz_hook_count++;
@@ -604,7 +651,11 @@ static bool fz_hook_generic(BNM::IL2CPP::MethodInfo* mi, freeze_kind kind, int c
 static bool freeze_install(std::string& error) {
     std::lock_guard<std::mutex> lk(g_fz_mtx);
     if (g_fz_installed) return true;
-    BNM::AttachIl2Cpp();
+    il2cpp_thread_scope thread_scope;
+    if (!BNM::CurrentIl2CppThread()) {
+        error = "IL2CPP thread attachment is unavailable";
+        return false;
+    }
     fz_build_symbol_table(true);
     int destroy_hooks = 0;
     try {
@@ -612,12 +663,12 @@ static bool freeze_install(std::string& error) {
         if (oc.IsValid()) {
             for (auto& m : oc.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (!mi || !mi->name || !mi->methodPointer || mi->is_generic) continue;
-                if (strcmp(mi->name, "Destroy") == 0) {
+                if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) continue;
+                if (safe_cstring_equals(mi->name, "Destroy")) {
                     if (fz_hook_generic(mi, freeze_kind::block_destroy, -1, "Object.Destroy", true)) destroy_hooks++;
-                } else if (strcmp(mi->name, "DestroyImmediate") == 0) {
+                } else if (safe_cstring_equals(mi->name, "DestroyImmediate")) {
                     if (fz_hook_generic(mi, freeze_kind::block_destroy, -1, "Object.DestroyImmediate", true)) destroy_hooks++;
-                } else if (strcmp(mi->name, "DestroyObject") == 0) {
+                } else if (safe_cstring_equals(mi->name, "DestroyObject")) {
                     if (fz_hook_generic(mi, freeze_kind::block_destroy, -1, "Object.DestroyObject", true)) destroy_hooks++;
                 }
             }
@@ -629,10 +680,10 @@ static bool freeze_install(std::string& error) {
         if (go.IsValid()) {
             for (auto& m : go.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (!mi || !mi->name || !mi->methodPointer || mi->is_generic) continue;
-                if (strcmp(mi->name, "SetActive") == 0) {
+                if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) continue;
+                if (safe_cstring_equals(mi->name, "SetActive")) {
                     if (fz_hook_generic(mi, freeze_kind::ignore_false, -1, "GameObject.SetActive(false)", true)) destroy_hooks++;
-                } else if (strcmp(mi->name, "SetActiveRecursively") == 0) {
+                } else if (safe_cstring_equals(mi->name, "SetActiveRecursively")) {
                     if (fz_hook_generic(mi, freeze_kind::ignore_false, -1, "GameObject.SetActiveRecursively(false)", true)) destroy_hooks++;
                 }
             }
@@ -644,8 +695,8 @@ static bool freeze_install(std::string& error) {
         if (tr.IsValid()) {
             for (auto& m : tr.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (!mi || !mi->name || !mi->methodPointer || mi->is_generic) continue;
-                if (strcmp(mi->name, "DetachChildren") == 0) {
+                if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) continue;
+                if (safe_cstring_equals(mi->name, "DetachChildren")) {
                     if (fz_hook_generic(mi, freeze_kind::block_destroy, -1, "Transform.DetachChildren", true)) destroy_hooks++;
                 }
             }
@@ -657,10 +708,10 @@ static bool freeze_install(std::string& error) {
         if (res.IsValid()) {
             for (auto& m : res.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (!mi || !mi->name || !mi->methodPointer || mi->is_generic) continue;
-                if (strcmp(mi->name, "UnloadAsset") == 0) {
+                if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) continue;
+                if (safe_cstring_equals(mi->name, "UnloadAsset")) {
                     if (fz_hook_generic(mi, freeze_kind::block_destroy, -1, "Resources.UnloadAsset", true)) destroy_hooks++;
-                } else if (strcmp(mi->name, "UnloadUnusedAssets") == 0) {
+                } else if (safe_cstring_equals(mi->name, "UnloadUnusedAssets")) {
                     if (fz_hook_generic(mi, freeze_kind::block_destroy, -1, "Resources.UnloadUnusedAssets", false)) destroy_hooks++;
                 }
             }
@@ -672,12 +723,12 @@ static bool freeze_install(std::string& error) {
         if (ab.IsValid()) {
             for (auto& m : ab.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (!mi || !mi->name || !mi->methodPointer || mi->is_generic) continue;
-                if (strcmp(mi->name, "Unload") == 0) {
+                if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) continue;
+                if (safe_cstring_equals(mi->name, "Unload")) {
                     if (fz_hook_generic(mi, freeze_kind::block_destroy, -1, "AssetBundle.Unload", true)) destroy_hooks++;
-                } else if (strcmp(mi->name, "UnloadAsync") == 0) {
+                } else if (safe_cstring_equals(mi->name, "UnloadAsync")) {
                     if (fz_hook_generic(mi, freeze_kind::block_destroy, -1, "AssetBundle.UnloadAsync", true)) destroy_hooks++;
-                } else if (strcmp(mi->name, "UnloadAllAssetBundles") == 0) {
+                } else if (safe_cstring_equals(mi->name, "UnloadAllAssetBundles")) {
                     if (fz_hook_generic(mi, freeze_kind::block_destroy, -1, "AssetBundle.UnloadAllAssetBundles", false)) destroy_hooks++;
                 }
             }
@@ -690,31 +741,31 @@ static bool freeze_install(std::string& error) {
         if (sm.IsValid()) {
             for (auto& m : sm.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (!mi || !mi->name || !mi->methodPointer || mi->is_generic) continue;
-                if (strcmp(mi->name, "LoadSceneAsyncNameIndexInternal") == 0) {
+                if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) continue;
+                if (safe_cstring_equals(mi->name, "LoadSceneAsyncNameIndexInternal")) {
                     int reg = 3;
                     for (int i = 0; i < (int)mi->parameters_count && i < 8; i++)
                         if (get_param_name(mi, i) == "mustCompleteNextFrame") reg = i;
                     if (fz_hook_generic(mi, freeze_kind::scene_internal, reg, "SceneManager.LoadScene")) scene_hooks++;
-                } else if (strcmp(mi->name, "UnloadSceneNameIndexInternal") == 0 ||
-                           strcmp(mi->name, "UnloadSceneAsyncInternal") == 0) {
+                } else if (safe_cstring_equals(mi->name, "UnloadSceneNameIndexInternal") ||
+                           safe_cstring_equals(mi->name, "UnloadSceneAsyncInternal")) {
                     int reg = 2;
                     for (int i = 0; i < (int)mi->parameters_count && i < 8; i++)
                         if (get_param_name(mi, i) == "immediately") reg = i;
                     if (fz_hook_generic(mi, freeze_kind::unload_internal, reg, "SceneManager.UnloadScene")) scene_hooks++;
-                } else if (strcmp(mi->name, "LoadScene") == 0) {
+                } else if (safe_cstring_equals(mi->name, "LoadScene")) {
                     if (fz_hook_generic(mi, freeze_kind::block, -1, "SceneManager.LoadScene")) scene_hooks++;
-                } else if (strcmp(mi->name, "UnloadScene") == 0) {
+                } else if (safe_cstring_equals(mi->name, "UnloadScene")) {
                     if (fz_hook_generic(mi, freeze_kind::block, -1, "SceneManager.UnloadScene")) scene_hooks++;
-                } else if (strcmp(mi->name, "UnloadSceneAsync") == 0) {
+                } else if (safe_cstring_equals(mi->name, "UnloadSceneAsync")) {
                     if (fz_hook_generic(mi, freeze_kind::block, -1, "SceneManager.UnloadSceneAsync")) scene_hooks++;
-                } else if (strcmp(mi->name, "MoveGameObjectToScene") == 0) {
+                } else if (safe_cstring_equals(mi->name, "MoveGameObjectToScene")) {
                     if (fz_hook_generic(mi, freeze_kind::block, -1, "SceneManager.MoveGameObjectToScene", true)) scene_hooks++;
-                } else if (strcmp(mi->name, "MoveGameObjectsToScene") == 0) {
+                } else if (safe_cstring_equals(mi->name, "MoveGameObjectsToScene")) {
                     if (fz_hook_generic(mi, freeze_kind::block, -1, "SceneManager.MoveGameObjectsToScene")) scene_hooks++;
-                } else if (strcmp(mi->name, "MergeScenes") == 0) {
+                } else if (safe_cstring_equals(mi->name, "MergeScenes")) {
                     if (fz_hook_generic(mi, freeze_kind::block, -1, "SceneManager.MergeScenes")) scene_hooks++;
-                } else if (strcmp(mi->name, "LoadSceneAsync") == 0) {
+                } else if (safe_cstring_equals(mi->name, "LoadSceneAsync")) {
                     if (fz_hook_generic(mi, freeze_kind::defer_async, -1, "SceneManager.LoadSceneAsync")) scene_hooks++;
                 }
             }
@@ -723,13 +774,13 @@ static bool freeze_install(std::string& error) {
         if (sm_api.IsValid()) {
             for (auto& m : sm_api.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (!mi || !mi->name || !mi->methodPointer || mi->is_generic) continue;
-                if (strcmp(mi->name, "LoadSceneAsyncNameIndexInternal") == 0) {
+                if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) continue;
+                if (safe_cstring_equals(mi->name, "LoadSceneAsyncNameIndexInternal")) {
                     int reg = 3;
                     for (int i = 0; i < (int)mi->parameters_count && i < 8; i++)
                         if (get_param_name(mi, i) == "mustCompleteNextFrame") reg = i;
                     if (fz_hook_generic(mi, freeze_kind::scene_internal, reg, "SceneManager.LoadScene")) scene_hooks++;
-                } else if (strcmp(mi->name, "UnloadSceneNameIndexInternal") == 0) {
+                } else if (safe_cstring_equals(mi->name, "UnloadSceneNameIndexInternal")) {
                     int reg = 2;
                     for (int i = 0; i < (int)mi->parameters_count && i < 8; i++)
                         if (get_param_name(mi, i) == "immediately") reg = i;
@@ -741,8 +792,8 @@ static bool freeze_install(std::string& error) {
         if (ao.IsValid()) {
             for (auto& m : ao.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (!mi || !mi->name || !mi->methodPointer) continue;
-                if (strcmp(mi->name, "set_allowSceneActivation") == 0 && fz_hook_generic(mi, freeze_kind::ignore_true, -1, "AsyncOperation.allowSceneActivation")) scene_hooks++;
+                if (!method_metadata_readable(mi) || !mi->methodPointer) continue;
+                if (safe_cstring_equals(mi->name, "set_allowSceneActivation") && fz_hook_generic(mi, freeze_kind::ignore_true, -1, "AsyncOperation.allowSceneActivation")) scene_hooks++;
             }
         }
     } catch (...) {

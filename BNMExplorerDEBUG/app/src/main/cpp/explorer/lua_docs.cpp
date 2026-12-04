@@ -44,7 +44,7 @@ If your answer would look the same for two different games, it is a copy. Start 
 
 LuaBNM calls native code directly. A bad call kills the game, and the user has to relaunch and start over. Follow these every time.
 
-1. Unity calls run on the main thread. Install `set_tick_hook` once at the top of `main.lua` and keep per-frame logic inside `on_update` or `every` callbacks that run after it.
+1. Unity APIs are generally main-thread-bound. Scheduler callbacks run on a background worker by default; only use them for calls verified safe in the target game. Install `set_tick_hook` or use `main_thread(fn)` for operations that require the Unity main thread.
 2. Check every reference before use: `if not ref or not ref:is_valid() then return end`. Destroyed objects stay in Lua as dead references.
 3. Never call `find_objects_of_type` or `scene.get_objects` every frame. Cache the result and refresh it at most every 2 seconds.
 4. Skip inactive objects before reading their components: check `go.activeInHierarchy` and `continue` the loop body with an `if ... then` block. Lua 5.1 has no goto.
@@ -52,7 +52,7 @@ LuaBNM calls native code directly. A bad call kills the game, and the user has t
 6. Cache `find_class` and `get_method` results in locals at load time. Do not resolve names inside loops.
 7. Read vectors once per frame into locals. Every `t.position` read builds a new table.
 8. Do not call `http.request` on the main thread in a frame callback. Use `http.get_async` or `http.post_async`.
-9. While developing, run `dev.debug_pcall(true)` so swallowed errors show up, and test risky calls inside `dev.guard(fn)`. It returns `false, message` on a native fault instead of killing the game. `dev.guard_calls` is on by default - keep it on while testing, turn it off in hot paths after a caught fault: the game state may be damaged, so restart the game before trusting it again.
+9. While developing, run `dev.debug_pcall(true)` so swallowed errors show up. `dev.guard(fn)` catches Lua errors and C++ exceptions reported by the binding layer; it cannot safely recover from SIGSEGV, invalid native pointers, or corrupted engine state. `dev.guard_calls` remains as a compatibility setting and does not enable signal-based crash recovery.
 10. Never write to a field or call a method on an object you found by walking a class dump. Confirm the class, the member name and the parameter types with `ref:list_members()` first.
 
 Safe periodic loop:
@@ -156,8 +156,8 @@ If the hand transform returns nil, print `ref.class_name` of the candidate objec
 
 Threads:
 
-- A chunk started with Run executes on the Unity main thread by default, which makes Unity calls from top level code safe.
-- Scheduler callbacks (`every`, `after`, `on_update`, `on_game_start`) run on a background worker thread by default. Many Unity calls survive that, some crash. Install `set_tick_hook` or set `dev.main_tasks(true)` to move task callbacks onto the main thread.
+- A chunk started with Run executes on the Unity main thread only after the main-thread dispatcher has detected a Unity frame hook. Before that, the initial chunk runs on the HTTP request thread. Install a supported frame hook before making top-level Unity calls.
+- Scheduler callbacks (`every`, `after`, `on_update`, `on_game_start`) run on a background worker thread by default. Many Unity calls survive that, some crash. Install `set_tick_hook` or set `dev.main_tasks(true)` after a working frame hook exists to move task callbacks onto the main thread.
 
 ## require(module_name)
 
@@ -350,7 +350,7 @@ All timed callbacks share one task list. Every task has a numeric id.
 - `cancel(id) -> boolean`, `cancel_all()`
 - `get_time() -> number` - monotonic seconds, only differences are meaningful
 - `on_game_start(fn) -> id` - waits until the first Unity frame rendered (`Time.frameCount > 0`, checked every 0.25 s) and then runs `fn` once. Use it for code that needs a live scene.
-- `main_thread(fn)` - queues `fn` onto the Unity main thread. The queue is pumped from Unity frames once a frame hook exists; if none can be found the worker thread runs the callback after 3 seconds.
+- `main_thread(fn)` - queues `fn` onto the Unity main thread. Requires an installed Unity frame hook; if no hook is available, the call returns a Lua error instead of silently running the callback on a worker thread.
 
 Pumping:
 
@@ -674,8 +674,8 @@ end)
 - `dev.info() -> table` - `{tasks, main_tasks, debug_pcall, guard_calls, tick_hook, main_pumping, worker, on_main_thread}`. `on_main_thread` is the cheapest way to check which thread your code is on.
 - `dev.debug_pcall([on]) -> boolean` - get or set the pcall logging flag
 - `dev.main_tasks([on]) -> boolean` - get or set the run-tasks-on-main-thread flag
-- `dev.guard_calls([on]) -> boolean` - get or set the crash guard for IL2CPP method calls. When on (default), a method call that segfaults inside IL2CPP surfaces as the Lua error `native crash (signal) inside 'MethodName'; the call was aborted` instead of killing the game. It wraps every call in a signal checkpoint, so turn it off in hot paths after testing.
-- `dev.guard(fn, ...) -> ok, result_or_error` - runs `fn` in a crash sandbox one level deep: a native segfault inside becomes `ok = false` with a text error. After a caught fault the process is alive but may be unstable - restart the game before trusting it again.
+- `dev.guard_calls([on]) -> boolean` - legacy compatibility flag. It no longer installs signal handlers or attempts to recover from SIGSEGV. C++ exceptions from `il2cpp_runtime_invoke` are always converted to Lua errors at the native boundary.
+- `dev.guard(fn, ...) -> ok, result_or_error` - runs `fn` in a Lua coroutine and returns Lua errors or C++ binding exceptions as `false, message`. It cannot catch segmentation faults or recover from invalid native memory access.
 - `dev.self_test() -> table` - array and float integrity checks against the real IL2CPP heap
 - `dev.log_path() -> string`, `dev.log_clear()`
 
@@ -911,9 +911,9 @@ print("still alive", ok)
 - "GorillaTagger not found in this game" - `audio.route_to_mic` needs a Gorilla Tag style recorder; a renamed or different game cannot be routed blindly.
 - "timed out waiting for the main thread" - an `audio.*` call ran while no frame hooks pump (startup freeze, paused game). Move it after `on_game_start`.
 - "wav decode failed" / "ogg decode failed" / "unknown audio format" - the file is not what its name says. Check with `audio.decode` first.
-- Nothing happens, no error anywhere - wrap the suspect code in `dev.guard(fn)`, enable `dev.debug_pcall(true)`, and check `dev.log_path()` on the device: every output line also lands there and survives a game crash.
+- Nothing happens, no error anywhere - enable `dev.debug_pcall(true)`, inspect the runtime output and check `dev.log_path()` on the device. `dev.guard(fn)` does not recover from segmentation faults.
 - A destroyed object still has a reference in Lua but `is_valid` returns false and member calls fail.
-- Unity calls from the worker thread can crash. Chunks run on the main thread by default; tasks move there with `dev.main_tasks(true)` or `set_tick_hook`.
+- Unity calls from the worker thread can crash. Use `main_thread(fn)` for individual main-thread operations, or install a valid `set_tick_hook` before enabling `dev.main_tasks(true)`.
 - Re-running code inside one chunk stacks tasks - call `cancel_all()` first and guard `set_tick_hook` with `has_tick_hook()`.
 - `find_class` on a missing class does not raise, check `is_valid` or use `has_class` up front.
 

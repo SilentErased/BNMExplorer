@@ -1,5 +1,6 @@
 #pragma once
 #include <vector>
+#include <type_traits>
 #include "lua_values.hpp"
 
 #include "autodetect/variant_namespace.hpp"
@@ -48,7 +49,18 @@ static void* test_udata(lua_State* L, int idx, const char* mt) {
     return eq ? lua_touserdata(L, idx) : nullptr;
 }
 
+static bool class_metadata_readable(const Il2CppClass* klass);
+static bool unity_object_alive(Il2CppObject* obj);
+
 static void push_ref(lua_State* L, Il2CppClass* klass, Il2CppObject* obj) {
+    if (obj && !unity_object_alive(obj)) {
+        lua_pushnil(L);
+        return;
+    }
+    if (!obj && klass && !class_metadata_readable(klass)) {
+        lua_pushnil(L);
+        return;
+    }
     auto* r = (lua_ref*)lua_newuserdata(L, sizeof(lua_ref));
     r->klass = obj ? obj->klass : klass;
     r->inst = (uintptr_t)obj;
@@ -58,7 +70,12 @@ static void push_ref(lua_State* L, Il2CppClass* klass, Il2CppObject* obj) {
 }
 
 static void push_object(lua_State* L, Il2CppObject* obj) {
-    if (!obj) {
+    if (!obj || !address_plausible((uintptr_t)obj) || !is_readable_bytes(obj, sizeof(Il2CppObject))) {
+        lua_pushnil(L);
+        return;
+    }
+    Il2CppClass* klass = obj->klass;
+    if (!address_plausible((uintptr_t)klass) || !is_readable_bytes(klass, 128)) {
         lua_pushnil(L);
         return;
     }
@@ -128,9 +145,13 @@ static Il2CppObject* box_struct_value(Il2CppClass* klass, const void* data) {
 
 static Il2CppClass* find_class_cached(const std::string& full_name, const std::string& asm_name) {
     static std::unordered_map<std::string, Il2CppClass*> cache;
+    static std::mutex cache_mtx;
     std::string key = asm_name + "|" + full_name;
-    auto it = cache.find(key);
-    if (it != cache.end()) return it->second;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx);
+        auto it = cache.find(key);
+        if (it != cache.end()) return it->second;
+    }
     std::string ns;
     std::string name = full_name;
     auto dot = full_name.rfind('.');
@@ -140,71 +161,165 @@ static Il2CppClass* find_class_cached(const std::string& full_name, const std::s
     }
     Class c = asm_name.empty() ? Class(ns.c_str(), name.c_str()) : Class(ns.c_str(), name.c_str(), Image(asm_name.c_str()));
     Il2CppClass* k = c.IsValid() ? c.GetClass() : nullptr;
-    if (k) cache[key] = k;
-    return k;
+    if (k) {
+        std::lock_guard<std::mutex> lk(cache_mtx);
+        auto it = cache.emplace(key, k).first;
+        return it->second;
+    }
+    return nullptr;
+}
+
+static bool readable_name_equals(const char* value, const char* expected) {
+    return safe_cstring_equals(value, expected);
+}
+
+static bool class_metadata_readable(const Il2CppClass* klass) {
+    return klass && address_plausible((uintptr_t)klass) && is_readable_bytes(klass, sizeof(Il2CppClass));
+}
+
+static bool type_metadata_readable(const Il2CppType* type) {
+    return type && address_plausible((uintptr_t)type) && is_readable_bytes(type, sizeof(Il2CppType));
+}
+
+template <typename T>
+static auto method_owner_class(const T* method, int) -> decltype(method->klass) {
+    return method->klass;
+}
+
+template <typename T>
+static auto method_owner_class(const T* method, long) -> decltype(method->declaring_type) {
+    return method->declaring_type;
+}
+
+template <typename T>
+static Il2CppClass* method_owner_class(const T*, ...) {
+    return nullptr;
+}
+
+template <typename T>
+static const Il2CppType* parameter_metadata_type(const T& parameter) {
+    using parameter_type = std::remove_cv_t<std::remove_reference_t<T>>;
+    if constexpr (std::is_pointer_v<parameter_type>) return parameter;
+    else return parameter.parameter_type;
+}
+
+static bool field_metadata_readable(const FieldInfo* field) {
+    if (!field || !address_plausible((uintptr_t)field) || !is_readable_bytes(field, sizeof(FieldInfo))) return false;
+    if (!type_metadata_readable(field->type)) return false;
+    char name[512];
+    if (!safe_copy_cstring(field->name, name, sizeof(name))) return false;
+    return !field->parent || class_metadata_readable(field->parent);
+}
+
+static bool method_metadata_readable(const MethodInfo* method) {
+    if (!method || !address_plausible((uintptr_t)method) || !is_readable_bytes(method, sizeof(MethodInfo))) return false;
+    char name[512];
+    if (!safe_copy_cstring(method->name, name, sizeof(name))) return false;
+    if (!type_metadata_readable(method->return_type)) return false;
+    auto* owner_class = method_owner_class(method, 0);
+    if (owner_class && !class_metadata_readable(owner_class)) return false;
+    if (method->parameters_count > 0) {
+        if (!method->parameters || !address_plausible((uintptr_t)method->parameters)) return false;
+        size_t bytes = sizeof(*method->parameters) * (size_t)method->parameters_count;
+        if (!is_readable_bytes(method->parameters, bytes)) return false;
+        for (uint32_t i = 0; i < method->parameters_count; i++)
+            if (!type_metadata_readable(parameter_metadata_type(method->parameters[i]))) return false;
+    }
+    return true;
 }
 
 static bool is_unity_object_class(Il2CppClass* k) {
+    if (!class_metadata_readable(k)) return false;
     static std::unordered_map<Il2CppClass*, bool> cache;
-    auto it = cache.find(k);
-    if (it != cache.end()) return it->second;
+    static std::mutex cache_mtx;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx);
+        auto it = cache.find(k);
+        if (it != cache.end()) return it->second;
+    }
     bool result = false;
     auto& m = BNM::Internal::il2cppMethods;
-    for (Il2CppClass* cur = k; cur; cur = m.il2cpp_class_get_parent ? m.il2cpp_class_get_parent(cur) : nullptr) {
-        if (cur->name && cur->namespaze && strcmp(cur->name, "Object") == 0 && strcmp(cur->namespaze, "UnityEngine") == 0) {
+    for (Il2CppClass* cur = k; cur;) {
+        if (!address_plausible((uintptr_t)cur) || !is_readable_bytes(cur, 128)) break;
+        if (readable_name_equals(cur->name, "Object") && readable_name_equals(cur->namespaze, "UnityEngine")) {
             result = true;
             break;
         }
+        cur = m.il2cpp_class_get_parent ? m.il2cpp_class_get_parent(cur) : nullptr;
     }
-    cache[k] = result;
-    return result;
+    std::lock_guard<std::mutex> lk(cache_mtx);
+    auto it = cache.emplace(k, result).first;
+    return it->second;
 }
 
 static int unity_cached_ptr_offset() {
     static int offset = -2;
+    static std::mutex offset_mtx;
+    std::lock_guard<std::mutex> lk(offset_mtx);
     if (offset == -2) {
-        offset = (int)sizeof(Il2CppObject);
         Class c("UnityEngine", "Object");
         auto& m = BNM::Internal::il2cppMethods;
         if (c.IsValid() && m.il2cpp_class_get_field_from_name) {
             auto* fi = m.il2cpp_class_get_field_from_name(c.GetClass(), "m_CachedPtr");
-            if (fi) offset = (int)fi->offset;
+            if (field_metadata_readable(fi) && fi->offset >= (int32_t)sizeof(Il2CppObject) && fi->offset < 0x10000)
+                offset = (int)fi->offset;
         }
+        if (offset == -2 && BNM::Internal::il2cppMethods.il2cpp_class_get_field_from_name)
+            offset = (int)sizeof(Il2CppObject);
     }
-    return offset;
+    return offset == -2 ? (int)sizeof(Il2CppObject) : offset;
 }
 
 static bool unity_object_alive(Il2CppObject* o) {
-    if (!o || !o->klass) return false;
-    if (!is_unity_object_class(o->klass)) return true;
+    if (!o || !address_plausible((uintptr_t)o) || !is_readable_bytes(o, sizeof(Il2CppObject))) return false;
+    Il2CppClass* klass = o->klass;
+    if (!class_metadata_readable(klass)) return false;
+    if (!is_unity_object_class(klass)) return true;
     int off = unity_cached_ptr_offset();
-    if (off < 0) return true;
-    return *(void**)((uint8_t*)o + off) != nullptr;
+    if (off < 0) return false;
+    size_t object_size = klass->instance_size > 0 ? (size_t)klass->instance_size : 0;
+    size_t offset = (size_t)off;
+    if (object_size < sizeof(Il2CppObject) || offset > object_size || sizeof(void*) > object_size - offset) return false;
+    uintptr_t base = (uintptr_t)o;
+    if (base > UINTPTR_MAX - offset) return false;
+    const void* cached_ptr = (const void*)(base + offset);
+    if (!is_readable_bytes(cached_ptr, sizeof(void*))) return false;
+    void* cached = nullptr;
+    memcpy(&cached, cached_ptr, sizeof(cached));
+    return cached != nullptr;
 }
 
 static bool ref_is_valid(const lua_ref* r) {
-    if (!r->klass) return false;
+    if (!r || !class_metadata_readable(r->klass)) return false;
     if (!r->inst) return true;
     if (!address_plausible(r->inst)) return false;
     return unity_object_alive((Il2CppObject*)r->inst);
 }
 
 static const std::vector<MethodInfo*>& find_candidates(Il2CppClass* klass, const char* name, int argc) {
+    static const std::vector<MethodInfo*> empty;
+    if (!class_metadata_readable(klass) || !name || !address_plausible((uintptr_t)name) || !is_readable_bytes(name, 1))
+        return empty;
     static std::unordered_map<std::string, std::vector<MethodInfo*>> cache;
+    static std::mutex cache_mtx;
     std::string key = std::to_string((uintptr_t)klass) + ":" + name + ":" + std::to_string(argc);
-    auto it = cache.find(key);
-    if (it != cache.end()) return it->second;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx);
+        auto it = cache.find(key);
+        if (it != cache.end()) return it->second;
+    }
     std::vector<MethodInfo*> out;
     bool ctor = strcmp(name, ".ctor") == 0;
     for (Class cur(klass); cur.IsValid() && cur.GetClass(); cur = cur.GetParent()) {
         for (auto& m : cur.GetMethods(false)) {
             auto* mi = m.GetInfo();
-            if (!mi || !mi->name || strcmp(mi->name, name) != 0) continue;
+            if (!method_metadata_readable(mi) || !safe_cstring_equals(mi->name, name)) continue;
             if (argc >= 0 && (int)mi->parameters_count != argc) continue;
             out.push_back(mi);
         }
         if (ctor) break;
     }
+    std::lock_guard<std::mutex> lk(cache_mtx);
     return cache.emplace(key, std::move(out)).first->second;
 }
 
@@ -221,15 +336,23 @@ static MethodInfo* choose_overload(lua_State* L, const std::vector<MethodInfo*>&
 }
 
 static member_info find_member(Il2CppClass* klass, const char* name) {
+    if (!class_metadata_readable(klass) || !name || !address_plausible((uintptr_t)name) || !is_readable_bytes(name, 1))
+        return {};
     static std::unordered_map<std::string, member_info> cache;
+    static std::mutex cache_mtx;
     std::string key = std::to_string((uintptr_t)klass) + ":" + name;
-    auto it = cache.find(key);
-    if (it != cache.end()) return it->second;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx);
+        auto it = cache.find(key);
+        if (it != cache.end()) return it->second;
+    }
     member_info out = {};
     for (Class cur(klass); cur.IsValid() && cur.GetClass(); cur = cur.GetParent()) {
         for (auto& p : cur.GetProperties(false)) {
             auto* pi = p._data;
-            if (!pi || !pi->name || strcmp(pi->name, name) != 0) continue;
+            if (!pi || !address_plausible((uintptr_t)pi) || !is_readable_bytes(pi, sizeof(PropertyInfo)) ||
+                !safe_cstring_equals(pi->name, name))
+                continue;
             out.getter = (MethodInfo*)pi->get;
             out.setter = (MethodInfo*)pi->set;
             out.found = true;
@@ -238,7 +361,7 @@ static member_info find_member(Il2CppClass* klass, const char* name) {
         if (!out.found) {
             for (auto& f : cur.GetFields(false)) {
                 auto* fi = f.GetInfo();
-                if (!fi || !fi->name || strcmp(fi->name, name) != 0) continue;
+                if (!field_metadata_readable(fi) || !safe_cstring_equals(fi->name, name)) continue;
                 out.field = fi;
                 out.found = true;
                 break;
@@ -247,7 +370,7 @@ static member_info find_member(Il2CppClass* klass, const char* name) {
         if (!out.found) {
             for (auto& m : cur.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (mi && mi->name && strcmp(mi->name, name) == 0) {
+                if (method_metadata_readable(mi) && safe_cstring_equals(mi->name, name)) {
                     out.has_method = true;
                     break;
                 }
@@ -263,41 +386,60 @@ static member_info find_member(Il2CppClass* klass, const char* name) {
         const auto& setters = find_candidates(klass, ("set_" + std::string(name)).c_str(), 1);
         if (!setters.empty() && setters.front()->methodPointer) out.setter = setters.front();
     }
-    if (out.getter && !out.getter->methodPointer) out.getter = nullptr;
-    if (out.setter && !out.setter->methodPointer) out.setter = nullptr;
-    cache[key] = out;
-    return out;
+    if (out.getter && (!method_metadata_readable(out.getter) || !out.getter->methodPointer)) out.getter = nullptr;
+    if (out.setter && (!method_metadata_readable(out.setter) || !out.setter->methodPointer)) out.setter = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(cache_mtx);
+        auto it = cache.emplace(key, out).first;
+        return it->second;
+    }
 }
 
+static thread_local char g_last_native_exception[384] = {0};
+static Il2CppException* const rt_invalid_invoke_sentinel = (Il2CppException*)1;
+static Il2CppException* const rt_cpp_exception_sentinel = (Il2CppException*)2;
+
+static void* rt_guarded_invoke(MethodInfo* mi, void* inst, void** args, Il2CppException** exc) noexcept;
+
 static void format_exception(Il2CppException* exc, char* out, size_t n) {
+    if (!out || n == 0) return;
     snprintf(out, n, "il2cpp exception");
-    if (!exc) return;
+    if (!exc || exc == rt_invalid_invoke_sentinel || exc == rt_cpp_exception_sentinel ||
+        !is_readable_bytes(exc, sizeof(Il2CppObject))) return;
     try {
         auto* eo = (Il2CppObject*)exc;
-        const char* cls_name = (eo->klass && eo->klass->name) ? eo->klass->name : "Exception";
+        if (!class_metadata_readable(eo->klass)) return;
+        char class_name[256] = "Exception";
+        if (eo->klass->name) safe_copy_cstring(eo->klass->name, class_name, sizeof(class_name));
         Class c(eo->klass);
         if (!c.IsValid()) return;
         MethodBase m = c.GetMethod("get_Message", 0);
         if (!m.IsValid()) {
-            snprintf(out, n, "%s", cls_name);
+            snprintf(out, n, "%s", class_name);
             return;
         }
         auto* mi = m.GetInfo();
-        if (!mi || !mi->methodPointer) return;
+        if (!method_metadata_readable(mi) || !mi->methodPointer) return;
         Il2CppException* inner = nullptr;
-        auto* ret = (BNM::Structures::Mono::String*)BNM::Internal::il2cppMethods.il2cpp_runtime_invoke(mi, exc, nullptr, &inner);
-        if (ret && !inner) snprintf(out, n, "%s: %s", cls_name, ret->str().c_str());
-        else snprintf(out, n, "%s", cls_name);
+        auto* ret = (BNM::Structures::Mono::String*)rt_guarded_invoke(mi, exc, nullptr, &inner);
+        if (ret && !inner && is_readable_bytes(ret, sizeof(Il2CppObject) + sizeof(int32_t))) {
+            std::string message;
+            if (safe_managed_string_to_utf8(ret, message)) snprintf(out, n, "%s: %s", class_name, message.c_str());
+            else snprintf(out, n, "%s", class_name);
+        } else {
+            snprintf(out, n, "%s", class_name);
+        }
     } catch (...) {
     }
 }
 
-static void* rt_guarded_invoke(MethodInfo* mi, void* inst, void** args, Il2CppException** exc);
-
 static int invoke_method_info(lua_State* L, MethodInfo* mi, Il2CppObject* inst, int first, int argc) {
-    if (!mi || !mi->methodPointer) return luaL_error(L, "method has no compiled pointer");
+    if (!method_metadata_readable(mi) || !mi->methodPointer || !address_plausible((uintptr_t)mi->methodPointer))
+        return luaL_error(L, "method metadata or compiled pointer is invalid");
     bool is_static = (mi->flags & 0x10) != 0;
     if (!is_static && !inst) return luaL_error(L, "method '%s' needs an object instance", mi->name);
+    if (!is_static && !unity_object_alive(inst))
+        return luaL_error(L, "method '%s' object instance is invalid or destroyed", mi->name);
     if (argc != (int)mi->parameters_count)
         return luaL_error(L, "method '%s' expects %d arguments, got %d", mi->name, (int)mi->parameters_count, argc);
     if (argc > max_call_args) return luaL_error(L, "too many arguments");
@@ -309,9 +451,10 @@ static int invoke_method_info(lua_State* L, MethodInfo* mi, Il2CppObject* inst, 
     }
     Il2CppException* exc = nullptr;
     void* ret = rt_guarded_invoke(mi, is_static ? nullptr : (void*)inst, argc ? args : nullptr, &exc);
-    if (exc == (Il2CppException*)1) {
-        return luaL_error(L, "native crash (signal) inside '%s'; the call was aborted", mi->name);
-    }
+    if (exc == rt_cpp_exception_sentinel)
+        return luaL_error(L, "native C++ exception inside '%s': %s", mi->name, g_last_native_exception);
+    if (exc == rt_invalid_invoke_sentinel)
+        return luaL_error(L, "native invocation unavailable for '%s'", mi->name);
     if (exc) {
         char msg[384];
         format_exception(exc, msg, sizeof(msg));
@@ -332,31 +475,69 @@ static int invoke_method_info(lua_State* L, MethodInfo* mi, Il2CppObject* inst, 
 }
 
 static void* invoke_raw(MethodInfo* mi, void* inst, void** args, char* error_out, size_t error_size) {
-    if (!mi || !mi->methodPointer) {
-        snprintf(error_out, error_size, "method has no compiled pointer");
+    if (!method_metadata_readable(mi) || !mi->methodPointer || !address_plausible((uintptr_t)mi->methodPointer) ||
+        !BNM::Internal::il2cppMethods.il2cpp_runtime_invoke) {
+        if (error_out && error_size) snprintf(error_out, error_size, "method metadata or il2cpp_runtime_invoke is unavailable");
+        return nullptr;
+    }
+    bool is_static = (mi->flags & 0x10) != 0;
+    if (!is_static && (!inst || !unity_object_alive((Il2CppObject*)inst))) {
+        if (error_out && error_size) snprintf(error_out, error_size, "instance method requires a valid object");
         return nullptr;
     }
     Il2CppException* exc = nullptr;
-    void* ret = BNM::Internal::il2cppMethods.il2cpp_runtime_invoke(mi, inst, args, &exc);
+    void* ret = rt_guarded_invoke(mi, is_static ? nullptr : inst, args, &exc);
+    if (exc == rt_cpp_exception_sentinel) {
+        if (error_out && error_size) snprintf(error_out, error_size, "native C++ exception: %s", g_last_native_exception);
+        return nullptr;
+    }
+    if (exc == rt_invalid_invoke_sentinel) {
+        if (error_out && error_size) snprintf(error_out, error_size, "native invocation unavailable");
+        return nullptr;
+    }
     if (exc) {
         format_exception(exc, error_out, error_size);
         return nullptr;
     }
-    error_out[0] = '\0';
+    if (error_out && error_size) error_out[0] = '\0';
     return ret;
 }
 
-static void check_instance_readable(lua_State* L, const lua_ref* r, FieldInfo* fi) {
-    if (!is_readable_bytes((const uint8_t*)r->inst, 0x18))
-        luaL_error(L, "object is destroyed: field '%s' is not readable", fi->name);
+static void check_instance_readable(lua_State* L, const lua_ref* r, FieldInfo* fi, size_t field_size) {
+    if (!r || !r->inst || !class_metadata_readable(r->klass) || !field_metadata_readable(fi) ||
+        fi->offset < (int32_t)sizeof(Il2CppObject) || field_size == 0)
+        luaL_error(L, "object is destroyed: field '%s' has an invalid instance range", fi && field_metadata_readable(fi) ? fi->name : "?");
+    if (!unity_object_alive((Il2CppObject*)r->inst))
+        luaL_error(L, "object is destroyed: field '%s' belongs to an invalid instance", fi->name);
+    size_t object_size = r->klass->instance_size > 0 ? (size_t)r->klass->instance_size : 0;
+    size_t offset = (size_t)fi->offset;
+    if (object_size < sizeof(Il2CppObject) || offset > object_size || field_size > object_size - offset)
+        luaL_error(L, "field '%s' lies outside the instance size", fi->name ? fi->name : "?");
+    uintptr_t base = r->inst;
+    if (base > UINTPTR_MAX - offset)
+        luaL_error(L, "field '%s' address overflow", fi->name ? fi->name : "?");
+    const void* address = (const void*)(base + offset);
+    if (!is_readable_bytes(address, field_size))
+        luaL_error(L, "object is destroyed: field '%s' is not readable", fi->name ? fi->name : "?");
+}
+
+static size_t field_storage_size(FieldInfo* fi, value_kind kind) {
+    if (!field_metadata_readable(fi)) return 0;
+    if (fi->type->byref) return sizeof(void*);
+    if (kind == value_kind::unsupported || kind == value_kind::unknown) return struct_data_size(fi->type);
+    return kind_size(kind);
 }
 
 static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
+    if (!field_metadata_readable(fi)) return luaL_error(L, "field metadata is invalid");
     value_kind k = kind_from_type(fi->type);
     if (k == value_kind::nothing)
         return luaL_error(L, "field '%s' has an unsupported type", fi->name);
     bool is_static = (fi->type->attrs & 0x10) != 0;
     auto& m = BNM::Internal::il2cppMethods;
+    if (is_static && !m.il2cpp_field_static_get_value)
+        return luaL_error(L, "field '%s': il2cpp_field_static_get_value is unavailable", fi->name);
+    size_t field_size = field_storage_size(fi, k);
     if (k == value_kind::unsupported || k == value_kind::unknown) {
         if (fi->type->byref) {
             const void* src = nullptr;
@@ -368,7 +549,7 @@ static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
                 src = slot.bytes;
             } else {
                 if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
-                check_instance_readable(L, r, fi);
+                check_instance_readable(L, r, fi, field_size);
                 src = (const uint8_t*)r->inst + fi->offset;
             }
             lua_pushnumber(L, (double)(uintptr_t)*(const void**)src);
@@ -392,7 +573,7 @@ static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
             return 1;
         }
         if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
-        check_instance_readable(L, r, fi);
+        check_instance_readable(L, r, fi, field_size);
         push_object(L, box_struct_value(fk, (const uint8_t*)r->inst + fi->offset));
         return 1;
     }
@@ -405,17 +586,21 @@ static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
         return 1;
     }
     if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
-    check_instance_readable(L, r, fi);
+    check_instance_readable(L, r, fi, field_size);
     push_from_memory(L, k, (const uint8_t*)r->inst + fi->offset);
     return 1;
 }
 
 static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_idx) {
+    if (!field_metadata_readable(fi)) return luaL_error(L, "field metadata is invalid");
     value_kind k = kind_from_type(fi->type);
     if (k == value_kind::nothing)
         return luaL_error(L, "field '%s' has an unsupported type", fi->name);
     bool is_static = (fi->type->attrs & 0x10) != 0;
     auto& m = BNM::Internal::il2cppMethods;
+    if (is_static && !m.il2cpp_field_static_set_value)
+        return luaL_error(L, "field '%s': il2cpp_field_static_set_value is unavailable", fi->name);
+    size_t field_size = field_storage_size(fi, k);
     if (k == value_kind::unsupported || k == value_kind::unknown) {
         if (fi->type->byref) {
             uintptr_t addr = 0;
@@ -429,7 +614,7 @@ static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_
                 return 0;
             }
             if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
-            check_instance_readable(L, r, fi);
+            check_instance_readable(L, r, fi, field_size);
             memcpy((uint8_t*)r->inst + fi->offset, &addr, sizeof(addr));
             return 0;
         }
@@ -456,7 +641,7 @@ static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_
             return 0;
         }
         if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
-        check_instance_readable(L, r, fi);
+        check_instance_readable(L, r, fi, field_size);
         memcpy((uint8_t*)r->inst + fi->offset, src, n);
         return 0;
     }
@@ -470,7 +655,7 @@ static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_
         return 0;
     }
     if (!r->inst) return luaL_error(L, "field '%s' needs an object instance", fi->name);
-    check_instance_readable(L, r, fi);
+    check_instance_readable(L, r, fi, field_size);
     memcpy((uint8_t*)r->inst + fi->offset, src, kind_size(k));
     return 0;
 }
@@ -489,20 +674,28 @@ static Il2CppClass* class_from_arg(lua_State* L, int idx) {
 
 static std::string lua_unity_object_name(Il2CppObject* o) {
     Il2CppClass* uo = find_class_cached("UnityEngine.Object", "");
-    if (!uo || !o || !unity_object_alive(o) || !is_unity_object_class(o->klass)) return "";
+    if (!uo || !unity_object_alive(o) || !is_unity_object_class(o->klass)) return "";
     const auto& cand = find_candidates(uo, "get_name", 0);
     if (cand.empty()) return "";
     char err[128];
     void* ret = invoke_raw(cand.front(), o, nullptr, err, sizeof(err));
     if (!ret) return "";
-    return ((BNM::Structures::Mono::String*)ret)->str();
+    std::string name;
+    if (!safe_managed_string_to_utf8((BNM::Structures::Mono::String*)ret, name)) return "";
+    return name;
 }
 
 static std::string lua_class_full_name(Il2CppClass* k) {
-    if (!k || !k->name) return "?";
-    std::string n = k->name;
-    if (k->namespaze && k->namespaze[0] != '\0') n = std::string(k->namespaze) + "." + n;
-    return n;
+    if (!class_metadata_readable(k)) return "?";
+    char name[512];
+    if (!safe_copy_cstring(k->name, name, sizeof(name))) return "?";
+    std::string result = name;
+    if (k->namespaze) {
+        char namespaze[512];
+        if (safe_copy_cstring(k->namespaze, namespaze, sizeof(namespaze)) && namespaze[0] != '\0')
+            result = std::string(namespaze) + "." + result;
+    }
+    return result;
 }
 
 static int l_ref_call_member(lua_State* L) {
@@ -562,14 +755,16 @@ static int l_ref_new(lua_State* L) {
     int off = 0;
     lua_ref* r = closure_self(L, off);
     int argc = lua_gettop(L) - off;
-    if (!r->klass) return luaL_error(L, "invalid class");
+    if (!class_metadata_readable(r->klass)) return luaL_error(L, "class metadata is invalid");
     auto& m = BNM::Internal::il2cppMethods;
+    if (!m.il2cpp_object_new) return luaL_error(L, "il2cpp_object_new is unavailable");
     if (m.il2cpp_runtime_class_init) m.il2cpp_runtime_class_init(r->klass);
     const auto& cand = find_candidates(r->klass, ".ctor", argc);
     MethodInfo* mi = choose_overload(L, cand, off + 1, argc);
     if (!mi) return luaL_error(L, "no constructor takes %d arguments", argc);
     Il2CppObject* obj = m.il2cpp_object_new(r->klass);
-    if (!obj) return luaL_error(L, "object allocation failed");
+    if (!obj || !is_readable_bytes(obj, sizeof(Il2CppObject)) || !class_metadata_readable(obj->klass) || obj->klass != r->klass)
+        return luaL_error(L, "object allocation returned an invalid object");
     int base = lua_gettop(L);
     invoke_method_info(L, mi, obj, off + 1, argc);
     lua_settop(L, base);
@@ -578,9 +773,10 @@ static int l_ref_new(lua_State* L) {
 }
 
 static int component_call(lua_State* L, const lua_ref* r, const char* method_name, Il2CppClass* target) {
-    if (!r->inst) return luaL_error(L, "object expected");
-    if (!target) return luaL_error(L, "component type not found");
+    if (!r || !r->inst || !ref_is_valid(r)) return luaL_error(L, "valid object expected");
+    if (!class_metadata_readable(target)) return luaL_error(L, "component type metadata is invalid");
     Il2CppObject* type_obj = (Il2CppObject*)Class(target).GetMonoType();
+    if (!type_obj || !unity_object_alive(type_obj)) return luaL_error(L, "%s: System.Type is unavailable", method_name);
     const auto& cand = find_candidates(r->klass, method_name, 1);
     MethodInfo* chosen = nullptr;
     for (auto* mi : cand) {
@@ -617,6 +813,9 @@ static int l_ref_get_component_in_children(lua_State* L) {
 }
 
 static int destroy_object(lua_State* L, uintptr_t addr, bool has_delay, float delay) {
+    if (!addr || !address_plausible(addr) || !unity_object_alive((Il2CppObject*)addr) ||
+        !is_unity_object_class(((Il2CppObject*)addr)->klass))
+        return luaL_error(L, "valid UnityEngine.Object expected");
     Il2CppClass* uo = find_class_cached("UnityEngine.Object", "");
     if (!uo) return luaL_error(L, "UnityEngine.Object not found");
     int argc = has_delay ? 2 : 1;
@@ -645,11 +844,17 @@ static int l_ref_debug_info(lua_State* L) {
     char buf[320];
     void* cached = nullptr;
     bool plausible = address_plausible(r->inst);
-    if (r->inst && plausible && is_unity_object_class(r->klass))
-        cached = *(void**)((uint8_t*)r->inst + unity_cached_ptr_offset());
+    int cached_offset = unity_cached_ptr_offset();
+    uintptr_t cached_address = r->inst;
+    if (cached_offset >= 0 && cached_address <= UINTPTR_MAX - (uintptr_t)cached_offset)
+        cached_address += (uintptr_t)cached_offset;
+    else
+        cached_address = 0;
+    if (r->inst && plausible && cached_address && is_unity_object_class(r->klass))
+        safe_copy_bytes((const void*)cached_address, &cached, sizeof(cached));
     snprintf(buf, sizeof(buf), "addr=0x%llX plausible=%d klass=%s unity_object=%d cached_ptr=%p offset=%d valid=%d",
              (unsigned long long)r->inst, plausible ? 1 : 0, lua_class_full_name(r->klass).c_str(),
-             r->klass && is_unity_object_class(r->klass) ? 1 : 0, cached, unity_cached_ptr_offset(), ref_is_valid(r) ? 1 : 0);
+             r->klass && is_unity_object_class(r->klass) ? 1 : 0, cached, cached_offset, ref_is_valid(r) ? 1 : 0);
     lua_pushstring(L, buf);
     return 1;
 }
@@ -668,10 +873,10 @@ static int push_objects_of_class(lua_State* L, Il2CppClass* klass);
 static int l_get_builtin_resource(lua_State* L) {
     Il2CppClass* target = class_from_arg(L, 1);
     const char* path = luaL_checkstring(L, 2);
-    if (!target) return luaL_error(L, "resource type class expected");
+    if (!class_metadata_readable(target)) return luaL_error(L, "resource type class metadata is invalid");
 
     auto mono_type = Class(target).GetMonoType();
-    if (!mono_type) return luaL_error(L, "resource MonoType unavailable");
+    if (!mono_type || !unity_object_alive((Il2CppObject*)mono_type)) return luaL_error(L, "resource MonoType unavailable");
 
     using mono_type_t = decltype(mono_type);
     using mono_string_t = decltype(CreateMonoString(path));
@@ -682,7 +887,16 @@ static int l_get_builtin_resource(lua_State* L) {
     if (!get_builtin_resource)
         return luaL_error(L, "UnityEngine.Resources::GetBuiltinResource not found");
 
-    Il2CppObject* resource = get_builtin_resource(mono_type, CreateMonoString(path));
+    mono_string_t managed_path = CreateMonoString(path);
+    if (!managed_path) return luaL_error(L, "resource path allocation failed");
+    Il2CppObject* resource = nullptr;
+    try {
+        resource = get_builtin_resource(mono_type, managed_path);
+    } catch (const std::exception& e) {
+        return luaL_error(L, "GetBuiltinResource native exception: %s", e.what() ? e.what() : "unknown");
+    } catch (...) {
+        return luaL_error(L, "GetBuiltinResource raised an unknown native exception");
+    }
     if (!resource) {
         lua_pushnil(L);
         return 1;
@@ -714,7 +928,10 @@ static int l_ref_index(lua_State* L) {
         return 1;
     }
     if (strcmp(key, "class_name") == 0) {
-        lua_pushstring(L, r->klass && r->klass->name ? r->klass->name : "");
+        char name[512] = "";
+        if (class_metadata_readable(r->klass) && r->klass->name)
+            safe_copy_cstring(r->klass->name, name, sizeof(name));
+        lua_pushstring(L, name);
         return 1;
     }
     if (strcmp(key, "full_name") == 0) {
@@ -804,7 +1021,7 @@ static int l_ref_eq(lua_State* L) {
 }
 
 static int l_method_call_common(lua_State* L, const lua_method* m, int first, int argc) {
-    if (!m->info) return luaL_error(L, "invalid method");
+    if (!method_metadata_readable(m->info)) return luaL_error(L, "invalid method metadata");
     return invoke_method_info(L, m->info, (Il2CppObject*)m->inst, first, argc);
 }
 
@@ -828,22 +1045,24 @@ static int l_method_invoke(lua_State* L) {
 static int l_method_is_valid(lua_State* L) {
     int off = 0;
     lua_method* m = method_closure_self(L, off);
-    lua_pushboolean(L, m->info && m->info->methodPointer);
+    lua_pushboolean(L, method_metadata_readable(m->info) && m->info->methodPointer);
     return 1;
 }
 
 static int l_method_get_name(lua_State* L) {
     int off = 0;
     lua_method* m = method_closure_self(L, off);
-    if (!m->info || !m->info->name) return luaL_error(L, "invalid method");
-    lua_pushstring(L, m->info->name);
+    if (!method_metadata_readable(m->info)) return luaL_error(L, "invalid method");
+    char name[512];
+    if (!safe_copy_cstring(m->info->name, name, sizeof(name))) return luaL_error(L, "invalid method name");
+    lua_pushstring(L, name);
     return 1;
 }
 
 static int l_method_get_param_count(lua_State* L) {
     int off = 0;
     lua_method* m = method_closure_self(L, off);
-    if (!m->info) return luaL_error(L, "invalid method");
+    if (!method_metadata_readable(m->info)) return luaL_error(L, "invalid method metadata");
     lua_pushnumber(L, m->info->parameters_count);
     return 1;
 }
@@ -851,7 +1070,7 @@ static int l_method_get_param_count(lua_State* L) {
 static int l_method_get_return_type(lua_State* L) {
     int off = 0;
     lua_method* m = method_closure_self(L, off);
-    if (!m->info) return luaL_error(L, "invalid method");
+    if (!method_metadata_readable(m->info)) return luaL_error(L, "invalid method metadata");
     lua_pushstring(L, type_full_name(m->info->return_type).c_str());
     return 1;
 }
@@ -902,8 +1121,10 @@ static int l_method_gc(lua_State* L) {
 
 static int l_method_tostring(lua_State* L) {
     auto* m = (lua_method*)luaL_checkudata(L, 1, mt_method);
+    char name[192] = "invalid";
+    if (method_metadata_readable(m->info)) safe_copy_cstring(m->info->name, name, sizeof(name));
     char buf[256];
-    snprintf(buf, sizeof(buf), "method<%s>", m->info && m->info->name ? m->info->name : "invalid");
+    snprintf(buf, sizeof(buf), "method<%s>", name);
     lua_pushstring(L, buf);
     return 1;
 }

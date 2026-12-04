@@ -86,6 +86,7 @@ static std::atomic<int> g_call_rate_limit{100};
 static std::atomic<size_t> g_call_max_log{5000};
 static int g_call_next_target = 1;
 static call_job_state g_call_job;
+static std::atomic<uint64_t> g_call_callback_errors{0};
 
 static const int call_max_assembly_methods = 40000;
 
@@ -330,45 +331,54 @@ static void calls_capture_stack(DobbyRegisterContext* ctx, uint64_t* out) {
 #endif
 }
 
-static void calls_on_enter(void* address, DobbyRegisterContext* ctx) {
+static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
     static thread_local bool in_callback = false;
     if (in_callback) return;
-    call_entry* e = nullptr;
-    {
-        std::shared_lock<std::shared_mutex> lk(g_call_mtx);
-        auto it = g_call_by_addr.find(address);
-        if (it == g_call_by_addr.end()) return;
-        e = it->second;
-    }
-    e->count.fetch_add(1, std::memory_order_relaxed);
-    if (g_call_paused.load(std::memory_order_relaxed) || e->ignored.load(std::memory_order_relaxed)) return;
-    int64_t now = calls_now_ms();
-    int64_t window = e->window_start.load(std::memory_order_relaxed);
-    if (now - window >= 1000) {
-        e->window_start.store(now, std::memory_order_relaxed);
-        e->window_recorded.store(0, std::memory_order_relaxed);
-    }
-    int limit = g_call_rate_limit.load(std::memory_order_relaxed);
-    if (limit > 0 && e->window_recorded.fetch_add(1, std::memory_order_relaxed) >= limit) {
-        e->dropped.fetch_add(1, std::memory_order_relaxed);
-        return;
-    }
     in_callback = true;
-    call_record rec;
-    rec.t_ms = now;
-    rec.tid = (int)syscall(SYS_gettid);
-    rec.entry_id = e->id;
-    rec.self = 0;
-    calls_capture_stack(ctx, rec.stack);
-    rec.args = calls_format_args(e, ctx, rec.self);
-    {
-        std::lock_guard<std::mutex> lk(g_call_log_mtx);
-        rec.seq = ++g_call_seq;
-        g_call_log.push_back(std::move(rec));
-        size_t max_log = g_call_max_log.load(std::memory_order_relaxed);
-        while (g_call_log.size() > max_log) g_call_log.pop_front();
+    struct callback_scope {
+        bool& value;
+        ~callback_scope() { value = false; }
+    } scope{in_callback};
+    call_entry* entry = nullptr;
+    try {
+        {
+            std::shared_lock<std::shared_mutex> lock(g_call_mtx);
+            auto it = g_call_by_addr.find(address);
+            if (it == g_call_by_addr.end()) return;
+            entry = it->second;
+        }
+        if (!entry) return;
+        entry->count.fetch_add(1, std::memory_order_relaxed);
+        if (g_call_paused.load(std::memory_order_relaxed) || entry->ignored.load(std::memory_order_relaxed)) return;
+        int64_t now = calls_now_ms();
+        int64_t window = entry->window_start.load(std::memory_order_relaxed);
+        if (now - window >= 1000) {
+            entry->window_start.store(now, std::memory_order_relaxed);
+            entry->window_recorded.store(0, std::memory_order_relaxed);
+        }
+        int limit = g_call_rate_limit.load(std::memory_order_relaxed);
+        if (limit > 0 && entry->window_recorded.fetch_add(1, std::memory_order_relaxed) >= limit) {
+            entry->dropped.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        call_record record{};
+        record.t_ms = now;
+        record.tid = (int)syscall(SYS_gettid);
+        record.entry_id = entry->id;
+        record.self = 0;
+        calls_capture_stack(ctx, record.stack);
+        record.args = calls_format_args(entry, ctx, record.self);
+        {
+            std::lock_guard<std::mutex> lock(g_call_log_mtx);
+            record.seq = ++g_call_seq;
+            g_call_log.push_back(std::move(record));
+            size_t max_log = g_call_max_log.load(std::memory_order_relaxed);
+            while (g_call_log.size() > max_log) g_call_log.pop_front();
+        }
+    } catch (...) {
+        g_call_callback_errors.fetch_add(1, std::memory_order_relaxed);
+        if (entry) entry->dropped.fetch_add(1, std::memory_order_relaxed);
     }
-    in_callback = false;
 }
 
 static std::string calls_short_type(const std::string& full) {
@@ -378,8 +388,10 @@ static std::string calls_short_type(const std::string& full) {
 
 static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const std::string& target_label, int& out_id) {
     out_id = -1;
-    if (!mi || !mi->methodPointer || mi->is_generic || !mi->name) return false;
+    if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) return false;
     if (mi->parameters_count > 16) return false;
+    char method_name[512];
+    if (!safe_copy_cstring(mi->name, method_name, sizeof(method_name))) return false;
     void* addr = (void*)mi->methodPointer;
     {
         std::shared_lock<std::shared_mutex> lk(g_call_mtx);
@@ -388,7 +400,7 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const
     auto entry = std::make_unique<call_entry>();
     entry->address = addr;
     entry->cls = cls_full;
-    entry->name = mi->name;
+    entry->name = method_name;
     entry->target = target_label;
     entry->is_static = (mi->flags & 0x10) != 0;
     entry->param_count = (int)mi->parameters_count;
@@ -422,14 +434,18 @@ static const char* calls_skip_names[] = {
 };
 
 static bool calls_name_skipped(const char* n) {
+    char local[512];
+    if (!safe_copy_cstring(n, local, sizeof(local))) return true;
     for (auto** s = calls_skip_names; *s; s++)
-        if (strcmp(n, *s) == 0) return true;
+        if (strcmp(local, *s) == 0) return true;
     return false;
 }
 
 static bool calls_method_allowed(MethodInfo* mi) {
-    if (!mi || !mi->name || !mi->methodPointer || mi->is_generic) return false;
-    if (mi->name[0] == '\0' || calls_name_skipped(mi->name)) return false;
+    if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) return false;
+    char method_name[512];
+    if (!safe_copy_cstring(mi->name, method_name, sizeof(method_name))) return false;
+    if (method_name[0] == '\0' || calls_name_skipped(method_name)) return false;
     if (mi->flags & 0x0400) return false;
     if (mi->parameters_count > 16) return false;
     uint8_t probe[16];
@@ -438,20 +454,28 @@ static bool calls_method_allowed(MethodInfo* mi) {
 }
 
 static bool calls_class_is_engine(Il2CppClass* k) {
-    if (!k || !k->name) return true;
-    const char* an = (k->image && k->image->name) ? k->image->name : "";
-    if (strncmp(an, "UnityEngine", 11) == 0 || strncmp(an, "Unity.", 6) == 0 || strncmp(an, "mscorlib", 8) == 0 ||
-        strncmp(an, "System", 6) == 0 || strncmp(an, "netstandard", 11) == 0)
+    if (!class_metadata_readable(k)) return true;
+    char class_name[512];
+    char image_name[512] = {};
+    if (!safe_copy_cstring(k->name, class_name, sizeof(class_name))) return true;
+    if (k->image && is_readable_bytes(k->image, sizeof(Il2CppImage)))
+        safe_copy_cstring(k->image->name, image_name, sizeof(image_name));
+    if (strncmp(image_name, "UnityEngine", 11) == 0 || strncmp(image_name, "Unity.", 6) == 0 || strncmp(image_name, "mscorlib", 8) == 0 ||
+        strncmp(image_name, "System", 6) == 0 || strncmp(image_name, "netstandard", 11) == 0)
         return true;
-    return strcmp(k->name, "MonoBehaviour") == 0 || strcmp(k->name, "Behaviour") == 0 || strcmp(k->name, "Component") == 0 ||
-           strcmp(k->name, "Object") == 0 || strcmp(k->name, "ScriptableObject") == 0;
+    return strcmp(class_name, "MonoBehaviour") == 0 || strcmp(class_name, "Behaviour") == 0 || strcmp(class_name, "Component") == 0 ||
+           strcmp(class_name, "Object") == 0 || strcmp(class_name, "ScriptableObject") == 0;
 }
 
 static void calls_collect_class(Class& cls, std::vector<std::pair<MethodInfo*, std::string>>& out) {
     auto* k = cls.IsValid() ? cls.GetClass() : nullptr;
-    if (!k || !k->name || k->name[0] == '<') return;
-    std::string full = k->name;
-    if (k->namespaze && k->namespaze[0] != '\0') full = std::string(k->namespaze) + "." + full;
+    if (!class_metadata_readable(k)) return;
+    char class_name[512];
+    char namespace_name[512] = {};
+    if (!safe_copy_cstring(k->name, class_name, sizeof(class_name)) || class_name[0] == '<') return;
+    std::string full = class_name;
+    if (k->namespaze && safe_copy_cstring(k->namespaze, namespace_name, sizeof(namespace_name)) && namespace_name[0] != '\0')
+        full = std::string(namespace_name) + "." + full;
     for (auto& m : cls.GetMethods(false)) {
         auto* mi = m.GetInfo();
         if (calls_method_allowed(mi)) out.push_back({mi, full});
@@ -469,8 +493,8 @@ static Class calls_resolve_class(const std::string& asm_name, const std::string&
     return c;
 }
 
-static void calls_run_watch_job(std::string asm_name, std::string ns, std::string cls_name) {
-    BNM::AttachIl2Cpp();
+static void calls_run_watch_job_impl(std::string asm_name, std::string ns, std::string cls_name) {
+    il2cpp_thread_scope thread_scope;
     std::vector<std::pair<MethodInfo*, std::string>> methods;
     std::string label;
     try {
@@ -536,6 +560,26 @@ static void calls_run_watch_job(std::string asm_name, std::string ns, std::strin
     g_call_job.running = false;
 }
 
+
+static void calls_run_watch_job(std::string asm_name, std::string ns, std::string cls_name) noexcept {
+    try {
+        calls_run_watch_job_impl(std::move(asm_name), std::move(ns), std::move(cls_name));
+    } catch (const std::exception& e) {
+        try {
+            std::lock_guard<std::mutex> lk(g_call_job.mtx);
+            g_call_job.error = e.what() ? e.what() : "native hook worker exception";
+            g_call_job.running = false;
+        } catch (...) {
+        }
+    } catch (...) {
+        try {
+            std::lock_guard<std::mutex> lk(g_call_job.mtx);
+            g_call_job.error = "unknown native hook worker exception";
+            g_call_job.running = false;
+        } catch (...) {
+        }
+    }
+}
 static bool calls_start_watch(const std::string& asm_name, const std::string& ns, const std::string& cls_name, std::string& error) {
     std::lock_guard<std::mutex> lk(g_call_job.mtx);
     if (g_call_job.running) {
@@ -550,8 +594,20 @@ static bool calls_start_watch(const std::string& asm_name, const std::string& ns
     g_call_job.failed = 0;
     g_call_job.error.clear();
     g_call_job.label = cls_name.empty() ? asm_name : cls_name;
-    std::thread(calls_run_watch_job, asm_name, ns, cls_name).detach();
-    return true;
+    try {
+        std::thread(calls_run_watch_job, asm_name, ns, cls_name).detach();
+        return true;
+    } catch (const std::exception& e) {
+        g_call_job.running = false;
+        g_call_job.error = e.what() ? e.what() : "unable to start hook worker";
+        error = g_call_job.error;
+        return false;
+    } catch (...) {
+        g_call_job.running = false;
+        g_call_job.error = "unable to start hook worker";
+        error = g_call_job.error;
+        return false;
+    }
 }
 
 static int calls_unwatch(int target_id);
@@ -640,7 +696,7 @@ static void calls_start_scene_watch(bool auto_new) {
     auto seen = std::make_shared<std::unordered_set<Il2CppClass*>>();
     auto queue = std::make_shared<std::deque<std::pair<MethodInfo*, std::string>>>();
     auto last_scan = std::make_shared<int64_t>(-1);
-    mt_post([=]() -> bool {
+    bool queued = mt_post([=]() -> bool {
         if (!g_scene_watch.on.load() || g_scene_watch.generation.load() != gen) return true;
         int64_t now = calls_now_ms();
         bool first = *last_scan < 0;
@@ -680,18 +736,19 @@ static void calls_start_scene_watch(bool auto_new) {
         if (!auto_new && queue->empty() && first && g_scene_watch.hooked.load() + g_scene_watch.failed.load() > 0) return true;
         return false;
     }, false);
+    if (!queued) {
+        g_scene_watch.on.store(false);
+        g_scene_watch.failed.store(1);
+        calls_unwatch_forward(tid);
+        g_scene_watch.target_id.store(0);
+    }
 }
 
 static void calls_stop_scene_watch() {
     g_scene_watch.on.store(false);
     g_scene_watch.generation.fetch_add(1);
     int tid = g_scene_watch.target_id.exchange(0);
-    if (tid > 0) {
-        mt_post([tid]() -> bool {
-            calls_unwatch_forward(tid);
-            return true;
-        }, false);
-    }
+    if (tid > 0) calls_unwatch_forward(tid);
 }
 
 static void calls_unhook_entry(call_entry* e) {
@@ -829,7 +886,13 @@ static void register_calls_routes(httplib::Server& svr) {
     });
 
     svr.Post("/api/calls/watch_method", [](const httplib::Request& req, httplib::Response& res) {
-        BNM::AttachIl2Cpp();
+        il2cpp_thread_scope thread_scope;
+        if (!BNM::CurrentIl2CppThread()) {
+            nlohmann::json unavailable;
+            unavailable["error"] = "IL2CPP thread attachment is unavailable";
+            calls_reply(res, unavailable, 503);
+            return;
+        }
         nlohmann::json body = nlohmann::json::parse(req.body, nullptr, false);
         nlohmann::json j;
         if (!body.is_object()) {
@@ -855,13 +918,16 @@ static void register_calls_routes(httplib::Server& svr) {
         int found = 0;
         for (auto& m : cls.GetMethods(false)) {
             MethodInfo* mi = m.GetInfo();
-            if (!mi || !mi->name || !mi->methodPointer) continue;
-            if (wanted ? (symbol_strip((uintptr_t)mi->methodPointer) != wanted) : name != mi->name) continue;
+            if (!method_metadata_readable(mi) || !mi->methodPointer) continue;
+            char method_name[512];
+            if (!safe_copy_cstring(mi->name, method_name, sizeof(method_name))) continue;
+            if (wanted ? (symbol_strip((uintptr_t)mi->methodPointer) != wanted) : name != method_name) continue;
             found++;
             int id = -1;
-            if (calls_hook_method(mi, cls_full, cls_full + "::" + mi->name, id)) {
+            std::string method_label = cls_full + "::" + method_name;
+            if (calls_hook_method(mi, cls_full, method_label, id)) {
                 target.entries.push_back(id);
-                target.label = cls_full + "::" + mi->name;
+                target.label = std::move(method_label);
             }
         }
         if (!found) {
