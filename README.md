@@ -64,13 +64,13 @@ Locate the line starting with `inet` (e.g. `inet 192.168.1.101/24`).
 Open your web browser and go to:
 
 ```
-http://<DEVICE_IP>:8080
+http://<DEVICE_IP>:4192
 ```
 
-**Example:** `http://192.168.1.101:8080`
+**Example:** `http://192.168.1.101:4192`
 
 > [!TIP]
-> On VR (standalone headset), just open `https://127.0.0.1:8080` in the headset's browser.
+> On VR (standalone headset), just open `https://127.0.0.1:4192` in the headset's browser.
 
 ## Support
 
