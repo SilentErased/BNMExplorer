@@ -1,0 +1,1252 @@
+# Photon Networking
+
+> This file explains the architecture and runtime behavior of Photon networking in Unity games, with a focus on Photon PUN 2 and Photon Realtime. It describes what is replicated, what remains local, how rooms and network objects work, and how to reconstruct a game's networking architecture from assemblies, IL2CPP dumps and live runtime state.
+
+This document is a standalone reference for LLMs researching Unity multiplayer games. It does not depend on a specific game, mod menu, source archive, prefab collection or project layout. Use it to determine which networking system a game actually uses and to identify the game's own network messages and state transitions.
+
+The main implementation covered here is PUN 2 (`Photon.Pun`) on top of Photon Realtime (`Photon.Realtime`). Photon is a product family, not one interchangeable Unity networking API. Detect the SDK before applying any section of this document.
+
+## Researching Photon networking - rules for AI assistants (read before writing code)
+
+1. Identify the exact Photon product and SDK version before using its classes or methods.
+2. Separate Photon Cloud/Realtime room services from the game's own backend and from the Unity game simulation.
+3. Do not describe PUN 2 as a dedicated server-authoritative game simulation. PUN normally relays client-originated messages and manages room state; the game code executes on clients.
+4. Treat the Master Client as a client with a room role, not as a dedicated server.
+5. Treat `PhotonView.IsMine` as a local controller check for one view, not as global ownership of the room.
+6. Find the actual network boundary for each feature: RPC, `RaiseEvent`, property update, serialization, instantiation, web/backend request or a different networking SDK.
+7. A local `Transform`, field, component or method change is local unless the game has a network path that transmits or reconstructs that state on other clients.
+8. Reconstruct both the sender and receiver paths. A sender call alone does not prove what the receiver does.
+9. Inspect prefab IDs, `PhotonView` placement, `ViewID`, ownership, controller and observed components before assuming a network object can be used.
+10. Resolve payload types and event codes from the actual build. Never copy numeric IDs from another game or build.
+11. Use runtime reflection to confirm stripped or generated metadata when possible. A declaration in `dump.cs` is not proof that the native method exists or is callable.
+12. Verify whether an action is accepted by the game's logic. Photon transport delivery is not proof of game-level success.
+13. Do not invent server-side APIs, hidden RPC names, object IDs, prefab paths, event codes or backend endpoints.
+14. Do not replace a real networking operation with a local-only feature when the requested effect must be visible to other room participants.
+
+## Photon product identification
+
+Photon is a family of SDKs and services. The same application can also use more than one Photon product.
+
+| Product | Typical Unity/API markers | Main role |
+|---|---|---|
+| Photon PUN 2 | `Photon.Pun`, `PhotonNetwork`, `PhotonView`, `[PunRPC]` | Unity integration over Photon Realtime with RPCs, network object views and serialization |
+| Photon Realtime | `Photon.Realtime`, `LoadBalancingClient`, `ExitGames.Client.Photon` | Connection, authentication, matchmaking, rooms, players, properties and events |
+| Photon Fusion | `Fusion`, `NetworkRunner`, `NetworkObject`, `NetworkBehaviour`, `Runner` | State replication and simulation networking with Fusion's authority model |
+| Photon Quantum | `Quantum`, `DeterministicSession`, `Frame`, `EntityRef` | Deterministic simulation and rollback-oriented networking |
+| Photon Voice | `Photon.Voice`, `Recorder`, `Speaker`, `VoiceConnection` | Voice transport and recording/playback |
+| Photon Chat | `Photon.Chat`, `ChatClient` | Chat service |
+
+Do not infer PUN from the word `Photon` in a file name or product description. Search namespaces, class names, assembly metadata, method signatures and runtime objects.
+
+### Product detection procedure
+
+1. Search loaded assemblies for `Photon.Pun.PhotonNetwork`, `Photon.Pun.PhotonView`, `Photon.Realtime.LoadBalancingClient` and `ExitGames.Client.Photon.PhotonPeer`.
+2. Search for Fusion types such as `NetworkRunner`, `NetworkObject`, `NetworkBehaviour`, `NetworkId`, `NetworkBehaviourId` and `PlayerRef`.
+3. Search for Quantum types such as `QuantumRunner`, `DeterministicSession`, `Frame` and `EntityRef`.
+4. Inspect the actual networking manager and connection flow.
+5. Record the SDK version from assembly metadata, package information, version constants, changelog strings or file metadata.
+6. Use documentation for the detected product and version. Do not translate PUN RPC examples into Fusion or Quantum calls.
+
+## Photon architecture
+
+### Photon Realtime
+
+Photon Realtime is the base client/server layer used by PUN. It provides connection and authentication flows, matchmaking, lobbies, rooms, player actors, room/player properties and event transport.
+
+Realtime by itself does not provide Unity GameObject synchronization or a game-specific simulation. A Realtime application decides which data to send and how to apply received data.
+
+Important types include:
+
+- `Photon.Realtime.LoadBalancingClient`
+- `Photon.Realtime.Player`
+- `Photon.Realtime.Room`
+- `Photon.Realtime.RoomInfo`
+- `Photon.Realtime.RoomOptions`
+- `Photon.Realtime.RaiseEventOptions`
+- `Photon.Realtime.TypedLobby`
+- `Photon.Realtime.AppSettings`
+- `ExitGames.Client.Photon.PhotonPeer`
+- `ExitGames.Client.Photon.EventData`
+- `ExitGames.Client.Photon.OperationResponse`
+- `ExitGames.Client.Photon.Hashtable`
+- `ExitGames.Client.Photon.SendOptions`
+
+### Photon PUN 2
+
+PUN 2 adds Unity-specific game networking over Realtime:
+
+- `PhotonNetwork` - static facade for connection, room, player and networking operations.
+- `PhotonView` - network identity and routing point for a networked GameObject.
+- `[PunRPC]` - marks methods callable through a PhotonView RPC.
+- `IPunObservable` - interface used by components that serialize state through a PhotonView.
+- `PhotonStream` - reads and writes values in `OnPhotonSerializeView`.
+- `IPunPrefabPool` - custom prefab creation/reuse interface.
+- `PhotonNetwork.Instantiate` - creates a networked prefab instance.
+- `PhotonNetwork.RaiseEvent` - sends an application-defined event without a PhotonView target.
+- `MonoBehaviourPunCallbacks` - Unity callback base class for common PUN events.
+
+PUN 2 is in maintenance/LTS mode according to the official documentation. Existing PUN 2 games remain relevant, but new Photon projects may use Fusion or Quantum instead.
+
+### Photon Cloud and server roles
+
+For standard Photon Cloud PUN/Realtime usage, the cloud services handle connection, authentication, matchmaking, room membership, event relaying, cached events and custom properties.
+
+The Photon Cloud relay does not execute arbitrary game methods such as `TakeDamage`, `SpawnItem`, `OpenDoor` or `SetHealth`. Those methods run in the receiving Unity clients when the game receives an RPC or event and invokes its own code.
+
+The game can add additional backend services, Photon Server plugins, webhooks, a custom dedicated server or a separate authoritative service. Their existence must be confirmed from the game code, network traffic or deployment configuration. Do not infer a dedicated game server merely because a game uses Photon Cloud.
+
+### Authority model
+
+PUN is normally client-driven. Authority in PUN is a game architecture decision implemented by the game code, not a universal property supplied by Photon Cloud.
+
+| Term | Meaning | What it does not mean |
+|---|---|---|
+| Photon Cloud server | Routes and coordinates supported Photon operations for an application/room | It does not run arbitrary Unity gameplay methods |
+| Master Client | Current room client designated for coordination tasks | Not a dedicated server or an automatically trusted authority |
+| Owner | Player recorded as owner of a `PhotonView` | Not automatically the current controller in every disconnect state |
+| Controller | Player currently controlling a `PhotonView` | Not global authority over every room object |
+| `PhotonView.IsMine` | Local player is the current controller of that view | Not permission to modify every network object |
+| Game backend | Separate service implemented by the game or its operator | Not implied by the presence of Photon |
+
+A game may choose to let the Master Client validate actions and publish accepted state. That can be a useful coordination model, but the code still runs on a client. A modified client can alter its local logic, so a client-side Master Client is not equivalent to a trusted dedicated server.
+
+## PUN network connection lifecycle
+
+A typical PUN connection flow looks like this:
+
+1. Configure the application settings and AppId.
+2. Call `PhotonNetwork.ConnectUsingSettings()` or another supported connection method.
+3. Wait for `OnConnectedToMaster`.
+4. Optionally join a lobby using `PhotonNetwork.JoinLobby()`.
+5. Join or create a room using `JoinRandomRoom`, `JoinRoom` or `CreateRoom`.
+6. Wait for `OnJoinedRoom`.
+7. Read `PhotonNetwork.CurrentRoom`, `PhotonNetwork.LocalPlayer`, `PhotonNetwork.PlayerList` and the room state.
+8. Create or discover the network objects used by the game.
+9. Handle player, room, Master Client and disconnect callbacks.
+
+Example:
+
+```csharp
+using Photon.Pun;
+using Photon.Realtime;
+using UnityEngine;
+
+public class NetworkBootstrap : MonoBehaviourPunCallbacks
+{
+    private void Start()
+    {
+        PhotonNetwork.ConnectUsingSettings();
+    }
+
+    public override void OnConnectedToMaster()
+    {
+        PhotonNetwork.JoinLobby();
+    }
+
+    public override void OnJoinedLobby()
+    {
+        PhotonNetwork.JoinRandomRoom();
+    }
+
+    public override void OnJoinRandomFailed(short returnCode, string message)
+    {
+        PhotonNetwork.CreateRoom(null, new RoomOptions { MaxPlayers = 8 });
+    }
+
+    public override void OnJoinedRoom()
+    {
+        Debug.Log(PhotonNetwork.CurrentRoom.Name);
+    }
+}
+```
+
+This is a common flow, not a requirement. A game can join rooms directly, use matchmaking tickets from another backend, select a region first or connect through a custom manager.
+
+### Connection state
+
+Inspect `PhotonNetwork.NetworkClientState`, `PhotonNetwork.IsConnected`, `PhotonNetwork.IsConnectedAndReady`, `PhotonNetwork.InLobby`, `PhotonNetwork.InRoom` and `PhotonNetwork.OfflineMode` where available.
+
+The Realtime `LoadBalancingClient` has its own client state and callbacks. Do not call room operations while the client is in an incompatible connection state.
+
+### App ID and settings
+
+PUN commonly stores application settings in a `PhotonServerSettings` ScriptableObject. Inspect:
+
+- AppId for Realtime.
+- App version.
+- Fixed region or best-region settings.
+- Protocol and connection settings.
+- Lobby settings.
+- RPC list and RPC list hash.
+- Any custom authentication settings.
+
+App IDs are identifiers, not proof that a particular player is authenticated. Do not treat an AppId as a private credential.
+
+### Regions
+
+Photon applications are deployed to Photon Cloud regions. Region selection affects latency and which regional service a client joins.
+
+Inspect `AppSettings`, fixed-region fields, best-region selection, cached region settings and connection callbacks. Region availability and naming are deployment-dependent; do not hardcode a region list from an old game build.
+
+A client in one region generally cannot join a room hosted in another region as though they were the same room. Confirm the selected region and application before comparing room lists or diagnosing an empty lobby.
+
+## Rooms and matchmaking
+
+A room is the session boundary for PUN multiplayer messages and player membership.
+
+Important API and data:
+
+- `PhotonNetwork.CurrentRoom`
+- `PhotonNetwork.PlayerList`
+- `PhotonNetwork.PlayerListOthers`
+- `PhotonNetwork.LocalPlayer`
+- `PhotonNetwork.MasterClient`
+- `PhotonNetwork.CreateRoom`
+- `PhotonNetwork.JoinRoom`
+- `PhotonNetwork.JoinRandomRoom`
+- `PhotonNetwork.JoinOrCreateRoom`
+- `PhotonNetwork.LeaveRoom`
+- `PhotonNetwork.GetRoomList`
+- `PhotonNetwork.JoinLobby`
+- `PhotonNetwork.LeaveLobby`
+- `RoomOptions`
+- `RoomOptions.CustomRoomProperties`
+- `RoomOptions.CustomRoomPropertiesForLobby`
+- `RoomOptions.MaxPlayers`
+- `RoomOptions.IsVisible`
+- `RoomOptions.IsOpen`
+- `RoomOptions.CleanupCacheOnLeave`
+- `RoomOptions.PlayerTtl`
+- `RoomOptions.EmptyRoomTtl`
+
+The exact property casing in generated metadata can differ from C# documentation conventions. Inspect the target version.
+
+### Room lifecycle
+
+A room is created under an application and region. Players join it as actors. The room remains subject to Photon room lifetime and configuration rules. A room can be closed to new joins while existing players remain connected.
+
+A room is not the same thing as a Unity scene. Multiple clients in one room are expected to run compatible gameplay scenes and instantiate matching network objects.
+
+### Actor numbers and player identity
+
+Each room participant is represented by a `Player` actor with an `ActorNumber`. Actor numbers identify a player's room membership within the room context. They are not a permanent user identity and should not be treated as a stable account ID across rooms or sessions.
+
+`Player.UserId`, when available, is a separate identity value supplied through the authentication/configuration flow. Do not substitute `ActorNumber` for `UserId` or assume either value is globally trustworthy without examining how the game authenticates players.
+
+Inspect:
+
+- `Player.ActorNumber`
+- `Player.UserId`
+- `Player.NickName`
+- `Player.IsMasterClient`
+- `Player.IsInactive`
+- `PhotonNetwork.LocalPlayer`
+- `PhotonNetwork.MasterClient`
+
+### Matchmaking filters
+
+PUN/Realtime matchmaking can filter by room name, expected users, lobby, SQL lobby filters and custom room properties depending on the API and lobby type.
+
+Trace the actual parameters passed by the game. A room-code UI may send a room name to `JoinRoom`, query a custom backend first, or translate the code to a Photon room ID. Do not assume the visible room code is the actual Photon room name.
+
+## Player and room custom properties
+
+Custom properties store key/value state associated with a room or player. They are managed through Photon Realtime and are useful for lobby metadata and shared current state.
+
+Common APIs:
+
+- `Player.CustomProperties`
+- `Player.SetCustomProperties(Hashtable propertiesToSet, Hashtable expectedProperties = null)`
+- `Room.CustomProperties`
+- `Room.SetCustomProperties(Hashtable propertiesToSet, Hashtable expectedProperties = null)`
+- `OnRoomPropertiesUpdate(Hashtable propertiesThatChanged)`
+- `OnPlayerPropertiesUpdate(Player targetPlayer, Hashtable changedProps)`
+
+Example:
+
+```csharp
+using ExitGames.Client.Photon;
+using Photon.Pun;
+using Photon.Realtime;
+
+Hashtable update = new Hashtable
+{
+    { "round_state", 2 },
+    { "round_started", true }
+};
+
+PhotonNetwork.CurrentRoom.SetCustomProperties(update);
+```
+
+### Property behavior
+
+- Room properties belong to the room and are visible to its participants.
+- Player properties belong to a room actor.
+- Properties are key/value state, not method calls.
+- A property update does not automatically invoke a game-specific action unless the game reacts to the callback or reads the value.
+- Properties are useful for current state that a late joiner should see.
+- Property values must use supported Photon serialization types.
+- Lobby-visible room properties must be selected through the room options for the lobby where applicable.
+
+### Compare-and-swap (CAS)
+
+Realtime supports conditional property updates through expected properties. This is commonly called compare-and-swap (CAS).
+
+A CAS update changes values only when the current property state matches the expected values. It can reduce races when multiple clients attempt to update the same room property.
+
+Example:
+
+```csharp
+Hashtable expected = new Hashtable
+{
+    { "round_state", 1 }
+};
+
+Hashtable changes = new Hashtable
+{
+    { "round_state", 2 },
+    { "winner_actor", PhotonNetwork.LocalPlayer.ActorNumber }
+};
+
+PhotonNetwork.CurrentRoom.SetCustomProperties(changes, expected);
+```
+
+The caller must inspect the result and the relevant property callbacks. Do not treat a call to `SetCustomProperties` as proof that the compare succeeded.
+
+CAS is a conditional update facility, not a general transaction system and not a substitute for trusted game validation. Verify first-write behavior and expected-property requirements against the installed Realtime version.
+
+## RaiseEvent and custom events
+
+`PhotonNetwork.RaiseEvent` sends a custom event without a `PhotonView` target. A custom event is identified by a byte event code and contains a serialized payload.
+
+Typical call:
+
+```csharp
+using ExitGames.Client.Photon;
+using Photon.Realtime;
+using Photon.Pun;
+
+byte eventCode = 12;
+object[] content = new object[] { 42, true, "ready" };
+RaiseEventOptions options = new RaiseEventOptions
+{
+    Receivers = ReceiverGroup.All
+};
+
+PhotonNetwork.RaiseEvent(eventCode, content, options, SendOptions.SendReliable);
+```
+
+The receiver usually implements `IOnEventCallback` or subscribes to `PhotonNetwork.NetworkingClient.EventReceived`.
+
+```csharp
+using ExitGames.Client.Photon;
+using Photon.Pun;
+using Photon.Realtime;
+
+public class EventReceiver : MonoBehaviour, IOnEventCallback
+{
+    private void OnEnable()
+    {
+        PhotonNetwork.AddCallbackTarget(this);
+    }
+
+    private void OnDisable()
+    {
+        PhotonNetwork.RemoveCallbackTarget(this);
+    }
+
+    public void OnEvent(EventData photonEvent)
+    {
+        if (photonEvent.Code != 12)
+            return;
+
+        object[] content = (object[])photonEvent.CustomData;
+        int id = (int)content[0];
+        bool enabled = (bool)content[1];
+        string state = (string)content[2];
+        ProcessEvent(id, enabled, state);
+    }
+
+    private void ProcessEvent(int id, bool enabled, string state)
+    {
+    }
+}
+```
+
+### Event codes
+
+Custom event codes are bytes. PUN documentation describes the custom event-code range as `[0..199]`, with some codes reserved for built-in Photon events. Confirm the available range and reserved codes for the actual SDK/version rather than assuming every byte value is available.
+
+Event code `0` has special wildcard meaning in some event-cache filters and should be avoided when designing protocols that manipulate cached events.
+
+Never assume a game uses an event code found in another game's source. Find the code constant, enum, switch branch, registration or runtime handler in the target game.
+
+### Event receiver selection
+
+Common `ReceiverGroup` values include:
+
+- `ReceiverGroup.Others`
+- `ReceiverGroup.All`
+- `ReceiverGroup.MasterClient`
+
+The event can also be sent to a specific interest group through `RaiseEventOptions.InterestGroup`.
+
+A `RaiseEvent` call with `ReceiverGroup.Others` does not execute the receiver on the sender. A call to `ReceiverGroup.All` includes the local client through the event flow. Confirm exact semantics and overloads in the installed SDK.
+
+### Event caching
+
+`RaiseEventOptions.CachingOption` can control whether events are cached or removed from the room event cache. PUN uses the Realtime event cache for buffered RPCs and network instantiation events as well.
+
+Inspect:
+
+- `EventCaching`
+- `RaiseEventOptions.CachingOption`
+- `RaiseEventOptions.TargetActors`
+- `RaiseEventOptions.InterestGroup`
+- `PhotonNetwork.RaiseEvent`
+- `PhotonNetwork.RemoveBufferedRPCs`
+- `PhotonNetwork.RemoveRPCs`
+- `PhotonNetwork.RemoveAllBufferedMessages`
+- Realtime cache-removal operations
+
+The exact API surface differs between PUN and Realtime versions. Event caching is room-scoped state, not a permanent database.
+
+## Networked object instantiation
+
+Every PUN networked GameObject is identified through one or more `PhotonView` components. A local `GameObject.Instantiate` does not create the corresponding network object on other clients.
+
+### PhotonNetwork.Instantiate
+
+The normal PUN call is:
+
+```csharp
+GameObject item = PhotonNetwork.Instantiate(
+    "Network/Item",
+    position,
+    rotation,
+    0,
+    new object[] { 17, "blue" }
+);
+```
+
+The prefab identifier is normally a resource path/name resolved by the configured prefab pool. PUN sets up the PhotonView and records the instantiation event so other current and later room participants can create the corresponding object.
+
+The prefab must be available to clients using the same identifier and compatible network setup. A receiving client needs the prefab or an appropriate custom pool mapping.
+
+### DefaultPool and Resources paths
+
+PUN's default prefab pool loads prefabs from Unity `Resources` folders. The path passed to `PhotonNetwork.Instantiate` is relative to a `Resources` directory and does not include the `.prefab` file extension.
+
+Example Unity layout:
+
+```text
+Assets/
+  Resources/
+    Network/
+      Item.prefab
+      Player.prefab
+```
+
+The prefab identifier for `Item.prefab` is:
+
+```text
+Network/Item
+```
+
+Do not assume all games use `Resources`. A game can replace `PhotonNetwork.PrefabPool` with a custom `IPunPrefabPool` implementation, load from AssetBundles, use Addressables through a custom mapping or wrap the normal instantiate operation.
+
+### Custom prefab pools
+
+A custom pool implements `IPunPrefabPool` and normally provides:
+
+- `Instantiate(string prefabId, Vector3 position, Quaternion rotation)`
+- `Destroy(GameObject gameObject)`
+
+The pool's `Instantiate` method returns a valid disabled GameObject with a `PhotonView`. PUN enables and configures it as part of the network instantiate process.
+
+When objects are reused, Unity `Start()` may not be called again. Pooled components should handle lifecycle setup and cleanup through `OnEnable()` and `OnDisable()` where appropriate.
+
+Search for:
+
+- `IPunPrefabPool`
+- `PrefabPool`
+- `DefaultPool`
+- `PhotonNetwork.PrefabPool`
+- `Instantiate(string prefabId`
+- `Resources.Load`
+- `AssetBundle.LoadAsset`
+- `Addressables.LoadAssetAsync`
+- `OnPhotonInstantiate`
+
+### Instantiation data
+
+`PhotonNetwork.Instantiate` supports initial custom data through an `object[]` argument. PUN makes this data available through `PhotonView.InstantiationData` on the receiving object.
+
+A component can implement `IPunInstantiateMagicCallback` and receive `OnPhotonInstantiate(PhotonMessageInfo info)` when a network object is instantiated, subject to the installed PUN version and prefab setup.
+
+Use instantiation data for initial values that must exist when the object is created. Do not send a separate RPC for initialization unless the game requires a later action.
+
+### PhotonNetwork.InstantiateRoomObject
+
+`PhotonNetwork.InstantiateRoomObject` creates a room-owned network object rather than an actor-owned object. Room objects have no normal player owner. The Master Client controls room objects under PUN's ownership/control rules.
+
+Room objects are useful for objects whose lifetime is associated with the room rather than the creator. They are not equivalent to local Unity objects or ordinary player-owned instantiate results.
+
+### PhotonNetwork.Destroy
+
+Use `PhotonNetwork.Destroy` for supported PUN networked objects. It removes the cached instantiate event and related buffered RPCs for the object's PhotonView hierarchy, and sends the destroy operation to other clients.
+
+The object generally must have been created through a PUN network instantiation path. In an online room, the local client must own or control it as required. Room objects instantiated with `PhotonNetwork.InstantiateRoomObject` are destroyed by the Master Client under the documented rules.
+
+Calling `UnityEngine.Object.Destroy` directly on a networked object destroys only the local Unity object unless the game separately transmits the destruction. It can desynchronize clients.
+
+### Object lifetime
+
+By default, objects created by `PhotonNetwork.Instantiate` are associated with their creator. When the creator leaves, PUN's room cleanup behavior can remove their objects and cached data. `RoomOptions.CleanupCacheOnLeave`, `PlayerTtl` and room lifetime settings affect cleanup and rejoin behavior.
+
+Do not assume a network object persists forever or survives the creator leaving. Inspect room options and the exact instantiate path.
+
+## PhotonView ownership and controller
+
+PUN distinguishes the creator/instantiator, owner and controller of a networked object.
+
+- Creator/instantiator: actor that created the network object.
+- Owner: player associated with the object as its owner.
+- Controller: player currently controlling the object and its synchronized state.
+- Master Client: current room coordinator and fallback controller for ownerless or inactive-owner views under PUN rules.
+
+`PhotonView.IsMine` indicates whether the local player is the current controller of that particular view.
+
+### Owner versus controller
+
+The owner is normally the default controller. The controller can differ when the owner is inactive or when the object has no owner. For room objects, the Master Client acts as controller according to PUN's documented behavior.
+
+A soft-disconnected owner can temporarily lose control to the Master Client. If that owner rejoins while retained room state allows it, control can return to the owner.
+
+Do not assume that `Owner`, `Controller`, `CreatorActorNr`, `IsMine` and `IsMasterClient` mean the same thing.
+
+### Ownership transfer options
+
+PUN 2 defines ownership transfer policies through `PhotonView.OwnershipTransfer`:
+
+- `Fixed` - ownership does not transfer through the normal transfer request flow. This is the default policy for common player-owned views.
+- `Request` - another actor requests ownership; the current owner/controller decides whether to accept it.
+- `Takeover` - a player can take ownership according to the configured transfer policy.
+
+The ownership transfer option is not automatically synchronized as a runtime change. Configure it consistently before instantiating the network object and do not assume changing it locally updates other clients.
+
+### Ownership APIs and callbacks
+
+Inspect:
+
+- `PhotonView.RequestOwnership()`
+- `PhotonView.TransferOwnership(Player player)`
+- `PhotonView.TransferOwnership(int actorNumber)`
+- `IPunOwnershipCallbacks.OnOwnershipRequest`
+- `IPunOwnershipCallbacks.OnOwnershipTransfered`
+- `IPunOwnershipCallbacks.OnOwnershipTransferFailed`, if present in the installed version
+- `IPunOwnershipCallbacks.OnControllerChange`, if present in the installed version
+- `PhotonView.Owner`
+- `PhotonView.Controller`
+- `PhotonView.IsMine`
+- `PhotonNetwork.SetMasterClient`
+
+The current owner or controller handles a request and explicitly accepts it through the transfer operation when the game permits it. A request is not an automatic ownership grant.
+
+Resolve callback names and overloads against the target PUN assembly. Some callback interfaces and method names differ between versions.
+
+### Master Client changes
+
+The Master Client can change when a participant leaves or when the room state changes. PUN transfers its Master Client role to another actor according to room behavior.
+
+On Master Client change, the new Master Client becomes controller of ownerless/orphan views and views with inactive owners according to PUN rules. This does not transfer every active player's owned object to the Master Client.
+
+Inspect `OnMasterClientSwitched(Player newMasterClient)` and the relevant `PhotonView.Controller` values before assuming control changed.
+
+## Object synchronization and state
+
+PUN can synchronize selected components through `PhotonView.ObservedComponents` and the `IPunObservable.OnPhotonSerializeView` callback.
+
+A component that implements `IPunObservable` writes state when the stream is in write mode and reads it when the stream is in read mode.
+
+```csharp
+using Photon.Pun;
+using UnityEngine;
+
+public class NetworkState : MonoBehaviourPun, IPunObservable
+{
+    private Vector3 networkPosition;
+    private Quaternion networkRotation;
+
+    public void OnPhotonSerializeView(PhotonStream stream, PhotonMessageInfo info)
+    {
+        if (stream.IsWriting)
+        {
+            stream.SendNext(transform.position);
+            stream.SendNext(transform.rotation);
+        }
+        else
+        {
+            networkPosition = (Vector3)stream.ReceiveNext();
+            networkRotation = (Quaternion)stream.ReceiveNext();
+        }
+    }
+}
+```
+
+The `PhotonView` must observe the component for the callback to participate in serialization. Inspect both the serialized prefab/scene configuration and runtime `ObservedComponents` list.
+
+### PhotonStream
+
+Important members:
+
+- `PhotonStream.IsWriting`
+- `PhotonStream.IsReading`
+- `PhotonStream.SendNext(object data)`
+- `PhotonStream.ReceiveNext()`
+- `PhotonMessageInfo` supplied to the callback
+
+The write side is normally the current controller for that PhotonView. The read side receives the values and applies them to the local replica. Do not assume every client writes state for every view.
+
+### Synchronization modes
+
+PUN's `PhotonView` synchronization settings can include modes such as `Off`, `ReliableDeltaCompressed`, `Unreliable` and `UnreliableOnChange`, depending on the installed version.
+
+Inspect the exact enum and component settings. Do not assume that a view is synchronized merely because it has a `PhotonView`; it also needs observed components or another network update mechanism.
+
+### Serialization rate and update rate
+
+Inspect `PhotonNetwork.SerializationRate`, `PhotonNetwork.SendRate` and `PhotonNetwork.SendRateOnSerialize` where exposed by the target version.
+
+These rates influence outgoing update frequency and network traffic. A mod should not change global rates blindly: doing so can affect every networked object and cause extra traffic or timing issues.
+
+### Local interpolation
+
+A receiver may buffer and interpolate received state instead of applying every value immediately. A transform may be updated by `PhotonTransformView`, `PhotonRigidbodyView`, a custom observed component or an application-specific interpolation script.
+
+When a remote object's position does not change immediately, inspect the serialization component and its buffering/interpolation code before assuming the packet was not received.
+
+## Scene objects and scene synchronization
+
+A scene object can contain a `PhotonView` already serialized in the Unity scene. It is not necessarily created through `PhotonNetwork.Instantiate`.
+
+PUN can synchronize scene loading through:
+
+- `PhotonNetwork.AutomaticallySyncScene`
+- `PhotonNetwork.LoadLevel`
+- Master Client scene-load coordination
+- `PhotonNetwork.IsMessageQueueRunning`
+
+If scene loading is not coordinated, one client can process an RPC for a view that another client has not created yet. That is a common cause of missing RPCs.
+
+Do not replace a game's coordinated PUN scene load with a local `SceneManager.LoadScene` call unless the game's design explicitly uses local scene transitions.
+
+## Interest groups
+
+PUN uses interest groups to filter event, RPC and serialization traffic.
+
+- Group `0` is the default broadcast group. All clients in a room subscribe to it and cannot unsubscribe from it.
+- Groups `1` through `255` can be used as application-defined groups.
+- A client can subscribe/unsubscribe using `PhotonNetwork.SetInterestGroups`.
+- Sending groups can be filtered using `PhotonNetwork.SetSendingEnabled`.
+- `PhotonView.Group` controls the interest group for view-related traffic.
+- `RaiseEventOptions.InterestGroup` selects a group for a custom event.
+
+Only group `0` supports event caching in PUN's documented interest-group model. Do not assume buffered RPC or event caching works for nonzero groups.
+
+A local assignment to `PhotonView.Group` does not automatically update remote copies. The group configured when the network object is instantiated is relevant to the networked setup.
+
+Interest groups can be used for team channels, room sectors, spatial interest management and traffic reduction. Inspect group assignments on both sending and receiving clients.
+
+## Callbacks and event receivers
+
+PUN callback code is often the best map of a game's networking state machine.
+
+Common callback base class:
+
+- `MonoBehaviourPunCallbacks`
+
+Common callbacks to search for:
+
+- `OnConnected`
+- `OnConnectedToMaster`
+- `OnDisconnected`
+- `OnRegionListReceived`
+- `OnCustomAuthenticationResponse`
+- `OnCustomAuthenticationFailed`
+- `OnJoinedLobby`
+- `OnLeftLobby`
+- `OnRoomListUpdate`
+- `OnCreatedRoom`
+- `OnCreateRoomFailed`
+- `OnJoinedRoom`
+- `OnJoinRoomFailed`
+- `OnJoinRandomFailed`
+- `OnLeftRoom`
+- `OnPlayerEnteredRoom`
+- `OnPlayerLeftRoom`
+- `OnMasterClientSwitched`
+- `OnRoomPropertiesUpdate`
+- `OnPlayerPropertiesUpdate`
+- `OnFriendListUpdate`
+- `OnOwnershipRequest`
+- `OnOwnershipTransfered`
+
+Some callbacks belong to PUN callback base classes and others belong to separate interfaces. Resolve the declarations rather than assuming all names are overrides of one class.
+
+### Callback registration
+
+For interfaces such as `IOnEventCallback`, PUN callback targets are typically registered and removed through `PhotonNetwork.AddCallbackTarget` and `PhotonNetwork.RemoveCallbackTarget`.
+
+For low-level Realtime events, inspect `PhotonNetwork.NetworkingClient.EventReceived` and its subscription/unsubscription code.
+
+Always trace registration and removal. A callback method that is never registered may be dead code or may be called through another mechanism.
+
+### Built-in serialized data types
+
+Photon's binary protocol supports common primitive and collection types. The PUN 2 documentation also describes Unity-specific registrations used by the C# client.
+
+Common protocol types include:
+
+- `byte`
+- `bool`
+- `short`
+- `int`
+- `long`
+- `float`
+- `double`
+- `string`
+- `object[]`
+- `byte[]`
+- supported typed arrays
+- `Hashtable`
+- supported generic `Dictionary` forms
+
+PUN/Realtime C# additionally registers Unity-related types such as `Vector2`, `Vector3`, `Quaternion` and `Photon.Realtime.Player` in the documented implementation. Do not assume that `Transform`, `GameObject` or `PhotonView` can be serialized as full managed objects. A transform's position, rotation and scale are separate values; a PhotonView is normally referenced by its session-specific `ViewID`.
+
+The exact supported types and collection restrictions depend on the SDK language and version. Check the target serializer rather than inferring support from .NET type names.
+
+## Custom serialization types
+
+Photon serialization supports specific built-in types and registered custom types. Custom types normally register a byte type code with serialize/deserialize functions through the Photon protocol registration API.
+
+Search for:
+
+- `PhotonPeer.RegisterType`
+- `Protocol.Serialize`
+- `Protocol.Deserialize`
+- `RegisterPhotonClasses`
+- `CustomTypes`
+- custom type codes
+- serializer delegates
+- `SerializeMethod`
+- `DeserializeMethod`
+
+The sender and receiver must agree on the type code and binary representation. A custom type registration in one client is not automatically available in another client.
+
+When inspecting an unknown payload, do not cast the bytes to a guessed struct. Find the serializer and reconstruct field order, widths, string encoding, null markers and version assumptions.
+
+## Offline mode
+
+`PhotonNetwork.OfflineMode` allows PUN gameplay code to run without connecting to Photon Cloud. PUN provides local behavior for some networking operations, but Offline Mode is not a multiplayer room and does not replicate state to remote clients.
+
+Check `PhotonNetwork.OfflineMode`, `PhotonNetwork.InRoom`, `PhotonNetwork.IsConnected` and client state before concluding that a successful API call was transmitted to other players.
+
+A local test in Offline Mode cannot verify remote RPC execution, remote instantiate behavior, network ordering or room cache behavior.
+
+## Disconnects, rejoin and room cleanup
+
+Inspect:
+
+- `PhotonNetwork.Disconnect`
+- `PhotonNetwork.Reconnect`
+- `PhotonNetwork.ReconnectAndRejoin`
+- `PhotonNetwork.RejoinRoom`
+- `PhotonNetwork.LeaveRoom`
+- `PlayerTtl`
+- `EmptyRoomTtl`
+- `CleanupCacheOnLeave`
+- `Player.IsInactive`
+- `Player.HasRejoined`
+
+A soft disconnect and a full leave can have different effects on actor state, ownership and room caches. Do not assume that reconnecting always restores the same actor or the same object ownership.
+
+A client can be inactive in a room for a configured TTL and may be able to rejoin. During that period the Master Client can control views whose owner is inactive, according to PUN's ownership/controller rules.
+
+Room cache cleanup, creator departure and room expiration affect whether instantiated objects and cached events remain available.
+
+## Traffic, reliability and performance
+
+Photon messages have delivery and reliability settings. PUN APIs use send options and event options to select reliable/unreliable behavior and other routing details.
+
+Inspect:
+
+- `SendOptions.SendReliable`
+- `SendOptions.SendUnreliable`
+- `PhotonNetwork.SendRate`
+- `PhotonNetwork.SerializationRate`
+- `PhotonNetwork.SendRateOnSerialize`
+- `PhotonNetwork.NetworkStatisticsEnabled`
+- `PhotonNetwork.NetworkStatisticsToString`
+- `PhotonNetwork.GetPing`
+- `PhotonNetwork.ResentReliableCommands`
+- `PhotonNetwork.PacketLossByCrcCheck`
+- `PhotonNetwork.NetworkingClient.LoadBalancingPeer`
+
+Availability and exact names vary by SDK version. Confirm members from the installed API.
+
+Use reliable delivery for discrete state-changing operations that cannot be dropped. Use unreliable updates for frequent replaceable state such as movement when the game has an interpolation or correction strategy. Do not change reliability globally without understanding the game protocol.
+
+Repeatedly sending the same state through reliable RPCs can create unnecessary queues and latency. Prefer the game's intended serialization/property/event mechanism.
+
+## Security and anti-cheat limitations
+
+Standard Photon Cloud PUN is not a dedicated authoritative simulation server. A client normally runs its own Unity game code and sends messages to other participants through Photon services.
+
+Consequences:
+
+- A remote RPC handler executes on the receiving client, not on Photon Cloud.
+- `PhotonMessageInfo.Sender` identifies a network sender but does not validate game rules.
+- Room properties are shared state, not automatically trusted game decisions.
+- A Master Client is still a client process.
+- `PhotonView.IsMine` is a controller check, not an authorization service.
+- Reliable delivery does not mean the requested game action was accepted.
+- Obscuring event codes or method names is not server-side security.
+- Clients can modify their local assemblies, runtime state and outgoing request logic.
+
+A game may validate critical actions through an external backend, Photon Server plugin, webhooks or a custom server. Find concrete evidence before making claims about that layer.
+
+When documenting a feature, classify its authority:
+
+1. Local-only: changes only the current Unity process.
+2. Peer-replicated: a client sends an RPC/event/state update and other clients execute or apply it.
+3. Master-Client coordinated: a client designated as Master Client runs game coordination code.
+4. Backend-validated: a separate service validates or persists the operation.
+5. Dedicated-server authoritative: a trusted server owns the game simulation and decides state.
+
+Do not label levels 2 or 3 as dedicated-server authority.
+
+## Researching a game's Photon architecture from files and dumps
+
+Use this process before writing a networked feature or invoking an existing operation.
+
+### Phase 1: Identify the Unity runtime
+
+Determine whether the game uses:
+
+- Mono with managed game assemblies.
+- IL2CPP with native code and metadata.
+- A hybrid layout with some managed plugins and an IL2CPP game runtime.
+
+Useful indicators:
+
+- `GameAssembly.dll` and `global-metadata.dat` usually indicate Windows IL2CPP.
+- `libil2cpp.so` and `global-metadata.dat` usually indicate Android/Linux IL2CPP.
+- A large set of readable game DLLs under `*_Data/Managed` suggests Mono or retained managed assemblies.
+- BepInEx, MelonLoader or Il2CppInterop directories can contain generated interop assemblies and plugin dependencies.
+
+Do not decide the runtime from the Unity version alone.
+
+### Phase 2: Find Photon assemblies and dependencies
+
+Search these common locations and their platform equivalents:
+
+```text
+<Game>_Data/Managed/
+<Game>_Data/Plugins/
+<Game>_Data/Plugins/x86_64/
+BepInEx/core/
+BepInEx/plugins/
+BepInEx/interop/
+MelonLoader/Managed/
+MelonLoader/Mods/
+MelonLoader/UserLibs/
+MelonLoader/Il2CppAssemblies/
+```
+
+Common PUN/Realtime assembly names include:
+
+- `PhotonUnityNetworking.dll`
+- `PhotonRealtime.dll`
+- `Photon3Unity3D.dll`
+- `PhotonChat.dll`
+- `PhotonVoice.API.dll`
+- `PhotonVoice.PUN.dll`
+
+The exact set varies. A game may merge, strip, rename or embed dependencies. Namespace names do not prove the assembly file name.
+
+For Android/Quest APKs, inspect the APK and any split APK/OBB data. Common native files include:
+
+```text
+lib/arm64-v8a/libil2cpp.so
+assets/bin/Data/Managed/Metadata/global-metadata.dat
+assets/bin/Data/Managed/
+```
+
+Actual packaging differs between Unity versions and Android build configurations. Search extracted game data instead of assuming every file is in one location.
+
+### Phase 3: Confirm namespaces, classes and versions
+
+For PUN 2, search for:
+
+- `Photon.Pun.PhotonNetwork`
+- `Photon.Pun.PhotonView`
+- `Photon.Pun.PhotonServerSettings`
+- `Photon.Pun.MonoBehaviourPun`
+- `Photon.Pun.MonoBehaviourPunCallbacks`
+- `Photon.Pun.IPunObservable`
+- `Photon.Pun.PhotonStream`
+- `Photon.Pun.PunRPC`
+- `Photon.Realtime.Player`
+- `Photon.Realtime.Room`
+- `Photon.Realtime.RoomOptions`
+- `Photon.Realtime.LoadBalancingClient`
+- `Photon.Realtime.RaiseEventOptions`
+- `ExitGames.Client.Photon.PhotonPeer`
+- `ExitGames.Client.Photon.EventData`
+- `ExitGames.Client.Photon.Hashtable`
+
+Record the namespace, declaring assembly, base class, interfaces, fields, properties, method overloads, parameter types and return types.
+
+Search version constants, assembly attributes, file version metadata, product strings and SDK changelog strings. Do not infer a PUN version only from the namespace.
+
+### Phase 4: Understand the game's network manager
+
+Search the game assembly for classes and methods with names such as:
+
+- `NetworkManager`
+- `PhotonManager`
+- `RoomManager`
+- `MatchmakingManager`
+- `ConnectionManager`
+- `GameManager`
+- `PlayerManager`
+- `SessionManager`
+- `LobbyManager`
+- `NetworkPlayer`
+- `PlayerNetwork`
+- `NetworkBehaviour`
+- `PunBehaviour`
+
+Names are only search hints. Confirm actual references to Photon APIs.
+
+Trace the following path:
+
+1. Where the Photon client is configured.
+2. Which method starts the connection.
+3. How region and AppId are chosen.
+4. Which callbacks handle connection success and failure.
+5. How the game joins or creates a room.
+6. How player identities are mapped to Photon actors.
+7. How scene transitions are coordinated.
+8. How player prefabs and world objects are instantiated.
+9. How RPCs, events, properties and serialization update game state.
+10. How ownership and Master Client changes are handled.
+11. How disconnect, rejoin and cleanup are handled.
+
+### Phase 5: Find networked game features
+
+Search for both networking methods and feature-specific terms. Useful Photon-side methods include:
+
+- `PhotonView.RPC`
+- `PhotonNetwork.RaiseEvent`
+- `PhotonNetwork.Instantiate`
+- `PhotonNetwork.InstantiateRoomObject`
+- `PhotonNetwork.Destroy`
+- `PhotonNetwork.SetMasterClient`
+- `Player.SetCustomProperties`
+- `Room.SetCustomProperties`
+- `PhotonView.TransferOwnership`
+- `PhotonView.RequestOwnership`
+- `OnPhotonSerializeView`
+- `OnPhotonInstantiate`
+- `OnEvent`
+
+Feature terms include `Spawn`, `Destroy`, `Grab`, `Drop`, `Pickup`, `Throw`, `Use`, `Interact`, `Damage`, `Heal`, `Revive`, `Teleport`, `Door`, `Lever`, `Round`, `StartGame`, `EndGame`, `Score`, `Team`, `Equip`, `Inventory`, `Weapon`, `Vehicle` and `Projectile`.
+
+Find the network call and follow its arguments backward. Then follow the matching receiver forward to the state change. Record where the game performs validation and whether that validation is local, Master Client coordinated or external-backend validated.
+
+### Phase 6: Reconstruct the object map
+
+For every important network object, record:
+
+- Prefab identifier or scene object origin.
+- Prefab/resource/asset-bundle path.
+- Root GameObject and nested GameObjects.
+- `PhotonView` components and runtime `ViewID` values.
+- Creator, owner and current controller.
+- `OwnershipTransfer` setting.
+- Interest group.
+- Observed components.
+- RPC methods attached to the same GameObject as each view.
+- Instantiation data and `OnPhotonInstantiate` receiver.
+- Network destruction path.
+
+Do not assume two GameObjects with the same visible name represent the same network object. Use runtime view identity and object hierarchy.
+
+## IL2CPP and runtime investigation tools
+
+### Static analysis
+
+Use a decompiler or metadata tool appropriate to the target:
+
+- ILSpy, dnSpyEx or dotPeek for managed assemblies.
+- Il2CppDumper for matching IL2CPP binaries and metadata.
+- Cpp2IL for IL2CPP metadata reconstruction and generated C#-style output.
+- Il2CppInspector for class, method, field and native mapping analysis.
+- Ghidra or IDA for native call paths when managed metadata is insufficient.
+
+Use a tool version compatible with the Unity/IL2CPP metadata format. A parser error can be caused by a version mismatch rather than absence of Photon.
+
+### What dump.cs can and cannot tell you
+
+A generated `dump.cs` can provide class, field, method, parameter and sometimes address/signature information. It is not automatically a source-code decompilation or a complete call graph.
+
+It may not preserve:
+
+- Method bodies in readable form.
+- Custom attributes such as `[PunRPC]`.
+- Generic instantiations.
+- Inlined methods.
+- Runtime-generated wrappers.
+- Complete serializer behavior.
+- All native references or call sites.
+
+Use `dump.cs` as a map. Verify important methods through metadata, native disassembly, runtime reflection or controlled execution.
+
+### Native call sites and string references
+
+For IL2CPP builds, identify the native implementation or method pointer for methods of interest. Search cross-references to:
+
+- RPC method strings.
+- `PhotonView.RPC` wrapper calls.
+- `PhotonNetwork.RaiseEvent` calls.
+- Event code constants.
+- Prefab names and resource paths.
+- `PhotonNetwork.Instantiate` calls.
+- `PunRPC` custom attribute metadata.
+- `OnPhotonSerializeView` implementations.
+- `PhotonServerSettings` and RPC list data.
+
+A string reference may be unused, editor-only or associated with a different code path. Confirm it through cross-references and runtime behavior.
+
+### LuaBNM runtime reflection
+
+LuaBNM can inspect loaded IL2CPP assemblies at runtime. Use its actual APIs from `llms.txt` rather than assuming Unity editor APIs or ordinary C# reflection are directly available from Lua.
+
+Useful functions:
+
+- `list_assemblies()`
+- `list_classes(path, limit)`
+- `find_classes(text, path, limit)`
+- `find_methods(text, path, limit)`
+- `find_fields(text, path, limit)`
+- `find_properties(text, path, limit)`
+- `find_members(text, path, limit)`
+- `find_class(full_name, assembly_name)`
+- `has_class(full_name, assembly_name)`
+- `ref:dump()`
+- `ref:list_methods(filter, inherited)`
+- `ref:list_fields()`
+- `ref:list_properties()`
+- `ref:list_members()`
+- `ref:list_parents()`
+- `ref:list_interfaces()`
+- `ref:get_method(name, argc)`
+
+Start by listing assemblies and checking the PUN/Realtime classes. A class lookup that returns an invalid reference does not necessarily throw an error. Check `is_valid` or `has_class` before using it.
+
+```lua
+for _, assembly_info in ipairs(list_assemblies()) do
+    print(assembly_info.name)
+end
+
+local photon_network = find_class("Photon.Pun.PhotonNetwork")
+local photon_view = find_class("Photon.Pun.PhotonView")
+
+print(is_valid(photon_network), is_valid(photon_view))
+
+if is_valid(photon_view) then
+    print(photon_view:dump())
+end
+```
+
+Search exact classes and methods instead of dumping every type from every assembly. Large reflection results can be truncated; inspect the returned truncation flag and narrow the path.
+
+### Runtime network state
+
+Inspect live objects and state only after the room is initialized. Useful runtime values include:
+
+- `PhotonNetwork.InRoom`
+- `PhotonNetwork.IsConnected`
+- `PhotonNetwork.NetworkClientState`
+- `PhotonNetwork.CurrentRoom`
+- `PhotonNetwork.LocalPlayer`
+- `PhotonNetwork.PlayerList`
+- `PhotonNetwork.MasterClient`
+- `PhotonView.ViewID`
+- `PhotonView.IsMine`
+- `PhotonView.Owner`
+- `PhotonView.Controller`
+- `PhotonView.ObservedComponents`
+- `PhotonView.InstantiationData`
+
+Do not scan the entire Unity scene every frame. Cache objects and refresh them when scenes or room membership change. Revalidate Unity references before accessing members because destroyed objects can remain as stale references in a scripting environment.
+
+### Hooking network methods
+
+Use hooks to observe real call flow when static analysis does not show enough information. Start with trace-only hooks on a small number of confirmed methods.
+
+Useful hook targets include:
+
+- The game's method that calls `PhotonView.RPC`.
+- The game's method that calls `PhotonNetwork.RaiseEvent`.
+- The game's `OnEvent` implementation.
+- The relevant `[PunRPC]` handler.
+- The game's `OnPhotonSerializeView` implementation.
+- The game's `OnPhotonInstantiate` implementation.
+- The game manager's room/player callbacks.
+
+Log caller, arguments, current room, view ID, target, payload shape and method result where safely available. Do not hook every method named `Update` or every Photon method at once.
+
+For LuaBNM, hook selectors must match the actual overload. Inspect `ref:list_methods()` and `get_method()` output before installing a hook. Some IL2CPP methods may be inlined, stripped, generic, abstract or unavailable for native hooking. A hook that never fires is not proof that the method is never used.
+
+### Runtime event inspection
+
+For PUN custom events, inspect `PhotonNetwork.NetworkingClient.EventReceived` or registered `IOnEventCallback.OnEvent` implementations. Record:
+
+- `EventData.Code`
+- `EventData.Sender`
+- `EventData.CustomData`
+- event options and interest group where available
+- payload types, array layout and nested values
+- the handler branch selected by the event code
+- the game state changed by the receiver
+
+Do not treat every `EventData` as an application event. Photon uses internal event codes for room and networking operations. Separate PUN/Realtime internal events from game-defined custom events.
+
+## Common networking mistakes
+
+| Incorrect assumption | Correct interpretation |
+|---|---|
+| Photon Cloud runs a game's `[PunRPC]` method | PUN clients run the method locally after receiving the invocation |
+| Master Client is a dedicated server | Master Client is a room participant running client code |
+| `PhotonView.IsMine` means the local player owns the whole game | It means the local player is current controller of that view |
+| `GameObject.Instantiate` creates an object for everyone | It creates a local object; use the game's network instantiate path for replication |
+| Changing `transform.position` syncs automatically | It syncs only if a configured network component or game event transmits it |
+| Calling an RPC handler directly sends an RPC | A direct method call is local; `PhotonView.RPC` sends the network operation |
+| `RpcTarget.All` grants authority | It selects receivers; it does not authorize the action |
+| `PhotonMessageInfo.Sender` proves the action is legal | It identifies the sending actor; game rules still need validation |
+| `ActorNumber` is a permanent account ID | It identifies a room actor, not a global account |
+| A `PhotonView` means the object is fully synchronized | The view needs observed components, RPCs, events or other game-specific replication |
+| `PhotonNetwork.Destroy` and `Object.Destroy` are interchangeable | The former coordinates PUN network destruction; the latter is local Unity destruction |
+| A buffered RPC is permanent | It is cached room event data subject to room/cache lifetime rules |
+| Any object can be passed as an RPC argument | Values must be supported by Photon serialization or registered custom types |
+| A Photon package is always PUN | Photon Fusion, Quantum and Realtime use different APIs and models |
+
+## Practical feature classification
+
+When analyzing any requested game feature, classify the implementation before writing code.
+
+### Local-only feature
+
+Examples include changing a local camera, local visual effect, local UI, local material, local post-processing or a local-only component. These do not require Photon unless the game explicitly shares them.
+
+### Peer-replicated feature
+
+The game sends an RPC, event, property update, instantiate operation or serialized state to other clients. Identify the exact sender, payload, receiver and state application.
+
+### Master-Client coordinated feature
+
+The game sends a request or event to the Master Client, which runs local coordination code and publishes a result. Verify the Master Client check, transition behavior and what happens when the Master Client leaves.
+
+### Backend-validated feature
+
+A separate server or backend validates a request. Find the network request, endpoint, credential flow and server response. A Photon event that follows a backend response is not itself proof of backend validation.
+
+### Dedicated-server authoritative feature
+
+A trusted server runs or owns the simulation and clients submit input or commands. Confirm the actual server architecture and protocol. Do not infer this model from generic Photon usage.
+
+## Troubleshooting networking
+
+### Client is connected but not in a room
+
+Check `IsConnected`, `IsConnectedAndReady`, `InLobby`, `InRoom`, `NetworkClientState`, region, AppId and callback sequence. A successful connection to Master Server is not the same as joining a room.
+
+### Room list is empty
+
+Check the selected region, AppId, lobby name/type, room visibility, room openness, matchmaking filters and whether the game uses a backend to obtain room identifiers.
+
+### Local object appears but remote clients do not see it
+
+Check whether the code uses `GameObject.Instantiate` instead of `PhotonNetwork.Instantiate`, whether the prefab is registered/available on other clients, whether it has a `PhotonView`, and whether clients are subscribed to the correct interest group.
+
+### Remote object appears but does not update
+
+Check `ObservedComponents`, `IPunObservable`, `OnPhotonSerializeView`, controller ownership, synchronization mode, interest group and send/serialization rates. The object can be network-instantiated without having any continuous state synchronization configured.
+
+### RPC is not received
+
+Check the exact `PhotonView`, `ViewID`, target, receiving object's existence, component placement, RPC method registration, RPC list/hash, arguments, scene load order, interest group and message queue state.
+
+### Custom event is not received
+
+Check the event code, reserved code range, `ReceiverGroup`, `TargetActors`, interest group, callback registration, event cache settings, custom type registration and whether the current room/region matches the sender.
+
+### Ownership appears inconsistent
+
+Check owner versus controller, soft-disconnect state, Master Client changes, ownership transfer policy and callback execution. Do not infer control from creator identity alone.
+
+### Late joiner has missing objects or state
+
+Check cached instantiate events, buffered RPCs, room/player properties, `CleanupCacheOnLeave`, `PlayerTtl`, `EmptyRoomTtl`, custom snapshot logic and object group subscriptions.
+
+### Network behavior works in Offline Mode only
+
+Offline Mode does not verify server relay, remote client execution or shared room state. Test with separate clients in the same room and inspect both sides.
+
+## Network investigation checklist
+
+Before claiming that a feature is networked, record:
+
+- [ ] Photon product and exact SDK version.
+- [ ] Unity runtime type: Mono, IL2CPP or hybrid.
+- [ ] Photon assemblies and namespaces actually present.
+- [ ] AppId, app version and region configuration, if available.
+- [ ] Connection flow and callback sequence.
+- [ ] Room join/create flow and filters.
+- [ ] Player identity mapping and actor numbers.
+- [ ] Master Client behavior and handoff logic.
+- [ ] Room/player custom properties and CAS behavior.
+- [ ] Custom event codes, payloads, receivers and callbacks.
+- [ ] Networked prefab IDs and actual resource/pool mappings.
+- [ ] Root/nested PhotonViews and runtime ViewIDs.
+- [ ] Owner, controller and ownership transfer settings.
+- [ ] Observed components and serialization behavior.
+- [ ] RPC handlers, sender call sites and targets.
+- [ ] Event caching and late-join behavior.
+- [ ] Scene synchronization and message queue state.
+- [ ] Interest group send/receive configuration.
+- [ ] Disconnect, rejoin and room cleanup behavior.
+- [ ] Whether critical actions are client-side, Master-Client coordinated or backend validated.
+- [ ] Remote-side verification of the expected effect.
+
+## Sources
+
+- Photon PUN 2 introduction: https://doc.photonengine.com/pun/current/getting-started/pun-intro
+- PUN 2 setup and AppId: https://doc.photonengine.com/pun/current/getting-started/initial-setup
+- PUN 2 RPCs and RaiseEvent: https://doc.photonengine.com/pun/current/gameplay/rpcsandraiseevent
+- PUN 2 instantiation: https://doc.photonengine.com/pun/current/gameplay/instantiation
+- PUN 2 ownership and control: https://doc.photonengine.com/pun/current/gameplay/ownershipandcontrol
+- PUN 2 synchronization and state: https://doc.photonengine.com/pun/current/gameplay/synchronization-and-state
+- PUN 2 interest groups: https://doc.photonengine.com/pun/current/gameplay/interestgroups
+- PUN 2 cached events: https://doc.photonengine.com/pun/current/gameplay/cached-events
+- PUN 2 serialization and supported data types: https://doc.photonengine.com/pun/current/reference/serialization-in-photon
+- Photon Realtime introduction: https://doc.photonengine.com/realtime/v5/realtime-intro
+- Photon Realtime regions: https://doc.photonengine.com/realtime/v5/connection-and-authentication/regions
+- Photon Realtime API reference: https://doc-api.photonengine.com/en/dotnet/current/
+- Photon PUN API reference: https://doc-api.photonengine.com/en/pun/current/
+- LuaBNM documentation: https://silenterased.github.io/BNMExplorer/llms.txt
+
+Research date: 2026-12-05. This document focuses on PUN 2 and Photon Realtime. Photon currently labels PUN 2 as maintenance/LTS. API names, assemblies, enum members, callback interfaces, region lists, serialization support and room-cache behavior must be checked against the exact SDK version bundled with the target game. Fusion and Quantum require separate documentation and must not be treated as PUN variants.
