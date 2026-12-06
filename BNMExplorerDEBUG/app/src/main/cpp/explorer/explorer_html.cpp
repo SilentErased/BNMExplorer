@@ -2,7 +2,7 @@
 
 namespace {
 
-const char k_html_a[] = R"HTML(<!DOCTYPE html>
+    const char k_html_a[] = R"HTML(<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -295,6 +295,18 @@ select.inp{padding:0 4px;}
 .ws-zip-meta{font-size:10px;color:var(--fg-mut);}
 .ws-zip-btns{display:flex;gap:3px;}
 .ws-hint{padding:6px 8px;font-size:10px;color:var(--fg-mut);line-height:1.5;word-break:break-all;}
+.signal-stage{position:relative;display:flex;flex:1;min-height:0;align-items:center;justify-content:center;overflow:hidden;background:#000;outline:none;cursor:crosshair;}
+.signal-stage:fullscreen{width:100vw;height:100vh;background:#000;}
+.signal-stage canvas{display:block;width:100%;height:100%;object-fit:contain;background:#000;}
+.signal-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:#aaa;pointer-events:none;line-height:1.8;}
+.signal-hud{position:absolute;top:10px;left:10px;right:10px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px;background:rgba(12,12,12,.78);border:1px solid rgba(255,255,255,.14);z-index:3;}
+.signal-hud .signal-status{flex:1;min-width:120px;color:#bbb;font-family:var(--mono);font-size:10px;}
+.signal-crosshair{display:none;position:absolute;left:50%;top:50%;width:18px;height:18px;transform:translate(-50%,-50%);pointer-events:none;z-index:2;}
+.signal-crosshair:before,.signal-crosshair:after{content:"";position:absolute;background:rgba(255,255,255,.8);}
+.signal-crosshair:before{left:8px;top:0;width:2px;height:18px;}
+.signal-crosshair:after{left:0;top:8px;width:18px;height:2px;}
+.signal-stage.signal-locked .signal-crosshair{display:block;}
+.signal-stage.signal-locked{cursor:none;}
 .ws-dialog-msg{padding:10px 12px;line-height:1.5;color:var(--fg);}
 .ws-dialog-foot{display:flex;justify-content:flex-end;gap:5px;padding:8px 10px;border-top:1px solid var(--brd);}
 @media (max-width:860px){
@@ -356,7 +368,7 @@ select.inp{padding:0 4px;}
   <button class="btn btn-ic mobile-only" onclick="toggle_sidebar(true)"><svg class=i><use href=#i-menu></use></svg></button>
   <div class="brand"><svg class=i><use href=#i-box></use></svg><span>BNM Explorer</span><span class="badge">)HTML";
 
-const char k_html_b[] = R"HTML( asm</span></div>
+    const char k_html_b[] = R"HTML( asm</span></div>
   <span style="flex:1;"></span>
   <input type="text" class="srch" id="gSearch" placeholder="Search classes and members, Enter" onkeyup="do_search(event)">
   <label class="dump-advanced-toggle" title="Collect live field snapshots and generate method pseudocode; requires the Unity main thread"><input type="checkbox" id="dump-advanced"> Advanced Dump</label>
@@ -403,6 +415,7 @@ const char k_html_b[] = R"HTML( asm</span></div>
       <div class="tab" onclick="switch_tab('lua')" id="tab-lua"><svg class=i><use href=#i-terminal></use></svg> Console</div>
       <div class="tab" onclick="switch_tab('ftrack')" id="tab-ftrack"><svg class=i><use href=#i-snowflake></use></svg> Freeze</div>
       <div class="tab" onclick="switch_tab('mgr')" id="tab-mgr"><svg class=i><use href=#i-pause></use></svg> Manager</div>
+      <div class="tab" onclick="switch_tab('signal')" id="tab-signal">Signal</div>
     </div>
 
     <div id="boot-banner" style="display:none;background:var(--red);border-bottom:1px solid var(--red2);padding:6px 12px;align-items:center;gap:8px;color:#f0d6b8;font-weight:600;">
@@ -533,6 +546,8 @@ const char k_html_b[] = R"HTML( asm</span></div>
           <div class="ws-stabs">
             <div class="ws-stab active" id="ws-stab-files" onclick="ws_side_tab('files')">Workspace</div>
             <div class="ws-stab" id="ws-stab-zips" onclick="ws_side_tab('zips')">Device ZIPs</div>
+            <div class="ws-stab" id="ws-stab-autorun" onclick="ws_side_tab('autorun')">Autorun</div>
+            <div class="ws-stab" id="ws-stab-gfiles" onclick="ws_side_tab('gfiles')">Game</div>
           </div>
           <div class="ws-pane" id="ws-files-pane">
             <div class="ws-actions">
@@ -552,6 +567,27 @@ const char k_html_b[] = R"HTML( asm</span></div>
             </div>
             <div class="ws-tree" id="ws-zip-list"></div>
             <div class="ws-hint" id="ws-zip-path"></div>
+          </div>
+          <div class="ws-pane" id="ws-gfiles-pane" style="display:none;">
+            <div class="ws-actions">
+              <button class="ws-ibtn" title="Up" onclick="gf_up()"><svg class=i><use href=#i-refresh-cw></use></svg></button>
+              <input class="inp" id="gf-path" style="flex:1;min-width:0;font-family:var(--mono);font-size:10px;" onkeydown="if(event.key==='Enter')gf_load(this.value)">
+            </div>
+            <div class="ws-tree" id="gf-list" style="flex:1;"></div>
+            <pre id="gf-view" style="margin:0;background:var(--bg);border-top:1px solid var(--brd);padding:6px 8px;font-family:var(--mono);font-size:10px;white-space:pre-wrap;max-height:40%;overflow:auto;display:none;"></pre>
+          </div>
+          <div class="ws-pane" id="ws-autorun-pane" style="display:none;overflow-y:auto;">
+            <div class="ws-actions"><span class="grow">Run on every launch</span></div>
+            <div style="padding:8px;display:flex;flex-direction:column;gap:8px;">
+              <label style="display:flex;gap:6px;align-items:center;font-weight:600;"><input type="checkbox" id="ar-enabled" onchange="autorun_save()"> Autorun enabled</label>
+              <select class="inp" id="ar-file" onchange="autorun_save()"></select>
+              <div class="ws-hint" style="padding:0;" id="ar-full"></div>
+              <div class="badge" id="ar-state" style="align-self:flex-start;">?</div>
+              <button class="btn" onclick="autorun_use_open()"><svg class=i><use href=#i-file-plus></use></svg> Use open file</button>
+              <button class="btn btn-blu" onclick="autorun_run()"><svg class=i><use href=#i-play></use></svg> Run now</button>
+              <div class="ws-hint" style="padding:0;">The chosen file from the Workspace tab runs once the game has started. With Freeze armed it runs after Resume.</div>
+              <pre id="ar-output" style="margin:0;background:var(--bg);border:1px solid var(--brd);padding:6px 8px;font-family:var(--mono);font-size:11px;white-space:pre-wrap;max-height:160px;overflow:auto;">-</pre>
+            </div>
           </div>
         </div>
         <div class="ws-main">
@@ -579,7 +615,7 @@ const char k_html_b[] = R"HTML( asm</span></div>
           <button class="btn btn-grn" id="mgr-resume" onclick="mgr_resume()"><svg class=i><use href=#i-play></use></svg> Resume now</button>
         </div>
         <div style="color:var(--fg-dim);line-height:1.6;">
-          Freeze on next launch pauses the game inside the IL2CPP init hook, before any scene or game code runs. The web server keeps working, so you can install Lua hooks or run scripts, then resume. Auto Lua runs a workspace file at the same early point on every launch.
+          Freeze on next launch pauses the game inside the IL2CPP init hook, before any scene or game code runs. The web server keeps working, so you can install Lua hooks or run scripts, then resume. Auto Lua runs the workspace file chosen in Console > Autorun once the game has started.
         </div>
       </div>
       <div style="background:var(--bg2);padding:10px 12px;border:1px solid var(--brd);border-radius:var(--rad-md);display:flex;flex-direction:column;gap:8px;">
@@ -606,6 +642,25 @@ const char k_html_b[] = R"HTML( asm</span></div>
         </div>
         <div style="color:var(--fg-dim);font-size:10px;text-transform:uppercase;letter-spacing:.5px;">Last Auto Lua output</div>
         <pre id="mgr-output" style="margin:0;background:var(--bg);border:1px solid var(--brd);padding:6px 8px;color:var(--type);font-family:var(--mono);font-size:11px;white-space:pre-wrap;max-height:200px;overflow:auto;">-</pre>
+      </div>
+    </div>
+
+    <div class="panel" id="pnl-signal" style="padding:0;flex-direction:column;overflow:hidden;">
+      <div class="signal-stage" id="signal-stage" tabindex="0">
+        <canvas id="signal-canvas"></canvas>
+        <div class="signal-crosshair" id="signal-crosshair"></div>
+        <div class="signal-empty" id="signal-empty">Waiting for a Unity camera stream.<br>In Lua Console run <code>signal.cameras()</code>, select a camera, then call <code>signal.start_camera(960, 540, 30)</code>.</div>
+        <div class="signal-hud">
+          <span class="signal-status" id="signal-status">Signal idle</span>
+          <select class="inp" id="signal-mode" onchange="signal_set_mode(this.value)" style="width:155px;height:24px;">
+            <option value="locked">Centered mouse</option>
+            <option value="free">Free mouse</option>
+          </select>
+          <button class="btn" onclick="signal_copy_lua_example()">Copy Lua example</button>
+          <button class="btn" onclick="signal_request_pointer_lock()">Lock mouse</button>
+          <button class="btn" onclick="signal_request_fullscreen()">Fullscreen</button>
+          <button class="btn btn-red" onclick="signal_exit(true)">Exit</button>
+        </div>
       </div>
     </div>
 
@@ -729,6 +784,7 @@ let scene_roots=[];
 let selected_go_addr=null;
 let scene_inspect_generation=0;
 let scene_load_generation=0;
+let live_scene_revision=0;
 let selected_go_name="";
 let open_scene_nodes=new Set();
 let live_sync_active=false;
@@ -793,7 +849,9 @@ function open_ctrl_instance_picker(){
 async function load_scene(manual_reload){
   const requestId=++scene_load_generation;
   try{
-    const response=await fetch('/api/scene');
+    const response=await fetch('/api/scene'+(manual_reload?'?refresh=1':''));
+    const revision=Number(response.headers.get('X-Scene-Revision')||0);
+    if(revision)live_scene_revision=revision;
     const ls=await response.json();
     if(requestId!==scene_load_generation)return;
     if(!response.ok||!Array.isArray(ls)){
@@ -859,16 +917,21 @@ async function live_tick(){
   if(live_busy){live_schedule(live_interval_ms);return;}
   live_busy=true;
   try{
-    let list=await fetch('/api/scene').then(r=>r.json());
-    if(Array.isArray(list)){
-      let sig=scene_signature(list);
-      if(sig!==live_scene_sig){
-        live_scene_sig=sig;
-        full_scene_data=list;
-        let tw=document.getElementById('scene-tree');
-        let st=tw?tw.scrollTop:0;
-        filter_scene();
-        if(tw)tw.scrollTop=st;
+    const response=await fetch('/api/scene?since='+encodeURIComponent(live_scene_revision||0));
+    const revision=Number(response.headers.get('X-Scene-Revision')||0);
+    if(revision)live_scene_revision=revision;
+    if(response.status!==304&&response.ok){
+      let list=await response.json();
+      if(Array.isArray(list)){
+        let sig=scene_signature(list);
+        if(sig!==live_scene_sig){
+          live_scene_sig=sig;
+          full_scene_data=list;
+          let tw=document.getElementById('scene-tree');
+          let st=tw?tw.scrollTop:0;
+          filter_scene();
+          if(tw)tw.scrollTop=st;
+        }
       }
     }
     const inspected_addr=selected_go_addr;
@@ -1831,7 +1894,73 @@ function ws_side_tab(t){
   document.getElementById('ws-stab-zips').classList.toggle('active',t==='zips');
   document.getElementById('ws-files-pane').style.display=t==='files'?'flex':'none';
   document.getElementById('ws-zips-pane').style.display=t==='zips'?'flex':'none';
+  document.getElementById('ws-stab-autorun').classList.toggle('active',t==='autorun');
+  document.getElementById('ws-autorun-pane').style.display=t==='autorun'?'flex':'none';
+  document.getElementById('ws-stab-gfiles').classList.toggle('active',t==='gfiles');
+  document.getElementById('ws-gfiles-pane').style.display=t==='gfiles'?'flex':'none';
   if(t==='zips')ws_refresh_zips();
+  if(t==='autorun')autorun_refresh();
+  if(t==='gfiles'&&!document.getElementById('gf-path').value)gf_load('');
+}
+
+let gf_cur='';
+async function gf_load(path){
+  const d=await fetch('/api/fs/list?path='+encodeURIComponent(path||'')).then(r=>r.json()).catch(()=>null);
+  const list=document.getElementById('gf-list');
+  document.getElementById('gf-view').style.display='none';
+  if(!d||d.error){list.innerHTML='<div class="ws-hint">'+ws_esc(d?d.error:'request failed')+'</div>';return;}
+  gf_cur=d.path;
+  document.getElementById('gf-path').value=d.path;
+  list.innerHTML=d.items.map(it=>`<div class="ws-row" data-name="${ws_esc(it.name)}" data-dir="${it.dir?1:0}" onclick="gf_click(this)"><span>${it.dir?'[+] ':''}${ws_esc(it.name)}</span><span style="margin-left:auto;color:var(--fg-mut);">${it.dir?'':it.size}</span></div>`).join('')||'<div class="ws-hint">empty</div>';
+}
+function gf_up(){
+  const i=gf_cur.lastIndexOf('/');
+  if(i>0)gf_load(gf_cur.substring(0,i));
+}
+async function gf_click(el){
+  const full=gf_cur+'/'+el.dataset.name;
+  if(el.dataset.dir==='1'){gf_load(full);return;}
+  const d=await fetch('/api/fs/read?path='+encodeURIComponent(full)).then(r=>r.json()).catch(()=>null);
+  const v=document.getElementById('gf-view');
+  v.style.display='block';
+  if(!d||d.error)v.textContent='Error: '+(d?d.error:'request failed');
+  else if(d.binary)v.innerHTML='binary file, '+d.size+' bytes. <a href="/api/fs/raw?path='+encodeURIComponent(full)+'" style="color:var(--sel2);">download</a>';
+  else v.textContent=d.content+(d.truncated?'\n\n[truncated, '+d.size+' bytes total]':'');
+}
+
+let ar_cfg=null;
+async function autorun_refresh(){
+  const d=await fetch('/api/manager').then(r=>r.json()).catch(()=>null);
+  if(!d)return;
+  ar_cfg=d;
+  const sel=document.getElementById('ar-file');
+  const files=ws.entries.filter(e=>!e.dir&&e.lua).map(e=>e.path);
+  const cur=d.auto_lua_path||'main.lua';
+  if(!files.includes(cur))files.unshift(cur);
+  sel.innerHTML=files.map(f=>`<option value="${ws_esc(f)}"${f===cur?' selected':''}>${ws_esc(f)}</option>`).join('');
+  document.getElementById('ar-enabled').checked=!!d.auto_lua;
+  document.getElementById('ar-full').textContent=d.auto_lua_full_path||'';
+  const st=document.getElementById('ar-state');
+  st.textContent=d.auto_lua_exists?'file found':'file missing';
+  st.style.color=d.auto_lua_exists?'var(--str)':'var(--mth)';
+  document.getElementById('ar-output').textContent=(d.last_output&&d.last_output.length)?d.last_output:'-';
+}
+async function autorun_save(){
+  const body={auto_lua:document.getElementById('ar-enabled').checked,auto_lua_path:document.getElementById('ar-file').value||'main.lua'};
+  await fetch('/api/manager',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).catch(()=>{});
+  await autorun_refresh();
+}
+async function autorun_use_open(){
+  if(!ws.active||!/\.lua$/.test(ws.active))return;
+  document.getElementById('ar-enabled').checked=true;
+  const sel=document.getElementById('ar-file');
+  if(![...sel.options].some(o=>o.value===ws.active))sel.add(new Option(ws.active,ws.active));
+  sel.value=ws.active;
+  await autorun_save();
+}
+async function autorun_run(){
+  const d=await fetch('/api/manager/run_auto_lua',{method:'POST'}).then(r=>r.json()).catch(()=>null);
+  document.getElementById('ar-output').textContent=d&&d.output?d.output:(d&&d.error?'Error: '+d.error:'-');
 }
 
 async function ws_on_show(){
@@ -2723,17 +2852,459 @@ async function exec_method(asm,ns,cls,m_name,is_static,addr,idx){
   res.innerHTML=d.ok?`${esc(d.value)}${open_btn}`:`<span style="color:var(--mth)">${esc(d.error)}</span>`;
 }
 
+let signal_active=false;
+let signal_frame_loop_running=false;
+let signal_frame_id=0;
+let signal_mode='locked';
+let signal_input_batch=[];
+let signal_input_timer=null;
+let signal_pressed_keys=new Set();
+let signal_pressed_buttons=new Set();
+let signal_frames_count=0;
+let signal_fps_started=0;
+let signal_last_status=0;
+let signal_decoder=null;
+let signal_decoder_codec='';
+let signal_decoder_config=null;
+let signal_decoder_needs_keyframe=true;
+let signal_status_timer=null;
+
+function signal_queue_event(event){
+  if(!signal_active)return;
+  signal_input_batch.push(event);
+  if(signal_input_batch.length>=48)signal_flush_events();
+  else if(!signal_input_timer)signal_input_timer=setTimeout(signal_flush_events,16);
+}
+
+async function signal_flush_events(){
+  if(signal_input_timer){clearTimeout(signal_input_timer);signal_input_timer=null;}
+  if(!signal_input_batch.length)return;
+  const events=signal_input_batch.splice(0,128);
+  try{
+    await fetch('/api/signal/input',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({events}),keepalive:true});
+  }catch(e){}
+  if(signal_input_batch.length&&!signal_input_timer)signal_input_timer=setTimeout(signal_flush_events,16);
+}
+
+function signal_update_status(text){
+  const el=document.getElementById('signal-status');
+  if(el)el.textContent=text;
+}
+
+async function signal_status_refresh(){
+  try{
+    const response=await fetch('/api/signal/capture/status',{cache:'no-store'});
+    if(!response.ok)return;
+    const data=await response.json();
+    if(data.error){signal_update_status(data.error);return;}
+    if(!data.enabled){signal_update_status('Waiting for signal.start_camera(...) in Lua');return;}
+    if(!data.encoder_ready){signal_update_status('Starting Android MediaCodec H.264 encoder');return;}
+    if(!data.captured_frames){signal_update_status('Camera selected · waiting for Unity GLES render');return;}
+    const source=data.source_mode==='unity_camera_render_texture'?'Unity Camera':'Framebuffer';
+    signal_update_status(source+' · '+data.codec+' · '+data.width+'×'+data.height+' · '+data.fps_target+' fps target · '+data.captured_frames+' captured');
+  }catch(e){}
+}
+
+async function signal_configure_decoder(codec,width,height){
+  if(!('VideoDecoder' in window)||!('EncodedVideoChunk' in window))throw new Error('This browser does not support WebCodecs H.264 decoding');
+  if(signal_decoder&&signal_decoder_codec===codec)return;
+  if(signal_decoder){try{signal_decoder.close();}catch(e){}}
+  const config={codec,codedWidth:width,codedHeight:height,hardwareAcceleration:'prefer-hardware',optimizeForLatency:true,latencyMode:'realtime'};
+  let support=await VideoDecoder.isConfigSupported(config);
+  if(!support.supported){
+    delete config.hardwareAcceleration;
+    delete config.latencyMode;
+    support=await VideoDecoder.isConfigSupported(config);
+  }
+  if(!support.supported)throw new Error('The browser decoder does not support '+codec);
+  signal_decoder=new VideoDecoder({
+    output(frame){
+      try{
+        signal_last_h264_time=performance.now();
+        const canvas=document.getElementById('signal-canvas');
+        if(canvas){
+          const width=frame.displayWidth||frame.codedWidth;
+          const height=frame.displayHeight||frame.codedHeight;
+          if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
+          const context=canvas.getContext('2d',{alpha:false,desynchronized:true});
+          context.drawImage(frame,0,0,width,height);
+        }
+        signal_frames_count++;
+        const empty=document.getElementById('signal-empty');
+        if(empty)empty.style.display='none';
+        const now=performance.now();
+        if(!signal_fps_started)signal_fps_started=now;
+        if(now-signal_last_status>1000){
+          const fps=signal_frames_count*1000/Math.max(1,now-signal_fps_started);
+          signal_update_status(codec+' · '+fps.toFixed(1)+' fps · '+frame.displayWidth+'×'+frame.displayHeight);
+          signal_frames_count=0;
+          signal_fps_started=now;
+          signal_last_status=now;
+        }
+      }catch(e){}
+      frame.close();
+    },
+    error(error){signal_update_status('Video decoder: '+error.message);signal_decoder_needs_keyframe=true;}
+  });
+  signal_decoder_config=support.config||config;
+  signal_decoder.configure(signal_decoder_config);
+  signal_decoder_codec=codec;
+  signal_decoder_needs_keyframe=true;
+}
+
+function signal_read_u64(view,offset){
+  if(view.getBigUint64)return Number(view.getBigUint64(offset,true));
+  return view.getUint32(offset,true)+view.getUint32(offset+4,true)*4294967296;
+}
+
+async function signal_decode_packet(codec,width,height,pts,keyframe,discontinuity,data){
+  if(!signal_decoder||signal_decoder_codec!==codec)await signal_configure_decoder(codec,width,height);
+  if(discontinuity){
+    signal_decoder.reset();
+    signal_decoder.configure(signal_decoder_config);
+    signal_decoder_needs_keyframe=true;
+  }
+  if(keyframe)signal_decoder_needs_keyframe=false;
+  if(!signal_decoder_needs_keyframe&&signal_decoder.state==='configured'){
+    signal_decoder.decode(new EncodedVideoChunk({type:keyframe?'key':'delta',timestamp:pts,data}));
+  }
+}
+
+async function signal_video_loop(){
+  if(signal_frame_loop_running)return;
+  signal_frame_loop_running=true;
+  while(signal_active){
+    let reader=null;
+    try{
+      const response=await fetch('/api/signal/stream',{cache:'no-store'});
+      if(!response.ok||!response.body)throw new Error('Signal stream connection failed: HTTP '+response.status);
+      reader=response.body.getReader();
+      let buffer=new Uint8Array(0);
+      signal_update_status('Connected · receiving H.264 stream');
+      while(signal_active){
+        const result=await reader.read();
+        if(result.done)break;
+        if(!result.value||!result.value.length)continue;
+        const merged=new Uint8Array(buffer.length+result.value.length);
+        merged.set(buffer,0);
+        merged.set(result.value,buffer.length);
+        buffer=merged;
+        while(buffer.length>=40){
+          if(buffer[0]!==83||buffer[1]!==71||buffer[2]!==78||buffer[3]!==49||buffer[4]!==1)throw new Error('Invalid Signal stream packet');
+          const view=new DataView(buffer.buffer,buffer.byteOffset,buffer.byteLength);
+          const keyframe=buffer[5]===1;
+          const discontinuity=buffer[6]===1;
+          const codecLength=buffer[7];
+          const packetId=signal_read_u64(view,8);
+          const pts=signal_read_u64(view,16);
+          const width=view.getUint32(28,true);
+          const height=view.getUint32(32,true);
+          const dataLength=view.getUint32(36,true);
+          const packetLength=40+codecLength+dataLength;
+          if(codecLength===0||codecLength>128||dataLength>16*1024*1024)throw new Error('Invalid Signal frame dimensions');
+          if(buffer.length<packetLength)break;
+          const codec=new TextDecoder().decode(buffer.slice(40,40+codecLength));
+          const payload=buffer.slice(40+codecLength,packetLength);
+          buffer=buffer.slice(packetLength);
+          signal_frame_id=packetId;
+          await signal_decode_packet(codec,width,height,pts,keyframe,discontinuity,payload.buffer);
+        }
+      }
+    }catch(e){
+      if(signal_active)signal_update_status(e.message||'Signal stream error');
+    }finally{
+      if(reader){try{reader.releaseLock();}catch(e){}}
+    }
+    if(signal_active)await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  signal_frame_loop_running=false;
+}
+
+let signal_jpeg_loop_running=false;
+let signal_last_h264_time=0;
+
+function signal_ws_url(){
+  return 'ws://'+location.hostname+':'+(Number(location.port||80)+1)+'/api/signal/ws';
+}
+
+async function signal_ws_loop(){
+  let ever_open=false;
+  let frames=0;
+  let started=performance.now();
+  while(signal_active){
+    const outcome=await new Promise(resolve=>{
+      let socket=null;
+      try{socket=new WebSocket(signal_ws_url());}catch(e){resolve('fail');return;}
+      socket.binaryType='blob';
+      let pending=null;
+      let drawing=false;
+      let opened=false;
+      const watchdog=setInterval(()=>{
+        if(!signal_active||(!opened&&performance.now()-created>2500)){try{socket.close();}catch(e){}}
+      },300);
+      const created=performance.now();
+      const pump=async()=>{
+        if(drawing)return;
+        drawing=true;
+        while(pending){
+          const blob=pending;
+          pending=null;
+          try{
+            const bitmap=await createImageBitmap(blob);
+            const canvas=document.getElementById('signal-canvas');
+            if(canvas){
+              if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){canvas.width=bitmap.width;canvas.height=bitmap.height;}
+              canvas.getContext('2d',{alpha:false,desynchronized:true}).drawImage(bitmap,0,0);
+            }
+            const empty=document.getElementById('signal-empty');
+            if(empty)empty.style.display='none';
+            frames++;
+            const now=performance.now();
+            if(now-started>1000){
+              signal_update_status('JPEG WebSocket · '+(frames*1000/(now-started)).toFixed(1)+' fps · '+bitmap.width+'×'+bitmap.height);
+              frames=0;
+              started=now;
+            }
+            bitmap.close();
+          }catch(e){}
+        }
+        drawing=false;
+      };
+      socket.onopen=()=>{opened=true;ever_open=true;signal_update_status('Connected · JPEG over WebSocket');};
+      socket.onmessage=(event)=>{
+        if(performance.now()-signal_last_h264_time<=2000)return;
+        pending=event.data;
+        pump();
+      };
+      socket.onerror=()=>{};
+      socket.onclose=()=>{clearInterval(watchdog);resolve(opened?'closed':'fail');};
+    });
+    if(outcome==='fail'&&!ever_open)return false;
+    if(signal_active)await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  return true;
+}
+
+async function signal_jpeg_loop(){
+  if(signal_jpeg_loop_running)return;
+  signal_jpeg_loop_running=true;
+  if(await signal_ws_loop()){signal_jpeg_loop_running=false;return;}
+  let last_id=0;
+  let frames=0;
+  let started=performance.now();
+  while(signal_active){
+    try{
+      const response=await fetch('/api/signal/frame?after='+last_id,{cache:'no-store'});
+      if(response.status===200){
+        const id=Number(response.headers.get('X-Signal-Frame-Id')||0);
+        const blob=await response.blob();
+        if(id>0)last_id=id;
+        if(performance.now()-signal_last_h264_time>2000){
+          const bitmap=await createImageBitmap(blob);
+          const canvas=document.getElementById('signal-canvas');
+          if(canvas){
+            if(canvas.width!==bitmap.width||canvas.height!==bitmap.height){canvas.width=bitmap.width;canvas.height=bitmap.height;}
+            canvas.getContext('2d',{alpha:false,desynchronized:true}).drawImage(bitmap,0,0);
+          }
+          const empty=document.getElementById('signal-empty');
+          if(empty)empty.style.display='none';
+          frames++;
+          const now=performance.now();
+          if(now-started>1000){
+            signal_update_status('JPEG · '+(frames*1000/(now-started)).toFixed(1)+' fps · '+bitmap.width+'×'+bitmap.height);
+            frames=0;
+            started=now;
+          }
+          bitmap.close();
+        }
+      }else if(response.status!==204){
+        await new Promise(resolve=>setTimeout(resolve,500));
+      }
+    }catch(e){
+      await new Promise(resolve=>setTimeout(resolve,500));
+    }
+  }
+  signal_jpeg_loop_running=false;
+}
+
+async function signal_copy_lua_example(){
+  const code='local cameras = signal.cameras()\nfor i, camera in ipairs(cameras) do\n  print(i, camera.id, camera.name, camera.enabled, camera.active, camera.depth)\nend\n\nif cameras[1] then\n  signal.select_camera(cameras[1].id)\n  signal.start_camera(960, 540, 30)\nend';
+  try{await navigator.clipboard.writeText(code);signal_update_status('Lua camera example copied');}
+  catch(e){signal_update_status('Clipboard unavailable · use the Signal Lua API in docs');}
+}
+
+function signal_request_fullscreen(){
+  const stage=document.getElementById('signal-stage');
+  if(stage&&stage.requestFullscreen)stage.requestFullscreen({navigationUI:'hide'}).catch(()=>{});
+}
+
+function signal_request_pointer_lock(){
+  const stage=document.getElementById('signal-stage');
+  if(stage&&stage.requestPointerLock)stage.requestPointerLock();
+}
+
+function signal_set_mode(mode){
+  signal_mode=mode==='free'?'free':'locked';
+  const stage=document.getElementById('signal-stage');
+  if(stage){
+    stage.classList.toggle('signal-locked',signal_mode==='locked');
+    if(signal_mode==='locked'&&signal_active)signal_request_pointer_lock();
+    if(signal_mode==='free'&&document.pointerLockElement)document.exitPointerLock();
+  }
+}
+
+function signal_pointer_position(event){
+  const stage=document.getElementById('signal-stage');
+  const rect=stage.getBoundingClientRect();
+  if(document.pointerLockElement===stage)return{x:0.5,y:0.5};
+  return{x:Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)),y:Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height))};
+}
+
+function signal_keydown(event){
+  if(!signal_active)return;
+  if(event.code==='Escape'){
+    signal_exit(true);
+    return;
+  }
+  if(event.target&&event.target.closest&&event.target.closest('.signal-hud'))return;
+  event.preventDefault();
+  event.stopPropagation();
+  if(!signal_pressed_keys.has(event.code)){
+    signal_pressed_keys.add(event.code);
+    signal_queue_event({type:'key_down',key:event.code});
+  }
+}
+
+function signal_keyup(event){
+  if(!signal_active)return;
+  if(event.target&&event.target.closest&&event.target.closest('.signal-hud'))return;
+  event.preventDefault();
+  event.stopPropagation();
+  if(signal_pressed_keys.has(event.code)){
+    signal_pressed_keys.delete(event.code);
+    signal_queue_event({type:'key_up',key:event.code});
+  }
+}
+
+function signal_mousemove(event){
+  if(!signal_active||(event.target&&event.target.closest&&event.target.closest('.signal-hud')))return;
+  const pos=signal_pointer_position(event);
+  signal_queue_event({type:'mouse_move',x:pos.x,y:pos.y,dx:event.movementX||0,dy:event.movementY||0});
+}
+
+function signal_mousedown(event){
+  if(!signal_active||(event.target&&event.target.closest&&event.target.closest('.signal-hud')))return;
+  event.preventDefault();
+  signal_pressed_buttons.add(event.button);
+  const pos=signal_pointer_position(event);
+  signal_queue_event({type:'mouse_down',button:event.button,x:pos.x,y:pos.y});
+}
+
+function signal_mouseup(event){
+  if(!signal_active)return;
+  if(event.target&&event.target.closest&&event.target.closest('.signal-hud'))return;
+  event.preventDefault();
+  signal_pressed_buttons.delete(event.button);
+  const pos=signal_pointer_position(event);
+  signal_queue_event({type:'mouse_up',button:event.button,x:pos.x,y:pos.y});
+}
+
+function signal_wheel(event){
+  if(!signal_active||(event.target&&event.target.closest&&event.target.closest('.signal-hud')))return;
+  event.preventDefault();
+  signal_queue_event({type:'mouse_wheel',dy:event.deltaY});
+}
+
+function signal_contextmenu(event){
+  if(signal_active)event.preventDefault();
+}
+
+function signal_release_keys(){
+  for(const key of signal_pressed_keys)signal_input_batch.push({type:'key_up',key});
+  for(const button of signal_pressed_buttons)signal_input_batch.push({type:'mouse_up',button});
+  signal_pressed_keys.clear();
+  signal_pressed_buttons.clear();
+  if(signal_input_batch.length)signal_flush_events();
+}
+
+function signal_enter(){
+  if(signal_active)return;
+  signal_active=true;
+  signal_frame_id=0;
+  signal_frames_count=0;
+  signal_fps_started=0;
+  signal_last_status=0;
+  signal_decoder_needs_keyframe=true;
+  const stage=document.getElementById('signal-stage');
+  if(stage){
+    stage.classList.toggle('signal-locked',signal_mode==='locked');
+    if(!document.fullscreenElement&&stage.requestFullscreen)stage.requestFullscreen({navigationUI:'hide'}).catch(()=>{});
+    if(signal_mode==='locked'&&stage.requestPointerLock)stage.requestPointerLock();
+  }
+  signal_video_loop();
+  signal_jpeg_loop();
+  signal_status_refresh();
+  if(signal_status_timer)clearInterval(signal_status_timer);
+  signal_status_timer=setInterval(signal_status_refresh,1000);
+  signal_update_status('Waiting for signal.start_camera(...) in Lua');
+}
+
+function signal_exit(exit_fullscreen){
+  if(!signal_active&&!exit_fullscreen)return;
+  const was_active=signal_active;
+  signal_active=false;
+  signal_release_keys();
+  if(signal_input_timer){clearTimeout(signal_input_timer);signal_input_timer=null;}
+  if(signal_status_timer){clearInterval(signal_status_timer);signal_status_timer=null;}
+  if(document.pointerLockElement)document.exitPointerLock();
+  if(exit_fullscreen&&document.fullscreenElement){
+    document.exitFullscreen().catch(()=>{});
+  }
+  if(signal_decoder){try{signal_decoder.close();}catch(e){}signal_decoder=null;signal_decoder_codec='';signal_decoder_config=null;}
+  if(was_active)fetch('/api/signal/camera/stop',{method:'POST',keepalive:true}).catch(()=>{});
+  const empty=document.getElementById('signal-empty');
+  if(empty)empty.style.display='flex';
+  signal_update_status('Signal idle');
+}
+
+window.addEventListener('keydown',signal_keydown,true);
+window.addEventListener('keyup',signal_keyup,true);
+window.addEventListener('blur',signal_release_keys);
+document.addEventListener('pointerlockchange',()=>{
+  const stage=document.getElementById('signal-stage');
+  if(stage&&signal_active&&signal_mode==='locked'&&document.pointerLockElement!==stage)signal_update_status('Centered mode · click Lock mouse to recapture');
+});
+document.addEventListener('fullscreenchange',()=>{
+  const stage=document.getElementById('signal-stage');
+  if(signal_active&&!document.fullscreenElement)signal_exit(false);
+  if(signal_active&&document.fullscreenElement!==stage)signal_update_status('Signal active');
+});
+
 function switch_tab(id){
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
   document.getElementById(`tab-${id}`).classList.add('active');
   document.getElementById(`pnl-${id}`).classList.add('active');
+  if(id==='signal')signal_enter();
+  else if(signal_active)signal_exit(true);
   if(id==='loops')refresh_loops_ui();
   if(id==='calls')calls_on_show();
   if(id==='lua')ws_on_show();
   if(id==='ftrack')ftrack_on_show();
   if(id==='mgr')mgr_on_show();
 }
+
+const signal_stage=document.getElementById('signal-stage');
+if(signal_stage){
+  signal_stage.addEventListener('mousemove',signal_mousemove);
+  signal_stage.addEventListener('mousedown',signal_mousedown);
+  signal_stage.addEventListener('mouseup',signal_mouseup);
+  signal_stage.addEventListener('wheel',signal_wheel,{passive:false});
+  signal_stage.addEventListener('contextmenu',signal_contextmenu);
+  window.addEventListener('mouseup',event=>{if(signal_active&&!signal_stage.contains(event.target))signal_mouseup(event);},true);
+  signal_stage.addEventListener('click',()=>{signal_stage.focus({preventScroll:true});if(signal_active&&signal_mode==='locked'&&document.pointerLockElement!==signal_stage)signal_request_pointer_lock();});
+}
+
 
 function do_search(e){
   if(e.key!=='Enter')return;

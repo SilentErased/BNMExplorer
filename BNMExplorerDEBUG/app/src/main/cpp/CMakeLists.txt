@@ -7,8 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CMAKE_C_FLAGS_RELEASE "-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables")
 set(CMAKE_CXX_FLAGS_RELEASE "-Os -ffunction-sections -fdata-sections")
-set(CMAKE_C_FLAGS_DEBUG "-Os -g0 -ffunction-sections -fdata-sections")
-set(CMAKE_CXX_FLAGS_DEBUG "-Os -g0 -ffunction-sections -fdata-sections")
+set(CMAKE_C_FLAGS_DEBUG "-Os -gline-tables-only -fno-omit-frame-pointer -ffunction-sections -fdata-sections")
+set(CMAKE_CXX_FLAGS_DEBUG "-Os -gline-tables-only -fno-omit-frame-pointer -ffunction-sections -fdata-sections")
 add_link_options(-Wl,--gc-sections -Wl,--icf=all)
 
 option(BNM_DEFAULT_HTTPS "Enable HTTPS support in the embedded HTTP server by default" ON)
@@ -79,13 +79,15 @@ set_source_files_properties(${LUA_SOURCES} PROPERTIES COMPILE_FLAGS "-fexception
 add_library(${CMAKE_PROJECT_NAME} SHARED
         unity_dispatch.cpp
         explorer/explorer_html.cpp
-        explorer/lua_docs.cpp
         explorer/lua_audio.cpp
+        explorer/signal_capture.cpp
         Include/autodetect/unity_version.cpp
         Include/autodetect/il2cpp_runtime.cpp
         extern/audio/stb_vorbis.c
         ${LUA_SOURCES}
 )
+
+target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/BNMExplorer.map")
 
 set_source_files_properties(extern/audio/stb_vorbis.c PROPERTIES LANGUAGE C)
 
@@ -171,6 +173,9 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
         log
         dl
         z
+        EGL
+        GLESv3
+        mediandk
         dobby
 )
 

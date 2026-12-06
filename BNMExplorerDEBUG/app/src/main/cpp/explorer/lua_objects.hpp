@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <vector>
 #include <type_traits>
 #include "lua_values.hpp"
@@ -319,19 +320,112 @@ static const std::vector<MethodInfo*>& find_candidates(Il2CppClass* klass, const
         }
         if (ctor) break;
     }
+    std::stable_partition(out.begin(), out.end(), [](MethodInfo* mi) { return !mi->is_generic; });
     std::lock_guard<std::mutex> lk(cache_mtx);
     return cache.emplace(key, std::move(out)).first->second;
 }
 
-static MethodInfo* choose_overload(lua_State* L, const std::vector<MethodInfo*>& candidates, int first, int argc) {
-    for (int pass = 0; pass < 2; pass++) {
-        for (auto* mi : candidates) {
-            bool ok = true;
-            for (int i = 0; i < argc && ok; i++)
-                ok = lua_matches_kind(L, first + i, kind_from_type(bnm_method_parameter_type(mi, static_cast<uint32_t>(i))), pass == 0);
-            if (ok) return mi;
+static std::string sig_normalize_token(std::string token) {
+    static const char* aliases[][2] = {
+        {"int", "int32"}, {"uint", "uint32"}, {"long", "int64"}, {"ulong", "uint64"}, {"short", "int16"},
+        {"ushort", "uint16"}, {"uint8", "byte"}, {"int8", "sbyte"}, {"float", "single"}, {"bool", "boolean"}
+    };
+    std::string suffix;
+    size_t cut = token.find_first_of("[&*");
+    if (cut != std::string::npos) {
+        suffix = token.substr(cut);
+        token.resize(cut);
+    }
+    size_t dot = token.rfind('.');
+    if (dot != std::string::npos) token = token.substr(dot + 1);
+    for (auto& c : token) c = (char)tolower((unsigned char)c);
+    size_t tick = token.find('`');
+    if (tick != std::string::npos) token.resize(tick);
+    for (auto& a : aliases)
+        if (token == a[0]) return std::string(a[1]) + suffix;
+    return token + suffix;
+}
+
+static std::string sig_normalize(const std::string& text) {
+    std::string out;
+    std::string token;
+    int depth = 0;
+    auto flush = [&]() {
+        if (!token.empty() && depth == 0) out += sig_normalize_token(token);
+        token.clear();
+    };
+    for (char c : text) {
+        if (c == '<') { flush(); depth++; continue; }
+        if (c == '>') { flush(); if (depth > 0) depth--; continue; }
+        if (depth > 0 || c == ' ' || c == '(' || c == ')') { flush(); continue; }
+        token += c;
+    }
+    flush();
+    return out;
+}
+
+static std::vector<std::string> sig_split(const std::string& text) {
+    std::vector<std::string> out;
+    std::string current;
+    int depth = 0;
+    for (char c : text) {
+        if (c == '<') depth++;
+        else if (c == '>' && depth > 0) depth--;
+        if (c == ',' && depth == 0) {
+            out.push_back(sig_normalize(current));
+            current.clear();
+        } else {
+            current += c;
         }
     }
+    std::string last = sig_normalize(current);
+    if (!last.empty() || !out.empty()) out.push_back(last);
+    return out;
+}
+
+static bool method_matches_signature(const MethodInfo* mi, const std::vector<std::string>& wanted) {
+    if ((size_t)mi->parameters_count != wanted.size()) return false;
+    for (int i = 0; i < (int)mi->parameters_count; ++i)
+        if (sig_normalize(type_full_name(bnm_method_parameter_type(mi, static_cast<uint32_t>(i)))) != wanted[i]) return false;
+    return true;
+}
+
+static std::string method_signature_text(const MethodInfo* mi) {
+    std::string out = std::string(mi->is_generic ? "[generic] " : "") + "(";
+    for (int i = 0; i < (int)mi->parameters_count; ++i) {
+        if (i) out += ",";
+        out += type_full_name(bnm_method_parameter_type(mi, static_cast<uint32_t>(i)));
+    }
+    return out + ")";
+}
+
+static bool lua_matches_struct(lua_State* L, int idx, const Il2CppType* t, bool strict) {
+    int ty = lua_type(L, idx);
+    if (ty == LUA_TNIL) return !strict;
+    auto* r = (lua_ref*)test_udata(L, idx, mt_ref);
+    if (!r) return !strict && ty == LUA_TNUMBER;
+    if (!strict) return true;
+    Class c(t);
+    return c.IsValid() && r->klass == c.GetClass();
+}
+
+static MethodInfo* choose_overload(lua_State* L, const std::vector<MethodInfo*>& candidates, int first, int argc) {
+    for (int allow_generic = 0; allow_generic < 2; allow_generic++) {
+        for (int pass = 0; pass < 2; pass++) {
+            for (auto* mi : candidates) {
+                if (mi->is_generic && !allow_generic) continue;
+                bool ok = true;
+                for (int i = 0; i < argc && ok; i++) {
+                    const Il2CppType* pt = bnm_method_parameter_type(mi, static_cast<uint32_t>(i));
+                    if (arg_shape_of(pt) == arg_shape::inplace) ok = lua_matches_struct(L, first + i, pt, pass == 0);
+                    else ok = lua_matches_kind(L, first + i, kind_from_type(pt), pass == 0);
+                }
+                if (ok) return mi;
+            }
+        }
+    }
+    for (auto* mi : candidates)
+        if (!mi->is_generic) return mi;
     return candidates.empty() ? nullptr : candidates.front();
 }
 
@@ -436,6 +530,8 @@ static void format_exception(Il2CppException* exc, char* out, size_t n) {
 static int invoke_method_info(lua_State* L, MethodInfo* mi, Il2CppObject* inst, int first, int argc) {
     if (!method_metadata_readable(mi) || !mi->methodPointer || !address_plausible((uintptr_t)mi->methodPointer))
         return luaL_error(L, "method metadata or compiled pointer is invalid");
+    if (mi->is_generic)
+        return luaL_error(L, "generic method '%s' cannot be invoked: it is an open definition, pick a non-generic overload with get_method(name, \"type1,type2\")", mi->name);
     bool is_static = (mi->flags & 0x10) != 0;
     bool is_constructor = safe_cstring_equals(mi->name, ".ctor");
     if (!is_static && !inst) return luaL_error(L, "method '%s' needs an object instance", mi->name);
@@ -732,11 +828,26 @@ static int l_ref_get_method(lua_State* L) {
     int off = 0;
     lua_ref* r = closure_self(L, off);
     const char* name = luaL_checkstring(L, off + 1);
-    int argc = lua_gettop(L) >= off + 2 ? (int)luaL_checknumber(L, off + 2) : -1;
     MethodInfo* mi = nullptr;
-    if (r->klass) {
-        const auto& cand = find_candidates(r->klass, name, argc);
-        if (!cand.empty()) mi = cand.front();
+    if (lua_type(L, off + 2) == LUA_TSTRING) {
+        if (r->klass) {
+            const std::vector<std::string> wanted = sig_split(lua_tostring(L, off + 2));
+            const auto& cand = find_candidates(r->klass, name, (int)wanted.size());
+            for (int allow_generic = 0; allow_generic < 2 && !mi; allow_generic++)
+                for (auto* c : cand)
+                    if ((allow_generic || !c->is_generic) && method_matches_signature(c, wanted)) { mi = c; break; }
+            if (!mi) {
+                std::string list;
+                for (auto* c : find_candidates(r->klass, name, -1)) list += "\n  " + method_signature_text(c);
+                return luaL_error(L, "method '%s' with signature '%s' not found, available:%s", name, lua_tostring(L, off + 2), list.c_str());
+            }
+        }
+    } else {
+        int argc = lua_gettop(L) >= off + 2 ? (int)luaL_checknumber(L, off + 2) : -1;
+        if (r->klass) {
+            const auto& cand = find_candidates(r->klass, name, argc);
+            if (!cand.empty()) mi = cand.front();
+        }
     }
     push_method(L, mi, (Il2CppObject*)r->inst);
     return 1;

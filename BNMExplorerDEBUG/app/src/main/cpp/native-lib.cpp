@@ -47,13 +47,19 @@
 #include "explorer/html_page.hpp"
 #include "explorer/luabnm.hpp"
 #include "explorer/workspace_api.hpp"
+#include <sys/prctl.h>
 #include "explorer/manager.hpp"
-#include "explorer/lua_docs.hpp"
+#include "explorer/fs_access.hpp"
+#include "explorer/signal_capture.hpp"
+#include "explorer/signal_frame_store.hpp"
+#include "explorer/signal_ws_server.hpp"
 
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, "BNMExplorer", __VA_ARGS__)
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BNMExplorer", __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "BNMExplorer", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "BNMExplorer", __VA_ARGS__)
+
+extern "C" bool BNMExplorerIsLateInit() noexcept;
 
 namespace BNM_APP_NAMESPACE {
 
@@ -1392,11 +1398,18 @@ namespace BNM_APP_NAMESPACE {
     static std::mutex g_scene_cache_mutex;
     static std::string g_scene_cache;
     static double g_scene_cache_updated = 0.0;
+    static uint64_t g_scene_revision = 1;
 
     static void invalidate_scene_cache() {
         std::lock_guard<std::mutex> lock(g_scene_cache_mutex);
         g_scene_cache.clear();
         g_scene_cache_updated = 0.0;
+        ++g_scene_revision;
+    }
+
+    static uint64_t scene_cache_revision() {
+        std::lock_guard<std::mutex> lock(g_scene_cache_mutex);
+        return g_scene_revision;
     }
 
     static std::mutex g_scene_registry_mutex;
@@ -1424,11 +1437,11 @@ namespace BNM_APP_NAMESPACE {
         return scene_handle == 0 || (hide_flags & (4 | 16 | 32)) != 0;
     }
 
-    static std::string scene_json() {
+    static std::string scene_json(bool force_refresh = false) {
         attach_thread();
         {
             std::lock_guard<std::mutex> lock(g_scene_cache_mutex);
-            if (!g_scene_cache.empty() && now_seconds() - g_scene_cache_updated < 0.75) {
+            if (!force_refresh && !g_scene_cache.empty() && now_seconds() - g_scene_cache_updated < 8.0) {
                 LOGD("[Scene] Cache hit bytes=%zu age=%.3f", g_scene_cache.size(), now_seconds() - g_scene_cache_updated);
                 return g_scene_cache;
             }
@@ -1612,6 +1625,7 @@ namespace BNM_APP_NAMESPACE {
         scene_registry_publish(std::move(fresh_registry));
         {
             std::lock_guard<std::mutex> lock(g_scene_cache_mutex);
+            if (g_scene_cache != result) ++g_scene_revision;
             g_scene_cache = result;
             g_scene_cache_updated = now_seconds();
         }
@@ -2376,6 +2390,31 @@ namespace BNM_APP_NAMESPACE {
 #include "explorer/mcp.hpp"
 #undef BNM_APP_NAMESPACE_OPEN
 
+    static std::mutex& g_signal_frame_mutex = signal_frames::mtx;
+    static std::condition_variable& g_signal_frame_cv = signal_frames::cv;
+    static std::vector<uint8_t>& g_signal_frame_data = signal_frames::data;
+    static std::string& g_signal_frame_content_type = signal_frames::content_type;
+    static uint64_t& g_signal_frame_id = signal_frames::id;
+    static double& g_signal_frame_updated = signal_frames::updated;
+    static constexpr size_t g_signal_frame_limit = signal_frames::limit;
+
+    static std::string signal_status_json() {
+        std::lock_guard<std::mutex> lock(g_signal_frame_mutex);
+        double age_ms = g_signal_frame_updated > 0.0 ? std::max(0.0, (now_seconds() - g_signal_frame_updated) * 1000.0) : -1.0;
+        size_t pending = 0;
+        {
+            std::lock_guard<std::mutex> input_lock(g_signal_input_mutex);
+            pending = g_signal_input_queue.size();
+        }
+        std::ostringstream out;
+        out << "{\"frame_id\":" << g_signal_frame_id
+            << ",\"frame_bytes\":" << g_signal_frame_data.size()
+            << ",\"frame_age_ms\":" << age_ms
+            << ",\"input_pending\":" << pending
+            << ",\"frame_ready\":" << (!g_signal_frame_data.empty() ? "true" : "false") << "}";
+        return out.str();
+    }
+
     static void start_server() {
         httplib::Server svr;
 
@@ -2387,7 +2426,223 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Get("/llms.txt",[](const httplib::Request&, httplib::Response& res) {
-            res.set_content(get_llms_txt(), "text/plain; charset=utf-8");
+            res.status = 302;
+            res.set_header("Location", "https://silenterased.github.io/BNMExplorer/llms.txt");
+            res.set_content("LuaBNM documentation moved to https://silenterased.github.io/BNMExplorer/llms.txt\n", "text/plain; charset=utf-8");
+        });
+
+        svr.Get("/api/signal/status",[](const httplib::Request&, httplib::Response& res) {
+            res.set_header("Cache-Control", "no-store");
+            res.set_content(signal_status_json(), "application/json");
+        });
+
+        svr.Get("/api/signal/capture/status",[](const httplib::Request&, httplib::Response& res) {
+            res.set_header("Cache-Control", "no-store");
+            res.set_content(signal_capture::status_json(), "application/json");
+        });
+
+        svr.Post("/api/signal/capture/start",[](const httplib::Request& req, httplib::Response& res) {
+            auto payload = nlohmann::json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
+            if (payload.is_discarded() || !payload.is_object()) {
+                res.status = 400;
+                res.set_content("{\"ok\":false,\"error\":\"invalid JSON object\"}", "application/json");
+                return;
+            }
+            int width = payload.value("width", 1280);
+            int height = payload.value("height", 720);
+            int fps = payload.value("fps", 60);
+            int bitrate = payload.value("bitrate", 8000000);
+            std::string error;
+            if (!signal_capture::start(width, height, fps, bitrate, error)) {
+                res.status = 503;
+                res.set_content("{\"ok\":false,\"error\":\"" + js_esc(error) + "\"}", "application/json");
+                return;
+            }
+            res.set_header("Cache-Control", "no-store");
+            res.set_content("{\"ok\":true,\"pending\":true}", "application/json");
+        });
+
+        svr.Post("/api/signal/capture/stop",[](const httplib::Request&, httplib::Response& res) {
+            std::string result;
+            if (!mt_call_string([]() {
+                signal_camera_stop_native();
+                return std::string("{\"ok\":true}");
+            }, result, 4000)) {
+                res.status = 503;
+                res.set_content("{\"ok\":false,\"error\":\"" + js_esc(result) + "\"}", "application/json");
+                return;
+            }
+            res.set_header("Cache-Control", "no-store");
+            res.set_content(result, "application/json");
+        });
+
+        svr.Post("/api/signal/camera/stop",[](const httplib::Request&, httplib::Response& res) {
+            std::string result;
+            if (!mt_call_string([]() {
+                signal_camera_stop_native();
+                return std::string("{\"ok\":true}");
+            }, result, 4000)) {
+                res.status = 503;
+                res.set_content("{\"ok\":false,\"error\":\"" + js_esc(result) + "\"}", "application/json");
+                return;
+            }
+            res.set_header("Cache-Control", "no-store");
+            res.set_content(result, "application/json");
+        });
+
+        svr.Get("/api/signal/stream",[](const httplib::Request&, httplib::Response& res) {
+            res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
+            res.set_header("X-Signal-Stream-Protocol", "SGN1");
+            res.set_chunked_content_provider("application/octet-stream", [after = uint64_t{0}](size_t, httplib::DataSink& sink) mutable {
+                if (!sink.is_writable()) return false;
+                signal_capture::encoded_packet packet;
+                if (!signal_capture::wait_next(after, packet, 1000)) {
+                    if (!signal_capture::enabled()) {
+                        sink.done();
+                        return true;
+                    }
+                    return true;
+                }
+                after = packet.id;
+                std::string frame;
+                const size_t codec_size = std::min(packet.codec.size(), static_cast<size_t>(255));
+                frame.reserve(40 + codec_size + packet.data.size());
+                frame.append("SGN1", 4);
+                frame.push_back(1);
+                frame.push_back(packet.keyframe ? 1 : 0);
+                frame.push_back(packet.discontinuity ? 1 : 0);
+                frame.push_back(static_cast<char>(codec_size));
+                auto append_u32 = [&](uint32_t value) {
+                    for (int i = 0; i < 4; ++i) frame.push_back(static_cast<char>((value >> (i * 8)) & 0xFF));
+                };
+                auto append_u64 = [&](uint64_t value) {
+                    for (int i = 0; i < 8; ++i) frame.push_back(static_cast<char>((value >> (i * 8)) & 0xFF));
+                };
+                append_u64(packet.id);
+                append_u64(static_cast<uint64_t>(packet.pts_us));
+                append_u32(packet.flags);
+                append_u32(static_cast<uint32_t>(packet.width));
+                append_u32(static_cast<uint32_t>(packet.height));
+                append_u32(static_cast<uint32_t>(packet.data.size()));
+                frame.append(packet.codec.data(), codec_size);
+                frame.append(reinterpret_cast<const char*>(packet.data.data()), packet.data.size());
+                return sink.write(frame.data(), frame.size());
+            });
+        });
+
+        svr.Get("/api/signal/video",[](const httplib::Request& req, httplib::Response& res) {
+            uint64_t after = req.has_param("after") ? strtoull(req.get_param_value("after").c_str(), nullptr, 10) : 0;
+            signal_capture::encoded_packet packet;
+            if (!signal_capture::wait_next(after, packet, 1000)) {
+                res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
+                res.status = 204;
+                return;
+            }
+            res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
+            res.set_header("X-Signal-Video-Id", std::to_string(packet.id));
+            res.set_header("X-Signal-Video-PTS", std::to_string(packet.pts_us));
+            res.set_header("X-Signal-Video-Flags", std::to_string(packet.flags));
+            res.set_header("X-Signal-Video-Keyframe", packet.keyframe ? "1" : "0");
+            res.set_header("X-Signal-Video-Discontinuity", packet.discontinuity ? "1" : "0");
+            res.set_header("X-Signal-Codec", packet.codec);
+            res.set_header("X-Signal-Width", std::to_string(packet.width));
+            res.set_header("X-Signal-Height", std::to_string(packet.height));
+            res.set_content(reinterpret_cast<const char*>(packet.data.data()), packet.data.size(), "application/octet-stream");
+        });
+
+        svr.Post("/api/signal/frame",[](const httplib::Request& req, httplib::Response& res) {
+            if (req.body.empty() || req.body.size() > g_signal_frame_limit) {
+                res.status = req.body.empty() ? 400 : 413;
+                res.set_content("{\"ok\":false,\"error\":\"frame must be between 1 byte and 8 MiB\"}", "application/json");
+                return;
+            }
+            std::string content_type = req.get_header_value("Content-Type", "image/jpeg");
+            if (content_type != "image/jpeg" && content_type != "image/png") {
+                res.status = 415;
+                res.set_content("{\"ok\":false,\"error\":\"only image/jpeg and image/png frames are supported\"}", "application/json");
+                return;
+            }
+            uint64_t frame_id = 0;
+            {
+                std::lock_guard<std::mutex> lock(g_signal_frame_mutex);
+                g_signal_frame_data.assign(req.body.begin(), req.body.end());
+                g_signal_frame_content_type = content_type;
+                g_signal_frame_updated = now_seconds();
+                frame_id = ++g_signal_frame_id;
+            }
+            g_signal_frame_cv.notify_all();
+            res.set_header("Cache-Control", "no-store");
+            res.set_content("{\"ok\":true,\"frame_id\":" + std::to_string(frame_id) + "}", "application/json");
+        });
+
+        svr.Get("/api/signal/frame",[](const httplib::Request& req, httplib::Response& res) {
+            uint64_t after = req.has_param("after") ? strtoull(req.get_param_value("after").c_str(), nullptr, 10) : 0;
+            std::vector<uint8_t> frame;
+            std::string content_type;
+            uint64_t frame_id = 0;
+            {
+                std::unique_lock<std::mutex> lock(g_signal_frame_mutex);
+                if (g_signal_frame_data.empty() || g_signal_frame_id <= after)
+                    g_signal_frame_cv.wait_for(lock, std::chrono::milliseconds(900), [&]() {
+                        return !g_signal_frame_data.empty() && g_signal_frame_id > after;
+                    });
+                if (!g_signal_frame_data.empty() && g_signal_frame_id > after) {
+                    frame = g_signal_frame_data;
+                    content_type = g_signal_frame_content_type;
+                    frame_id = g_signal_frame_id;
+                }
+            }
+            res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
+            res.set_header("Pragma", "no-cache");
+            if (frame.empty()) {
+                res.status = 204;
+                return;
+            }
+            res.set_header("X-Signal-Frame-Id", std::to_string(frame_id));
+            res.set_content(reinterpret_cast<const char*>(frame.data()), frame.size(), content_type);
+        });
+
+        svr.Post("/api/signal/input",[](const httplib::Request& req, httplib::Response& res) {
+            auto payload = nlohmann::json::parse(req.body, nullptr, false);
+            if (payload.is_discarded()) {
+                res.status = 400;
+                res.set_content("{\"ok\":false,\"error\":\"invalid JSON\"}", "application/json");
+                return;
+            }
+            nlohmann::json events = payload.is_array() ? payload : payload.value("events", nlohmann::json::array());
+            if (!events.is_array()) {
+                res.status = 400;
+                res.set_content("{\"ok\":false,\"error\":\"events must be an array\"}", "application/json");
+                return;
+            }
+            size_t accepted = 0;
+            for (const auto& item : events) {
+                if (!item.is_object() || accepted >= 128) continue;
+                auto type_it = item.find("type");
+                if (type_it == item.end() || !type_it->is_string()) continue;
+                signal_input_event event;
+                event.type = type_it->get<std::string>();
+                static const std::unordered_set<std::string> valid_types = {
+                    "key_down", "key_up", "mouse_move", "mouse_down", "mouse_up", "mouse_wheel"
+                };
+                if (valid_types.find(event.type) == valid_types.end()) continue;
+                auto key_it = item.find("key");
+                if (key_it != item.end() && key_it->is_string()) event.key = key_it->get<std::string>();
+                if (event.key.size() > 64) continue;
+                auto read_number = [&item](const char* name, double fallback) {
+                    auto value = item.find(name);
+                    return value != item.end() && value->is_number() ? value->get<double>() : fallback;
+                };
+                event.button = (int)read_number("button", -1.0);
+                event.x = read_number("x", 0.0);
+                event.y = read_number("y", 0.0);
+                event.dx = read_number("dx", 0.0);
+                event.dy = read_number("dy", 0.0);
+                event.timestamp = now_seconds();
+                signal_queue_input(std::move(event));
+                ++accepted;
+            }
+            res.set_content("{\"ok\":true,\"accepted\":" + std::to_string(accepted) + "}", "application/json");
         });
 
         svr.Get("/api/assemblies",[](const httplib::Request&, httplib::Response& res) {
@@ -2450,17 +2705,28 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Get("/api/scene",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/scene",[](const httplib::Request& req, httplib::Response& res) {
             if (!mt_on_main_thread() && !mt_install()) {
                 res.status = 503;
                 res.set_content("{\"error\":\"" + js_esc(mt_last_error()) + "\"}", "application/json");
                 return;
             }
+            bool force_refresh = req.has_param("refresh") && req.get_param_value("refresh") == "1";
             std::string out;
-            if (!mt_call_string([]() { return scene_json(); }, out, 10000)) {
+            if (!mt_call_string([force_refresh]() { return scene_json(force_refresh); }, out, 10000)) {
                 res.status = 504;
                 res.set_content("{\"error\":\"" + js_esc(out.empty() ? "main-thread scene enumeration failed" : out) + "\"}", "application/json");
                 return;
+            }
+            uint64_t revision = scene_cache_revision();
+            res.set_header("X-Scene-Revision", std::to_string(revision));
+            res.set_header("Cache-Control", "no-store");
+            if (req.has_param("since")) {
+                uint64_t since = strtoull(req.get_param_value("since").c_str(), nullptr, 10);
+                if (since == revision) {
+                    res.status = 304;
+                    return;
+                }
             }
             res.set_content(out, "application/json");
         });
@@ -3000,6 +3266,8 @@ namespace BNM_APP_NAMESPACE {
                 if (ctor.IsValid()) {
                     Il2CppObject* new_go = go_cls.CreateNewObjectParameters(CreateMonoString(name.c_str()));
                     if (new_go) {
+                        invalidate_scene_cache();
+                        scene_registry_invalidate();
                         j << "{\"ok\":true,\"addr\":\"" << std::hex << (uintptr_t)new_go << "\"}";
                         res.set_content(j.str(), "application/json");
                         return;
@@ -3398,7 +3666,10 @@ namespace BNM_APP_NAMESPACE {
         register_search_routes(svr);
         register_workspace_routes(svr);
         register_manager_routes(svr);
+        register_fs_routes(svr);
         register_mcp_routes(svr);
+
+        signal_ws::start(g_port + 1);
 
         svr.listen("0.0.0.0", g_port);
     }
@@ -3465,9 +3736,73 @@ namespace BNM_APP_NAMESPACE {
 
     static std::atomic<bool> bnm_loaded_flag{false};
 
+    using gate_invoke_function = void* (*)(void*, void*, void**, void**);
+    static gate_invoke_function g_gate_original = nullptr;
+    static std::atomic<bool> g_gate_open{false};
+    static const double gate_bnm_load_limit_seconds = 45.0;
+
+    static bool gate_on_unity_main_thread() {
+        char name[32] = {};
+        prctl(PR_GET_NAME, name, 0, 0, 0);
+        return strncmp(name, "UnityMain", 9) == 0;
+    }
+
+    static void gate_block_unity_thread() {
+        if (!gate_on_unity_main_thread()) return;
+        if (!g_mgr.hold.load()) {
+            g_gate_open.store(true, std::memory_order_release);
+            return;
+        }
+        if (g_gate_open.exchange(true, std::memory_order_acq_rel)) return;
+        LOGI("Startup gate caught the UnityMain thread; holding it until Resume.");
+        manager_hold_enter();
+        const double started = mgr_now();
+        bool bnm_failed = false;
+        while (g_mgr.hold.load()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            if (!bnm_loaded_flag.load() && mgr_now() - started > gate_bnm_load_limit_seconds) {
+                LOGE("Startup gate released: BNM did not finish loading in %.0f s.", gate_bnm_load_limit_seconds);
+                bnm_failed = true;
+                break;
+            }
+            if (bnm_loaded_flag.load() && manager_hold_expired()) {
+                LOGW("Startup gate: hold timeout reached, resuming automatically");
+                g_mgr.hold.store(false);
+            }
+        }
+        if (bnm_failed) g_mgr.holding.store(false);
+        else manager_hold_leave();
+    }
+
+    static void* gate_runtime_invoke(void* method, void* obj, void** params, void** exc) noexcept {
+        if (!g_gate_open.load(std::memory_order_acquire)) gate_block_unity_thread();
+        return g_gate_original ? g_gate_original(method, obj, params, exc) : nullptr;
+    }
+
+    static void install_startup_gate() {
+        try {
+            manager_prepare();
+        } catch (...) {
+            return;
+        }
+        if (!g_mgr.hold.load()) return;
+        void* target = il2cpp_name_map_finder("il2cpp_runtime_invoke", nullptr);
+        if (!target) {
+            LOGW("Startup gate: il2cpp_runtime_invoke was not found; only the il2cpp_init hold is available.");
+            return;
+        }
+        if (DobbyHook(target, (dobby_dummy_func_t)gate_runtime_invoke, (dobby_dummy_func_t*)&g_gate_original) != RT_SUCCESS) {
+            g_gate_original = nullptr;
+            LOGW("Startup gate: hooking il2cpp_runtime_invoke failed.");
+            return;
+        }
+        LOGI("Startup gate installed on il2cpp_runtime_invoke (guards the case when il2cpp_init already ran).");
+    }
+
     static void on_loaded() noexcept {
-        bnm_loaded_flag.store(true);
-        LOGI("BNM loaded successfully on the IL2CPP thread; starting BNMExplorer services.");
+        if (bnm_loaded_flag.exchange(true)) return;
+        const bool late_init = BNMExplorerIsLateInit();
+        LOGI("BNM loaded successfully on the IL2CPP thread; initialization_path=%s; starting BNMExplorer services.", late_init ? "late_init_hook" : "il2cpp_init_hook");
         try {
             hook_debug_log();
         } catch (const std::exception& error) {
@@ -3491,7 +3826,7 @@ namespace BNM_APP_NAMESPACE {
             LOGE("Failed to start HTTP server worker: unknown native exception");
         }
         try {
-            manager_boot();
+            manager_boot(late_init);
         } catch (const std::exception& error) {
             LOGE("Manager initialization exception: %s", error.what());
         } catch (...) {
@@ -3499,52 +3834,6 @@ namespace BNM_APP_NAMESPACE {
         }
     }
 
-    static void il2cpp_late_load_watchdog_impl() {
-        using domain_get_function = void* (*)();
-        using thread_attach_function = void* (*)(void*);
-        using thread_detach_function = void (*)(void*);
-        std::this_thread::sleep_for(std::chrono::seconds(8));
-        bool reported_waiting = false;
-        for (int attempt = 0; attempt < 52 && !bnm_loaded_flag.load(); ++attempt) {
-            auto domain_get = reinterpret_cast<domain_get_function>(il2cpp_name_map_finder("il2cpp_domain_get", nullptr));
-            auto thread_attach = reinterpret_cast<thread_attach_function>(il2cpp_name_map_finder("il2cpp_thread_attach", nullptr));
-            auto thread_detach = reinterpret_cast<thread_detach_function>(il2cpp_name_map_finder("il2cpp_thread_detach", nullptr));
-            void* domain = domain_get ? domain_get() : nullptr;
-            if (domain && thread_attach) {
-                if (bnm_loaded_flag.load()) return;
-                LOGW("IL2CPP is initialized but the il2cpp_init hook did not load BNM; loading BNM through the users finder.");
-                void* attached = thread_attach(domain);
-                struct watchdog_thread_detacher {
-                    void* thread;
-                    thread_detach_function detach;
-                    ~watchdog_thread_detacher() noexcept {
-                        if (thread && detach) {
-                            try { detach(thread); } catch (...) {}
-                        }
-                    }
-                } detach_scope{attached, thread_detach};
-                BNM::Loading::TrySetupByUsersFinder();
-                if (!bnm_loaded_flag.load()) LOGE("BNM manual load finished without the on-loaded callback.");
-                return;
-            }
-            if (!reported_waiting) {
-                LOGI("IL2CPP domain is not available yet (domain_get=%p); waiting for the il2cpp_init hook.", reinterpret_cast<void*>(domain_get));
-                reported_waiting = true;
-            }
-            std::this_thread::sleep_for(std::chrono::seconds(1));
-        }
-        if (!bnm_loaded_flag.load()) LOGE("BNM has not finished loading 60 s after startup.");
-    }
-
-    static void il2cpp_late_load_watchdog() noexcept {
-        try {
-            il2cpp_late_load_watchdog_impl();
-        } catch (const std::exception& error) {
-            LOGE("IL2CPP late-load watchdog exception: %s", error.what());
-        } catch (...) {
-            LOGE("IL2CPP late-load watchdog exception: unknown native exception");
-        }
-    }
 
 #ifndef BNM_INIT_ENTRY
 #define BNM_INIT_ENTRY BNM_Init
@@ -3555,16 +3844,11 @@ namespace BNM_APP_NAMESPACE {
         if (!vm || vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || !env) return JNI_ERR;
         BNM::Loading::AddOnLoadedEvent(on_loaded);
         BNM::Loading::SetMethodFinder(il2cpp_name_map_finder, nullptr);
+        BNM::Loading::AllowLateInitHook();
         const bool loading_started = BNM::Loading::TryLoadByJNI(env);
         if (loading_started) {
-            LOGI("BNM TryLoadByJNI installed its IL2CPP init hook; waiting for the BNM on-loaded callback.");
-            try {
-                std::thread(il2cpp_late_load_watchdog).detach();
-            } catch (const std::exception& error) {
-                LOGE("Failed to start IL2CPP late-load watchdog: %s", error.what());
-            } catch (...) {
-                LOGE("Failed to start IL2CPP late-load watchdog: unknown native exception");
-            }
+            LOGI("BNM initialization hooks installed; waiting for the IL2CPP-thread callback with the built-in late-init fallback enabled.");
+            install_startup_gate();
             return JNI_VERSION_1_6;
         }
         LOGE("BNM TryLoadByJNI could not resolve or hook il2cpp_init; BNM initialization failed.");

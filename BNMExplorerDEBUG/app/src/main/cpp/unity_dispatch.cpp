@@ -1,4 +1,7 @@
 #include <jni.h>
+#include <dlfcn.h>
+#include <cstring>
+#include <dobby.h>
 #include <android/log.h>
 #include <atomic>
 #include <chrono>
@@ -44,13 +47,67 @@ extern "C" JNIEXPORT jint JNICALL bnm_init_v606(JavaVM*, void*);
 using init_function = jint (*)(JavaVM*, void*);
 
 namespace {
+std::atomic<bool> g_bnm_late_init_detected{false};
+}
+
+extern "C" void BNMExplorerMarkLateInit() noexcept {
+    g_bnm_late_init_detected.store(true, std::memory_order_release);
+}
+
+extern "C" bool BNMExplorerIsLateInit() noexcept {
+    return g_bnm_late_init_detected.load(std::memory_order_acquire);
+}
+
+namespace {
 
     std::atomic<bool> initialization_started{false};
+    std::atomic<bool> initialization_claimed{false};
+
+    struct pending_initialization {
+        JavaVM* vm = nullptr;
+        init_function initializer = nullptr;
+        std::string variant;
+        std::string engine_version;
+        int header_version = 0;
+    };
+
+    pending_initialization g_pending;
+    void* (*g_original_dlopen_ext)(const char*, int, const void*) = nullptr;
 
     constexpr auto UNITY_MODULE_WAIT_LIMIT = std::chrono::seconds(30);
-    constexpr auto UNITY_MODULE_POLL_INTERVAL = std::chrono::milliseconds(100);
+    constexpr auto UNITY_MODULE_POLL_INTERVAL = std::chrono::milliseconds(2);
     constexpr auto NAME_MAP_RETRY_LIMIT = std::chrono::milliseconds(3000);
-    constexpr auto NAME_MAP_RETRY_INTERVAL = std::chrono::milliseconds(250);
+    constexpr auto NAME_MAP_RETRY_INTERVAL = std::chrono::milliseconds(20);
+
+    static void run_initialization(JavaVM* vm, init_function initializer, std::string variant, std::string engine_version, int unity_header_version, bool wait_for_module);
+
+    static void* hooked_dlopen_ext(const char* name, int flags, const void* info) {
+        void* handle = g_original_dlopen_ext ? g_original_dlopen_ext(name, flags, info) : nullptr;
+        if (handle && name && std::strstr(name, "libunity.so") && !initialization_claimed.load()) {
+            LOGI("libunity.so was just loaded; blocking this thread until the IL2CPP hook is installed.");
+            try {
+                run_initialization(g_pending.vm, g_pending.initializer, g_pending.variant, g_pending.engine_version, g_pending.header_version, false);
+            } catch (...) {
+                LOGE("Synchronous BNM initialization threw an exception.");
+            }
+            LOGI("Releasing the thread that loaded libunity.so.");
+        }
+        return handle;
+    }
+
+    static void install_dlopen_gate() {
+        void* target = dlsym(RTLD_DEFAULT, "android_dlopen_ext");
+        if (!target) {
+            LOGW("android_dlopen_ext was not found; using the polling thread only.");
+            return;
+        }
+        if (DobbyHook(target, (dobby_dummy_func_t)hooked_dlopen_ext, (dobby_dummy_func_t*)&g_original_dlopen_ext) != RT_SUCCESS) {
+            g_original_dlopen_ext = nullptr;
+            LOGW("Hooking android_dlopen_ext failed; using the polling thread only.");
+            return;
+        }
+        LOGI("android_dlopen_ext hook installed; the thread loading libunity.so will wait for BNM setup.");
+    }
 
     static init_function select_initializer(const unity_autodetect::unity_version& version) {
         using unity_autodetect::variant_name_for_version;
@@ -185,11 +242,11 @@ namespace {
         }
     }
 
-    static void run_initialization(JavaVM* vm, init_function initializer, std::string variant, std::string engine_version, int unity_header_version) {
+    static void run_initialization(JavaVM* vm, init_function initializer, std::string variant, std::string engine_version, int unity_header_version, bool wait_for_module) {
+        bool module_seen = !wait_for_module;
         const auto module_deadline = std::chrono::steady_clock::now() + UNITY_MODULE_WAIT_LIMIT;
-        bool module_seen = false;
 
-        while (std::chrono::steady_clock::now() < module_deadline) {
+        while (wait_for_module && std::chrono::steady_clock::now() < module_deadline) {
             if (il2cpp_autodetect::is_unity_module_loaded()) {
                 module_seen = true;
                 break;
@@ -202,7 +259,8 @@ namespace {
             return;
         }
 
-        LOGI("Detected libunity.so after deferred startup; scanning its executable mappings before BNM initialization.");
+        if (initialization_claimed.exchange(true)) return;
+        LOGI("Scanning libunity.so executable mappings before BNM initialization (wait_for_module=%d).", wait_for_module ? 1 : 0);
         const auto scan_deadline = std::chrono::steady_clock::now() + NAME_MAP_RETRY_LIMIT;
         il2cpp_autodetect::runtime_fingerprint last_result;
         bool map_ready = false;
@@ -248,22 +306,29 @@ namespace {
 
         LOGI("Installing the BNM MethodFinder with renamed-symbol mapping and exact ELF-export fallbacks.");
         JNIEnv* env = nullptr;
-        const jint attach_result = vm && vm->functions && vm->functions->AttachCurrentThread
-                                   ? vm->functions->AttachCurrentThread(vm, &env, nullptr)
-                                   : JNI_ERR;
+        bool attached_here = false;
+        jint attach_result = vm ? vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) : JNI_ERR;
+        if (attach_result == JNI_EDETACHED) {
+            attach_result = vm->AttachCurrentThread(&env, nullptr);
+            attached_here = attach_result == JNI_OK;
+        }
 
         if (attach_result != JNI_OK || !env) {
-            LOGE("Could not attach the deferred BNM initialization thread to the JVM: %d", attach_result);
+            LOGE("Could not get a JNIEnv for BNM initialization: %d", attach_result);
             return;
         }
 
         struct jni_thread_detacher {
             JavaVM* vm;
-            ~jni_thread_detacher() { if (vm) vm->DetachCurrentThread(); }
-        } detach_guard{vm};
+            bool active;
+            ~jni_thread_detacher() { if (vm && active) vm->DetachCurrentThread(); }
+        } detach_guard{vm, attached_here};
         LOGI("Starting BNM runtime adapter: %s for Unity %s", variant.c_str(), engine_version.c_str());
         const jint init_result = initializer(vm, nullptr);
-        if (init_result == JNI_ERR) LOGE("BNM runtime adapter initialization returned JNI_ERR.");
+        if (init_result == JNI_ERR) {
+            LOGE("BNM runtime adapter initialization returned JNI_ERR; the polling thread may retry.");
+            initialization_claimed.store(false);
+        }
         else LOGI("BNM runtime adapter entry completed; this does not yet mean BNM has finished loading.");
     }
 }
@@ -311,10 +376,17 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     const std::string engine_version = version.engine_version;
     LOGI("Deferring BNM initialization until libunity.so is loaded; JNI_OnLoad ran before UnityPlayer native startup.");
 
+    g_pending.vm = vm;
+    g_pending.initializer = initializer;
+    g_pending.variant = variant;
+    g_pending.engine_version = engine_version;
+    g_pending.header_version = version.bnm_unity_ver;
+    install_dlopen_gate();
+
     try {
         std::thread([vm, initializer, variant, engine_version, header_version = version.bnm_unity_ver]() noexcept {
             try {
-                run_initialization(vm, initializer, variant, engine_version, header_version);
+                run_initialization(vm, initializer, variant, engine_version, header_version, true);
             } catch (const std::exception& error) {
                 LOGE("Deferred BNM initialization exception: %s", error.what());
                 initialization_started.store(false);

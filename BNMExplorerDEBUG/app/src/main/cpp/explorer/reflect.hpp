@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cstdint>
 #include <mutex>
+#include <memory>
 #include <string>
 #include <vector>
 #include "lua_values.hpp"
@@ -57,8 +58,13 @@ static std::string reflect_safe_string(const char* value, const std::string& fal
 
 static bool reflect_contains(const std::string& haystack, const std::string& needle_lower) {
     if (needle_lower.empty()) return true;
-    std::string lower = reflect_lower(haystack);
-    return lower.find(needle_lower) != std::string::npos;
+    if (needle_lower.size() > haystack.size()) return false;
+    for (size_t i = 0; i <= haystack.size() - needle_lower.size(); ++i) {
+        size_t j = 0;
+        while (j < needle_lower.size() && (char)tolower((unsigned char)haystack[i + j]) == needle_lower[j]) ++j;
+        if (j == needle_lower.size()) return true;
+    }
+    return false;
 }
 
 static std::vector<std::string> reflect_split_path(const std::string& text) {
@@ -74,12 +80,16 @@ static std::vector<std::string> reflect_split_path(const std::string& text) {
     return parts;
 }
 
-static bool reflect_path_match(const std::string& asm_name, const std::string& ns, const std::string& cls, const std::vector<std::string>& parts) {
+static bool reflect_contains_lower(const std::string& haystack_lower, const std::string& needle_lower) {
+    return needle_lower.empty() || haystack_lower.find(needle_lower) != std::string::npos;
+}
+
+static bool reflect_path_match_lower(const std::string& asm_name, const std::string& ns, const std::string& cls, const std::vector<std::string>& parts) {
     switch (parts.size()) {
         case 0: return true;
-        case 1: return reflect_contains(asm_name, parts[0]) || reflect_contains(ns, parts[0]) || reflect_contains(cls, parts[0]);
-        case 2: return reflect_contains(asm_name, parts[0]) && (reflect_contains(ns, parts[1]) || reflect_contains(cls, parts[1]));
-        default: return reflect_contains(asm_name, parts[0]) && reflect_contains(ns, parts[1]) && reflect_contains(cls, parts[2]);
+        case 1: return reflect_contains_lower(asm_name, parts[0]) || reflect_contains_lower(ns, parts[0]) || reflect_contains_lower(cls, parts[0]);
+        case 2: return reflect_contains_lower(asm_name, parts[0]) && (reflect_contains_lower(ns, parts[1]) || reflect_contains_lower(cls, parts[1]));
+        default: return reflect_contains_lower(asm_name, parts[0]) && reflect_contains_lower(ns, parts[1]) && reflect_contains_lower(cls, parts[2]);
     }
 }
 
@@ -208,18 +218,28 @@ struct reflect_query {
     size_t limit = 400;
 };
 
+struct reflect_class_record {
+    Il2CppClass* klass = nullptr;
+    std::string name;
+    std::string namespace_name;
+    std::string assembly_name;
+    std::string name_lower;
+    std::string namespace_lower;
+    std::string assembly_lower;
+};
+
 static std::mutex g_reflect_mutex;
-static std::vector<Il2CppClass*> g_reflect_classes;
+static std::shared_ptr<const std::vector<reflect_class_record>> g_reflect_classes;
 static size_t g_reflect_image_count = 0;
 
-static std::vector<Il2CppClass*> reflect_classes() {
+static std::shared_ptr<const std::vector<reflect_class_record>> reflect_classes() {
     il2cpp_thread_scope thread_scope;
-    if (!BNM::CurrentIl2CppThread()) return {};
-    std::lock_guard<std::mutex> lock(g_reflect_mutex);
+    if (!BNM::CurrentIl2CppThread()) return std::make_shared<const std::vector<reflect_class_record>>();
     auto images = BNM::Image::GetImages();
-    if (!g_reflect_classes.empty() && images.size() == g_reflect_image_count) return g_reflect_classes;
-    std::vector<Il2CppClass*> out;
-    out.reserve(g_reflect_classes.size() + 1024);
+    std::lock_guard<std::mutex> lock(g_reflect_mutex);
+    if (g_reflect_classes && images.size() == g_reflect_image_count) return g_reflect_classes;
+    auto out = std::make_shared<std::vector<reflect_class_record>>();
+    out->reserve((g_reflect_classes ? g_reflect_classes->size() : 0) + 1024);
     for (auto& img : images) {
         if (!img.IsValid()) continue;
         for (auto& cls : img.GetClasses(true)) {
@@ -227,10 +247,18 @@ static std::vector<Il2CppClass*> reflect_classes() {
             if (!class_metadata_readable(k)) continue;
             char name[512];
             if (!safe_copy_cstring(k->name, name, sizeof(name)) || name[0] == '<') continue;
-            out.push_back(k);
+            reflect_class_record record;
+            record.klass = k;
+            record.name = name;
+            record.namespace_name = reflect_ns(k);
+            record.assembly_name = reflect_class_asm(k);
+            record.name_lower = reflect_lower(record.name);
+            record.namespace_lower = reflect_lower(record.namespace_name);
+            record.assembly_lower = reflect_lower(record.assembly_name);
+            out->push_back(std::move(record));
         }
     }
-    g_reflect_classes = std::move(out);
+    g_reflect_classes = out;
     g_reflect_image_count = images.size();
     return g_reflect_classes;
 }
@@ -261,17 +289,16 @@ static reflect_result reflect_search(const reflect_query& query) {
         return true;
     };
 
-    for (Il2CppClass* k : reflect_classes()) {
+    auto class_records = reflect_classes();
+    for (const auto& record : *class_records) {
+        Il2CppClass* k = record.klass;
         if (!class_metadata_readable(k)) continue;
-        std::string class_name = reflect_safe_string(k->name);
-        std::string namespace_name = reflect_ns(k);
-        std::string assembly_name = reflect_class_asm(k);
-        if (class_name.empty() || !reflect_path_match(assembly_name, namespace_name, class_name, path_parts)) continue;
-        if (qualified && !reflect_contains(class_name, class_part)) continue;
+        if (record.name.empty() || !reflect_path_match_lower(record.assembly_lower, record.namespace_lower, record.name_lower, path_parts)) continue;
+        if (qualified && !reflect_contains_lower(record.name_lower, class_part)) continue;
         ++result.scanned;
 
-        if (!qualified && (query.kinds & reflect_class) && reflect_contains(class_name, member_part)) {
-            reflect_hit hit = reflect_make_hit(k, "class", class_name);
+        if (!qualified && (query.kinds & reflect_class) && reflect_contains_lower(record.name_lower, member_part)) {
+            reflect_hit hit = reflect_make_hit(k, "class", record.name);
             hit.type = reflect_class_kind(k);
             if (!push(std::move(hit))) return result;
         }

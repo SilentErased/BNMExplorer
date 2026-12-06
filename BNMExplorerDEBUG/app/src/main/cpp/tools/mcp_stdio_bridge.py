@@ -32,7 +32,7 @@ def request_ids(payload):
 
 
 def main():
-    url = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("BNM_MCP_URL", "http://127.0.0.1:8080/mcp")
+    url = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("BNM_MCP_URL", "http://127.0.0.1:4192/mcp")
     session_id = None
     for line in sys.stdin:
         line = line.strip()

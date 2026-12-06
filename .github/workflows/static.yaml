@@ -1,9 +1,11 @@
-
 name: Deploy docs to Pages
 
 on:
   push:
     branches: ["main"]
+    paths:
+      - "docs/**"
+      - ".github/workflows/static.yaml"
   workflow_dispatch:
 
 permissions:
@@ -13,7 +15,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   deploy:
@@ -24,16 +26,17 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload all docs
-        uses: actions/upload-pages-artifact@v3
+      - name: Upload docs
+        uses: actions/upload-pages-artifact@v5
         with:
-          path: ./BNMExplorerDEBUG/docs
+          path: ./docs
+          include-hidden-files: true
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@v4

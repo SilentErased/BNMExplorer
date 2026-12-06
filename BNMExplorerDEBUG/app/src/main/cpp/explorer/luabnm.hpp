@@ -11,6 +11,7 @@
 #include "lua_modules.hpp"
 #include "lua_stdlib.hpp"
 #include "lua_audio.hpp"
+#include "lua_signal.hpp"
 
 #include "autodetect/variant_namespace.hpp"
 #ifndef BNM_APP_NAMESPACE_OPEN
@@ -19,7 +20,7 @@ namespace BNM_APP_NAMESPACE {
 #endif
 
 static const char* lua_prelude_source = R"lua(
-luabnm_build = "2026-11-28c"
+luabnm_build = "2026-12-05a"
 game_object = find_class("UnityEngine.GameObject")
 unity_object = find_class("UnityEngine.Object")
 time = find_class("UnityEngine.Time")
@@ -181,6 +182,7 @@ static void luabnm_openlibs(lua_State* L) {
     register_lua_reflect(L);
     l_register_stdlib(L);
     register_lua_audio(L);
+    register_lua_signal(L);
 
     lua_newtable(L);
     lua_pushcfunction(L, l_scene_get_objects);
@@ -189,6 +191,8 @@ static void luabnm_openlibs(lua_State* L) {
     lua_setfield(L, -2, "find_object");
     lua_pushcfunction(L, l_scene_find_objects_of_type);
     lua_setfield(L, -2, "find_objects_of_type");
+    lua_pushcfunction(L, l_scene_invalidate_cache);
+    lua_setfield(L, -2, "invalidate_cache");
     lua_newtable(L);
     lua_pushcfunction(L, l_scene_index);
     lua_setfield(L, -2, "__index");

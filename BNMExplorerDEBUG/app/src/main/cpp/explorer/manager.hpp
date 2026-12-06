@@ -5,6 +5,7 @@
 #include <string>
 #include <thread>
 #include <android/log.h>
+#include <sys/stat.h>
 #include "json.hpp"
 #include "workspace.hpp"
 #include "luabnm.hpp"
@@ -116,34 +117,65 @@ static void manager_run_auto_lua() {
     mgr_logi("[Manager] Auto Lua finished: %s", out.substr(0, 512).c_str());
 }
 
-static void manager_boot() {
+static std::atomic<double> g_mgr_deadline{0.0};
+
+static bool manager_hold_expired() {
+    const double deadline = g_mgr_deadline.load();
+    return deadline > 0.0 && mgr_now() > deadline;
+}
+
+static void manager_hold_enter() {
+    g_mgr.holding.store(true);
+    g_mgr.holding_since.store(mgr_now());
+}
+
+static void manager_hold_leave() {
+    const double held = mgr_now() - g_mgr.holding_since.load();
+    g_mgr.last_hold_seconds.store(held);
+    g_mgr.holding.store(false);
+    g_mgr.resumed.fetch_add(1);
+    manager_set_hold(false);
+    mgr_logi("[Manager] Resumed after %.1f s", held);
+}
+
+static void manager_hold_wait() {
+    while (g_mgr.hold.load()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (manager_hold_expired()) {
+            mgr_logw("[Manager] Hold timeout reached, resuming automatically");
+            g_mgr.hold.store(false);
+        }
+    }
+}
+
+static void manager_prepare() {
     ws_init();
     manager_config_load();
+    const int timeout = g_mgr.hold_timeout.load();
+    g_mgr_deadline.store(timeout > 0 ? mgr_now() + timeout : 0.0);
+}
+
+static void manager_boot(bool late) {
+    manager_prepare();
     g_mgr.boot_count.fetch_add(1);
-    mgr_logi("[Manager] boot #%d hold=%d auto_lua=%d path=%s timeout=%ds",
-         g_mgr.boot_count.load(), g_mgr.hold.load() ? 1 : 0, g_mgr.auto_lua.load() ? 1 : 0,
+    mgr_logi("[Manager] boot #%d late=%d hold=%d auto_lua=%d path=%s timeout=%ds",
+         g_mgr.boot_count.load(), late ? 1 : 0, g_mgr.hold.load() ? 1 : 0, g_mgr.auto_lua.load() ? 1 : 0,
          g_mgr.auto_lua_path.c_str(), g_mgr.hold_timeout.load());
-    if (g_mgr.hold.load()) {
-        g_mgr.holding.store(true);
-        g_mgr.holding_since.store(mgr_now());
-        mgr_logi("[Manager] Game startup is frozen for hook setup. Open the web UI and press Resume. Timeout=%ds (0=none)",
-             g_mgr.hold_timeout.load());
-        double deadline = g_mgr.hold_timeout.load() > 0 ? mgr_now() + g_mgr.hold_timeout.load() : 0.0;
-        while (g_mgr.hold.load()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            if (deadline > 0.0 && mgr_now() > deadline) {
-                mgr_logw("[Manager] Hold timeout reached, resuming automatically");
-                g_mgr.hold.store(false);
-            }
-        }
-        double held = mgr_now() - g_mgr.holding_since.load();
-        g_mgr.last_hold_seconds.store(held);
-        g_mgr.holding.store(false);
-        g_mgr.resumed.fetch_add(1);
-        manager_set_hold(false);
-        mgr_logi("[Manager] Resumed after %.1f s", held);
+    if (g_mgr.hold.load() && !late) {
+        manager_hold_enter();
+        mgr_logi("[Manager] Game startup is frozen inside the il2cpp_init hook. Open the web UI and press Resume.");
+        manager_hold_wait();
+        manager_hold_leave();
     }
-    if (g_mgr.auto_lua.load()) manager_run_auto_lua();
+    if (!g_mgr.auto_lua.load()) return;
+    if (!late || !g_mgr.hold.load()) {
+        manager_run_auto_lua();
+        return;
+    }
+    std::thread([]() noexcept {
+        manager_hold_wait();
+        manager_run_auto_lua();
+    }).detach();
 }
 
 static void manager_reply(httplib::Response& res, const nlohmann::json& j, int status = 200) {
@@ -169,6 +201,14 @@ static void register_manager_routes(httplib::Server& svr) {
         j["last_hold_seconds"] = g_mgr.last_hold_seconds.load();
         if (g_mgr.holding.load()) j["holding_for"] = mgr_now() - g_mgr.holding_since.load();
         j["config"] = manager_config_file();
+        {
+            std::lock_guard<std::mutex> lk(g_mgr.cfg_mtx);
+            const std::string rel = g_mgr.auto_lua_path.empty() ? "main.lua" : g_mgr.auto_lua_path;
+            const std::string full = ws_workspace_dir() + "/" + rel;
+            struct stat st;
+            j["auto_lua_full_path"] = full;
+            j["auto_lua_exists"] = stat(full.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+        }
         manager_reply(res, j);
     });
 

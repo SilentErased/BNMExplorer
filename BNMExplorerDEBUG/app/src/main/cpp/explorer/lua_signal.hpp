@@ -1,0 +1,965 @@
+#pragma once
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <atomic>
+#include <cstddef>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "autodetect/variant_namespace.hpp"
+#include "signal_capture.hpp"
+#include "signal_frame_store.hpp"
+#ifndef BNM_APP_NAMESPACE_OPEN
+namespace BNM_APP_NAMESPACE {
+#define BNM_APP_NAMESPACE_CLOSE
+#endif
+
+    struct signal_input_event {
+        std::string type;
+        std::string key;
+        int button = -1;
+        double x = 0.0;
+        double y = 0.0;
+        double dx = 0.0;
+        double dy = 0.0;
+        uint64_t sequence = 0;
+        double timestamp = 0.0;
+    };
+
+    struct signal_camera_entry {
+        BNM::UnityEngine::Camera* camera = nullptr;
+        int id = 0;
+        std::string name;
+        bool enabled = false;
+        bool active = false;
+        float depth = 0.0f;
+        int target_width = 0;
+        int target_height = 0;
+    };
+
+    static std::mutex g_signal_input_mutex;
+    static std::deque<signal_input_event> g_signal_input_queue;
+    static uint64_t g_signal_input_sequence = 0;
+    static constexpr size_t g_signal_input_limit = 2048;
+    static std::mutex g_signal_camera_mutex;
+    static std::vector<signal_camera_entry> g_signal_camera_cache;
+    static std::chrono::steady_clock::time_point g_signal_camera_cache_time{};
+    static bool g_signal_camera_cache_inactive = true;
+    struct signal_camera_scan_diagnostics {
+        bool camera_class_valid = false;
+        int main_camera_id = 0;
+        int all_cameras_count = -1;
+        bool all_cameras_array_valid = false;
+        int all_cameras_array_count = 0;
+        bool find_objects_array_valid = false;
+        int find_objects_array_count = 0;
+        bool resources_array_valid = false;
+        int resources_array_count = 0;
+        int accepted = 0;
+        int rejected_invalid = 0;
+        int rejected_game_object = 0;
+        int rejected_scene = 0;
+        int rejected_instance_id = 0;
+    };
+    static std::mutex g_signal_camera_diagnostics_mutex;
+    static signal_camera_scan_diagnostics g_signal_camera_diagnostics;
+    static BNM::UnityEngine::Camera* g_signal_selected_camera = nullptr;
+    static Il2CppGCHandle g_signal_selected_camera_handle = 0;
+    static int g_signal_selected_camera_id = 0;
+    static BNM::UnityEngine::GameObject* g_signal_capture_object = nullptr;
+    static BNM::UnityEngine::Camera* g_signal_capture_camera = nullptr;
+    static BNM::UnityEngine::RenderTexture* g_signal_capture_texture = nullptr;
+    static Il2CppGCHandle g_signal_capture_object_handle = 0;
+    static Il2CppGCHandle g_signal_capture_camera_handle = 0;
+    static Il2CppGCHandle g_signal_capture_texture_handle = 0;
+    static int g_signal_capture_width = 0;
+    static int g_signal_capture_height = 0;
+    static int g_signal_capture_fps = 0;
+    static int g_signal_capture_graphics_api = 0;
+
+    struct alignas(8) signal_async_gpu_readback_request {
+        void* pointer;
+        int32_t version;
+    };
+
+    struct alignas(8) signal_scriptable_render_context {
+        void* pointer;
+        void* safety_version_node;
+        int32_t safety_version;
+        int32_t safety_static_id;
+    };
+
+    static_assert(sizeof(signal_async_gpu_readback_request) == 16);
+    static_assert(sizeof(signal_scriptable_render_context) == 24);
+    static std::atomic<bool> g_signal_async_readback_pending{false};
+    static bool g_signal_async_cleanup_pending = false;
+    static bool g_signal_before_render_registered = false;
+    static bool g_signal_srp_end_camera_registered = false;
+    static bool g_signal_srp_capture_mode = false;
+    static bool g_signal_srp_capture_armed = false;
+    static std::chrono::steady_clock::time_point g_signal_srp_capture_arm_time{};
+    static BNM::UnityEngine::UnityAction<>* g_signal_before_render_action = nullptr;
+    static BNM::Delegate<void>* g_signal_async_readback_action = nullptr;
+    static BNM::Delegate<void>* g_signal_srp_end_camera_action = nullptr;
+    static Il2CppGCHandle g_signal_before_render_action_handle = 0;
+    static Il2CppGCHandle g_signal_async_readback_action_handle = 0;
+    static Il2CppGCHandle g_signal_srp_end_camera_action_handle = 0;
+    static std::chrono::steady_clock::time_point g_signal_last_async_capture{};
+
+    static BNM::UnityEngine::Texture2D* g_signal_readback_texture = nullptr;
+    static Il2CppGCHandle g_signal_readback_texture_handle = 0;
+    static bool g_signal_sync_readback = false;
+    static std::vector<uint8_t> g_signal_flip_buffer;
+
+#define SIGNAL_COPY_CAMERA_PROPERTY(value_type, getter_name, setter_name) \
+    { \
+        static auto get_value = BNM::Class("UnityEngine", "Camera").GetMethod(getter_name, 0).cast<value_type>(); \
+        static auto set_value = BNM::Class("UnityEngine", "Camera").GetMethod(setter_name, 1).cast<void>(); \
+        if (get_value.IsValid() && set_value.IsValid()) { \
+            value_type copied_value = get_value[(void*)source](); \
+            set_value[(void*)target](copied_value); \
+        } \
+    }
+
+    static void signal_copy_camera_settings(BNM::UnityEngine::Camera* target, BNM::UnityEngine::Camera* source) {
+        static auto copy_from = BNM::Class("UnityEngine", "Camera").GetMethod("CopyFrom", 1).cast<void>();
+        if (copy_from.IsValid()) {
+            copy_from[(void*)target](source);
+        } else {
+            SIGNAL_COPY_CAMERA_PROPERTY(float, "get_fieldOfView", "set_fieldOfView")
+            SIGNAL_COPY_CAMERA_PROPERTY(float, "get_nearClipPlane", "set_nearClipPlane")
+            SIGNAL_COPY_CAMERA_PROPERTY(float, "get_farClipPlane", "set_farClipPlane")
+            SIGNAL_COPY_CAMERA_PROPERTY(float, "get_orthographicSize", "set_orthographicSize")
+            SIGNAL_COPY_CAMERA_PROPERTY(int, "get_cullingMask", "set_cullingMask")
+            SIGNAL_COPY_CAMERA_PROPERTY(int, "get_clearFlags", "set_clearFlags")
+            SIGNAL_COPY_CAMERA_PROPERTY(int, "get_depthTextureMode", "set_depthTextureMode")
+            SIGNAL_COPY_CAMERA_PROPERTY(BNM::Structures::Unity::Color, "get_backgroundColor", "set_backgroundColor")
+        }
+        static auto set_stereo_target_eye = BNM::Class("UnityEngine", "Camera").GetMethod("set_stereoTargetEye", 1).cast<void>();
+        if (set_stereo_target_eye.IsValid()) set_stereo_target_eye[(void*)target](0);
+    }
+
+    static void signal_queue_input(signal_input_event event) {
+        std::lock_guard<std::mutex> lock(g_signal_input_mutex);
+        event.sequence = ++g_signal_input_sequence;
+        if (g_signal_input_queue.size() >= g_signal_input_limit) g_signal_input_queue.pop_front();
+        g_signal_input_queue.push_back(std::move(event));
+    }
+
+    static bool signal_camera_in_loaded_scene(BNM::UnityEngine::Camera* camera) {
+        if (!camera || !camera->IsValid()) return false;
+        auto* game_object = camera->GetGameObject();
+        if (!game_object || !game_object->IsValid()) return false;
+        static auto get_scene = BNM::Class("UnityEngine", "GameObject").GetMethod("get_scene", 0).cast<BNM::UnityEngine::SceneManagement::Scene>();
+        if (!get_scene.IsValid()) return true;
+        auto scene = get_scene[(void*)game_object]();
+        return scene.IsValid() && scene.GetIsLoaded();
+    }
+
+    static std::vector<signal_camera_entry> signal_scan_cameras(bool include_inactive) {
+        std::vector<signal_camera_entry> result;
+        std::unordered_set<uintptr_t> seen;
+        signal_camera_scan_diagnostics diagnostics;
+        diagnostics.camera_class_valid = BNM::Defaults::Get<BNM::UnityEngine::Camera>().ToClass().IsValid();
+        auto* main_camera = BNM::UnityEngine::Camera::GetMain();
+        if (main_camera && main_camera->IsValid()) diagnostics.main_camera_id = main_camera->GetInstanceID();
+        auto append_camera = [&](BNM::UnityEngine::Camera* camera, bool require_loaded_scene) {
+            if (!camera || !camera->IsValid()) {
+                ++diagnostics.rejected_invalid;
+                return;
+            }
+            uintptr_t address = reinterpret_cast<uintptr_t>(camera);
+            if (seen.find(address) != seen.end()) return;
+            int id = camera->GetInstanceID();
+            if (id == 0) {
+                ++diagnostics.rejected_instance_id;
+                return;
+            }
+            auto* game_object = camera->GetGameObject();
+            if (!game_object || !game_object->IsValid()) {
+                ++diagnostics.rejected_game_object;
+                return;
+            }
+            if (require_loaded_scene && !signal_camera_in_loaded_scene(camera)) {
+                ++diagnostics.rejected_scene;
+                return;
+            }
+            seen.insert(address);
+            auto* game_object_name = game_object->GetName();
+            if (game_object_name && game_object_name->str() == "BNMExplorer Signal Camera") return;
+            signal_camera_entry entry;
+            entry.camera = camera;
+            entry.id = id;
+            auto* name = camera->GetName();
+            entry.name = name ? name->str() : std::string("Camera");
+            entry.enabled = camera->GetEnabled();
+            entry.active = game_object->GetActiveInHierarchy();
+            entry.depth = camera->GetDepth();
+            auto* target = camera->GetTargetTexture();
+            if (target && target->IsValid()) {
+                entry.target_width = target->GetWidth();
+                entry.target_height = target->GetHeight();
+            }
+            result.push_back(std::move(entry));
+        };
+        diagnostics.all_cameras_count = BNM::UnityEngine::Camera::GetAllCamerasCount();
+        auto* enabled_cameras = BNM::UnityEngine::Camera::GetAllCameras();
+        if (enabled_cameras) {
+            diagnostics.all_cameras_array_valid = true;
+            diagnostics.all_cameras_array_count = static_cast<int>(enabled_cameras->GetCapacity());
+            auto* data = enabled_cameras->GetData();
+            for (BNM::IL2CPP::il2cpp_array_size_t i = 0; i < enabled_cameras->GetCapacity(); ++i) append_camera(data[i], false);
+        }
+        if (include_inactive) {
+            auto* scene_cameras = BNM::UnityEngine::Object::FindObjectsOfType<BNM::UnityEngine::Camera*>(true);
+            if (scene_cameras) {
+                diagnostics.find_objects_array_valid = true;
+                diagnostics.find_objects_array_count = static_cast<int>(scene_cameras->GetCapacity());
+                auto* data = scene_cameras->GetData();
+                for (BNM::IL2CPP::il2cpp_array_size_t i = 0; i < scene_cameras->GetCapacity(); ++i) append_camera(data[i], false);
+            }
+            auto* all_cameras = BNM::UnityEngine::Resources::FindObjectsOfTypeAll<BNM::UnityEngine::Camera>();
+            if (all_cameras) {
+                diagnostics.resources_array_valid = true;
+                diagnostics.resources_array_count = static_cast<int>(all_cameras->GetCapacity());
+                auto* data = all_cameras->GetData();
+                for (BNM::IL2CPP::il2cpp_array_size_t i = 0; i < all_cameras->GetCapacity(); ++i) append_camera(data[i], true);
+            }
+        }
+        if (main_camera && main_camera->IsValid()) append_camera(main_camera, false);
+        std::stable_sort(result.begin(), result.end(), [](const signal_camera_entry& a, const signal_camera_entry& b) {
+            if (a.active != b.active) return a.active > b.active;
+            if (a.enabled != b.enabled) return a.enabled > b.enabled;
+            if (a.depth != b.depth) return a.depth > b.depth;
+            return a.name < b.name;
+        });
+        diagnostics.accepted = static_cast<int>(result.size());
+        {
+            std::lock_guard<std::mutex> lock(g_signal_camera_diagnostics_mutex);
+            g_signal_camera_diagnostics = diagnostics;
+        }
+        return result;
+    }
+
+    static std::vector<signal_camera_entry> signal_get_cameras(bool include_inactive, bool force_refresh) {
+        const auto now = std::chrono::steady_clock::now();
+        {
+            std::lock_guard<std::mutex> lock(g_signal_camera_mutex);
+            if (!force_refresh && g_signal_camera_cache_inactive == include_inactive && now - g_signal_camera_cache_time < std::chrono::milliseconds(1200)) return g_signal_camera_cache;
+        }
+        auto scanned = signal_scan_cameras(include_inactive);
+        {
+            std::lock_guard<std::mutex> lock(g_signal_camera_mutex);
+            g_signal_camera_cache = scanned;
+            g_signal_camera_cache_inactive = include_inactive;
+            g_signal_camera_cache_time = now;
+        }
+        return scanned;
+    }
+
+    static void signal_push_camera(lua_State* L, const signal_camera_entry& camera) {
+        lua_createtable(L, 0, 9);
+        lua_pushinteger(L, camera.id);
+        lua_setfield(L, -2, "id");
+        lua_pushlstring(L, camera.name.data(), camera.name.size());
+        lua_setfield(L, -2, "name");
+        lua_pushboolean(L, camera.enabled);
+        lua_setfield(L, -2, "enabled");
+        lua_pushboolean(L, camera.active);
+        lua_setfield(L, -2, "active");
+        lua_pushnumber(L, camera.depth);
+        lua_setfield(L, -2, "depth");
+        lua_pushinteger(L, camera.target_width);
+        lua_setfield(L, -2, "target_width");
+        lua_pushinteger(L, camera.target_height);
+        lua_setfield(L, -2, "target_height");
+        lua_pushboolean(L, camera.camera && camera.camera == BNM::UnityEngine::Camera::GetMain());
+        lua_setfield(L, -2, "is_main");
+    }
+
+    static void signal_destroy_capture_objects() {
+        auto* capture_camera = g_signal_capture_camera;
+        auto* capture_object = g_signal_capture_object;
+        auto* capture_texture = g_signal_capture_texture;
+        auto capture_camera_handle = g_signal_capture_camera_handle;
+        auto capture_object_handle = g_signal_capture_object_handle;
+        auto capture_texture_handle = g_signal_capture_texture_handle;
+        g_signal_capture_camera = nullptr;
+        g_signal_capture_object = nullptr;
+        g_signal_capture_texture = nullptr;
+        g_signal_capture_camera_handle = 0;
+        g_signal_capture_object_handle = 0;
+        g_signal_capture_texture_handle = 0;
+        g_signal_capture_width = 0;
+        g_signal_capture_height = 0;
+        g_signal_capture_fps = 0;
+        g_signal_capture_graphics_api = 0;
+        g_signal_srp_capture_mode = false;
+        g_signal_srp_capture_armed = false;
+        g_signal_srp_capture_arm_time = {};
+        if (capture_camera && capture_camera->IsValid()) {
+            capture_camera->SetEnabled(false);
+            capture_camera->SetTargetTexture(nullptr);
+        }
+        if (capture_texture && capture_texture->IsValid()) {
+            capture_texture->Release();
+            BNM::UnityEngine::Object::Destroy(capture_texture);
+        }
+        if (g_signal_readback_texture && g_signal_readback_texture->IsValid()) BNM::UnityEngine::Object::Destroy(g_signal_readback_texture);
+        g_signal_readback_texture = nullptr;
+        free_handle(g_signal_readback_texture_handle);
+        g_signal_readback_texture_handle = 0;
+        g_signal_sync_readback = false;
+        g_signal_flip_buffer.clear();
+        g_signal_flip_buffer.shrink_to_fit();
+        if (capture_object && capture_object->IsValid()) BNM::UnityEngine::Object::Destroy(capture_object);
+        free_handle(capture_texture_handle);
+        free_handle(capture_camera_handle);
+        free_handle(capture_object_handle);
+    }
+
+    static void signal_remove_before_render() {
+        if (g_signal_before_render_registered && g_signal_before_render_action) {
+            static auto remove = BNM::Class("UnityEngine", "Application").GetMethod("remove_onBeforeRender", 1).cast<void>();
+            if (remove.IsValid()) remove((void*)g_signal_before_render_action);
+            g_signal_before_render_registered = false;
+        }
+        if (g_signal_srp_end_camera_registered && g_signal_srp_end_camera_action) {
+            static auto remove_end = BNM::Class("UnityEngine.Rendering", "RenderPipelineManager").GetMethod("remove_endCameraRendering", 1).cast<void>();
+            if (remove_end.IsValid()) remove_end((void*)g_signal_srp_end_camera_action);
+            g_signal_srp_end_camera_registered = false;
+        }
+        g_signal_srp_capture_armed = false;
+        g_signal_srp_capture_arm_time = {};
+    }
+
+    static void signal_camera_stop_native() {
+        signal_capture::stop();
+        signal_remove_before_render();
+        if (g_signal_async_readback_pending.load(std::memory_order_acquire)) {
+            g_signal_async_cleanup_pending = true;
+            return;
+        }
+        g_signal_async_cleanup_pending = false;
+        signal_destroy_capture_objects();
+    }
+
+    static bool signal_create_async_readback_action();
+
+    static bool signal_read_pixels_sync() {
+        if (!g_signal_readback_texture || !g_signal_readback_texture->IsValid() || !g_signal_capture_texture || !g_signal_capture_texture->IsValid()) {
+            signal_capture::report_error("The Signal ReadPixels texture became invalid");
+            signal_camera_stop_native();
+            return false;
+        }
+        static auto get_pixels = BNM::Class("UnityEngine", "Texture2D").GetMethod("GetPixels32", 0).cast<BNM::Structures::Mono::Array<uint32_t>*>();
+        if (!get_pixels.IsValid()) {
+            signal_capture::report_error("Unity Texture2D.GetPixels32 was not found");
+            signal_camera_stop_native();
+            return false;
+        }
+        auto* previous = BNM::UnityEngine::RenderTexture::GetActive();
+        BNM::UnityEngine::RenderTexture::SetActive(g_signal_capture_texture);
+        g_signal_readback_texture->ReadPixels(BNM::Structures::Unity::Rect(0.0f, 0.0f, (float)g_signal_capture_width, (float)g_signal_capture_height), 0, 0, false);
+        BNM::UnityEngine::RenderTexture::SetActive(previous);
+        auto* pixels = get_pixels[(void*)g_signal_readback_texture]();
+        const size_t width = static_cast<size_t>(g_signal_capture_width);
+        const size_t height = static_cast<size_t>(g_signal_capture_height);
+        if (!pixels || static_cast<size_t>(pixels->GetLength()) < width * height) {
+            signal_capture::report_error("Unity Texture2D.GetPixels32 returned an invalid buffer");
+            signal_camera_stop_native();
+            return false;
+        }
+        const size_t stride = width * 4;
+        g_signal_flip_buffer.resize(stride * height);
+        const uint8_t* source_data = reinterpret_cast<const uint8_t*>(pixels->GetData());
+        for (size_t row = 0; row < height; ++row) memcpy(g_signal_flip_buffer.data() + row * stride, source_data + (height - 1 - row) * stride, stride);
+        signal_capture::submit_rgba(g_signal_flip_buffer.data(), g_signal_flip_buffer.size(), g_signal_capture_width, g_signal_capture_height);
+        return true;
+    }
+
+    static bool signal_issue_async_readback() {
+        if (g_signal_sync_readback) return signal_read_pixels_sync();
+        if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return false;
+        if (!signal_create_async_readback_action()) {
+            signal_capture::report_error("Could not create the Unity AsyncGPUReadback callback delegate");
+            signal_camera_stop_native();
+            return false;
+        }
+        static auto texture_class = BNM::Class("UnityEngine", "Texture");
+        static auto texture_format_class = BNM::Class("UnityEngine", "TextureFormat");
+        static auto request_class = BNM::Class("UnityEngine.Rendering", "AsyncGPUReadbackRequest");
+        static auto action_class = BNM::Class("System", "Action`1").GetGeneric({request_class.GetCompileTimeClass()});
+        static auto request_readback = BNM::Class("UnityEngine.Rendering", "AsyncGPUReadback").GetMethod("Request", {
+                texture_class.GetCompileTimeClass(),
+                BNM::Defaults::Get<int>(),
+                texture_format_class.GetCompileTimeClass(),
+                action_class.GetCompileTimeClass()
+        }).cast<signal_async_gpu_readback_request>();
+        if (!request_readback.IsValid()) {
+            signal_capture::report_error("Unity AsyncGPUReadback.Request(Texture, int, TextureFormat, Action<Request>) was not found");
+            signal_camera_stop_native();
+            return false;
+        }
+        g_signal_async_readback_pending.store(true, std::memory_order_release);
+        auto request = request_readback((void*)g_signal_capture_texture, 0, 4, (void*)g_signal_async_readback_action);
+        if (!request.pointer) {
+            g_signal_async_readback_pending.store(false, std::memory_order_release);
+            signal_capture::report_error("Unity AsyncGPUReadback.Request returned an invalid request");
+            signal_camera_stop_native();
+            return false;
+        }
+        return true;
+    }
+
+    static void signal_srp_end_camera_rendering(signal_scriptable_render_context context, BNM::UnityEngine::Camera* camera) {
+        if (!g_signal_srp_capture_armed || !camera || camera != g_signal_capture_camera) return;
+        g_signal_srp_capture_armed = false;
+        g_signal_srp_capture_arm_time = {};
+        if (g_signal_capture_camera && g_signal_capture_camera->IsValid()) g_signal_capture_camera->SetEnabled(false);
+        if (signal_capture::enabled()) signal_issue_async_readback();
+    }
+
+    static bool signal_register_srp_end_camera_rendering() {
+        if (g_signal_srp_end_camera_registered) return true;
+        if (!g_signal_srp_end_camera_action) {
+            auto context_class = BNM::Class("UnityEngine.Rendering", "ScriptableRenderContext");
+            auto camera_class = BNM::Class("UnityEngine", "Camera");
+            auto action_class = BNM::Class("System", "Action`2").GetGeneric({context_class.GetCompileTimeClass(), camera_class.GetCompileTimeClass()});
+            if (!context_class.IsValid() || !camera_class.IsValid() || !action_class.IsValid()) return false;
+            g_signal_srp_end_camera_action = BNM::PRIVATE_DELEGATES::CreateDelegateFromCallable<void, signal_scriptable_render_context, BNM::UnityEngine::Camera*>(action_class, [](signal_scriptable_render_context context, BNM::UnityEngine::Camera* camera) {
+                signal_srp_end_camera_rendering(context, camera);
+            });
+            if (!g_signal_srp_end_camera_action) return false;
+            g_signal_srp_end_camera_action_handle = new_handle((Il2CppObject*)g_signal_srp_end_camera_action);
+            if (!g_signal_srp_end_camera_action_handle) return false;
+        }
+        static auto add = BNM::Class("UnityEngine.Rendering", "RenderPipelineManager").GetMethod("add_endCameraRendering", 1).cast<void>();
+        if (!add.IsValid()) return false;
+        add((void*)g_signal_srp_end_camera_action);
+        g_signal_srp_end_camera_registered = true;
+        return true;
+    }
+
+    static void signal_async_readback_complete(signal_async_gpu_readback_request request) {
+        if (!g_signal_async_readback_pending.load(std::memory_order_acquire)) return;
+        if (g_signal_async_cleanup_pending || !signal_capture::enabled()) {
+            g_signal_async_readback_pending.store(false, std::memory_order_release);
+            if (g_signal_async_cleanup_pending) {
+                g_signal_async_cleanup_pending = false;
+                signal_destroy_capture_objects();
+            }
+            return;
+        }
+        static auto request_class = BNM::Class("UnityEngine.Rendering", "AsyncGPUReadbackRequest");
+        static auto has_error = request_class.GetMethod("HasError", 0).cast<bool>();
+        static auto get_data_raw = request_class.GetMethod("GetDataRaw", 1).cast<void*>();
+        static auto get_layer_data_size = request_class.GetMethod("GetLayerDataSize", 0).cast<int>();
+        if (!has_error.IsValid() || !get_data_raw.IsValid() || !get_layer_data_size.IsValid()) {
+            signal_capture::report_error("Unity AsyncGPUReadbackRequest data accessors were not found");
+            g_signal_async_readback_pending.store(false, std::memory_order_release);
+            signal_camera_stop_native();
+            return;
+        }
+        if (has_error[(void*)&request]()) {
+            signal_capture::report_error("Unity AsyncGPUReadback failed to read the selected RenderTexture");
+            g_signal_async_readback_pending.store(false, std::memory_order_release);
+            signal_camera_stop_native();
+            return;
+        }
+        void* data = get_data_raw[(void*)&request](0);
+        int size = get_layer_data_size[(void*)&request]();
+        const size_t expected = static_cast<size_t>(g_signal_capture_width) * static_cast<size_t>(g_signal_capture_height) * 4;
+        if (!data || size < 0 || static_cast<size_t>(size) < expected || !signal_capture::submit_rgba(static_cast<const uint8_t*>(data), static_cast<size_t>(size), g_signal_capture_width, g_signal_capture_height)) {
+            signal_capture::report_error("Unity AsyncGPUReadback returned an invalid RGBA32 buffer");
+            g_signal_async_readback_pending.store(false, std::memory_order_release);
+            signal_camera_stop_native();
+            return;
+        }
+        g_signal_async_readback_pending.store(false, std::memory_order_release);
+        if (g_signal_async_cleanup_pending) {
+            g_signal_async_cleanup_pending = false;
+            signal_destroy_capture_objects();
+        }
+    }
+
+    static bool signal_create_async_readback_action() {
+        if (g_signal_async_readback_action && g_signal_async_readback_action_handle) return true;
+        g_signal_async_readback_action = nullptr;
+        g_signal_async_readback_action_handle = 0;
+        auto request_class = BNM::Class("UnityEngine.Rendering", "AsyncGPUReadbackRequest");
+        if (!request_class.IsValid()) return false;
+        auto action_class = BNM::Class("System", "Action`1").GetGeneric({request_class.GetCompileTimeClass()});
+        if (!action_class.IsValid()) return false;
+        g_signal_async_readback_action = BNM::PRIVATE_DELEGATES::CreateDelegateFromCallable<void, signal_async_gpu_readback_request>(action_class, [](signal_async_gpu_readback_request request) {
+            signal_async_readback_complete(request);
+        });
+        if (!g_signal_async_readback_action) return false;
+        g_signal_async_readback_action_handle = new_handle((Il2CppObject*)g_signal_async_readback_action);
+        return g_signal_async_readback_action_handle != 0;
+    }
+
+    static void signal_async_capture_tick() {
+        if (!g_signal_capture_camera || !g_signal_capture_texture || !g_signal_selected_camera) return;
+        if (!signal_capture::enabled()) {
+            if (signal_capture::encoder_state() == 3) signal_camera_stop_native();
+            return;
+        }
+        if (!signal_capture::encoder_ready()) return;
+        if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return;
+        const auto now = std::chrono::steady_clock::now();
+        if (g_signal_srp_capture_armed) {
+            if (now - g_signal_srp_capture_arm_time > std::chrono::seconds(1)) {
+                g_signal_srp_capture_armed = false;
+                if (g_signal_capture_camera->IsValid()) g_signal_capture_camera->SetEnabled(false);
+                signal_capture::report_error("The active Scriptable Render Pipeline did not complete the Signal capture camera render callback");
+                signal_camera_stop_native();
+            }
+            return;
+        }
+        const auto interval = std::chrono::microseconds(1000000 / std::max(1, g_signal_capture_fps));
+        if (g_signal_last_async_capture.time_since_epoch().count() != 0 && now - g_signal_last_async_capture < interval) return;
+        if (!g_signal_capture_camera->IsValid() || !g_signal_capture_texture->IsValid() || !g_signal_selected_camera->IsValid()) {
+            signal_capture::report_error("The selected Unity Camera or private RenderTexture became invalid");
+            signal_camera_stop_native();
+            return;
+        }
+        static auto render = BNM::Class("UnityEngine", "Camera").GetMethod("Render", 0).cast<void>();
+        signal_copy_camera_settings(g_signal_capture_camera, g_signal_selected_camera);
+        g_signal_capture_camera->SetTargetTexture(g_signal_capture_texture);
+        g_signal_last_async_capture = now;
+        if (g_signal_srp_capture_mode) {
+            if (!signal_register_srp_end_camera_rendering()) {
+                signal_capture::report_error("Could not register RenderPipelineManager.endCameraRendering for the active Scriptable Render Pipeline");
+                signal_camera_stop_native();
+                return;
+            }
+            g_signal_srp_capture_armed = true;
+            g_signal_srp_capture_arm_time = now;
+            g_signal_capture_camera->SetEnabled(true);
+            return;
+        }
+        if (!render.IsValid()) {
+            signal_capture::report_error("Unity Camera.Render was not found for the Built-in Render Pipeline");
+            signal_camera_stop_native();
+            return;
+        }
+        g_signal_capture_camera->SetEnabled(false);
+        render[(void*)g_signal_capture_camera]();
+        signal_issue_async_readback();
+    }
+
+    static void signal_gles_camera_sync_tick() {
+        if (!signal_capture::enabled() || g_signal_capture_graphics_api != 11 || !g_signal_capture_camera || !g_signal_capture_texture || !g_signal_selected_camera) {
+            if (g_signal_capture_graphics_api == 11 && signal_capture::encoder_state() == 3) signal_camera_stop_native();
+            return;
+        }
+        if (!signal_capture::encoder_ready()) return;
+        if (!g_signal_capture_camera->IsValid() || !g_signal_capture_texture->IsValid() || !g_signal_selected_camera->IsValid()) {
+            signal_capture::report_error("The selected Unity Camera or private RenderTexture became invalid");
+            signal_camera_stop_native();
+            return;
+        }
+        signal_copy_camera_settings(g_signal_capture_camera, g_signal_selected_camera);
+        g_signal_capture_camera->SetTargetTexture(g_signal_capture_texture);
+        g_signal_capture_camera->SetEnabled(true);
+    }
+
+    static void signal_before_render_tick() {
+        if (g_signal_capture_graphics_api == 11) signal_gles_camera_sync_tick();
+        else signal_async_capture_tick();
+    }
+
+    static bool signal_register_before_render() {
+        if (g_signal_before_render_registered) return true;
+        if (!g_signal_before_render_action) {
+            g_signal_before_render_action = BNM::UnityEngine::CreateUnityAction([]() {
+                signal_before_render_tick();
+            });
+            if (!g_signal_before_render_action) return false;
+            g_signal_before_render_action_handle = new_handle((Il2CppObject*)g_signal_before_render_action);
+            if (!g_signal_before_render_action_handle) return false;
+        }
+        static auto add = BNM::Class("UnityEngine", "Application").GetMethod("add_onBeforeRender", 1).cast<void>();
+        if (!add.IsValid()) return false;
+        add((void*)g_signal_before_render_action);
+        g_signal_before_render_registered = true;
+        return true;
+    }
+
+    static int l_signal_poll(lua_State* L) {
+        int limit = lua_gettop(L) >= 1 && lua_isnumber(L, 1) ? (int)lua_tonumber(L, 1) : 64;
+        limit = std::max(1, std::min(128, limit));
+        std::deque<signal_input_event> events;
+        {
+            std::lock_guard<std::mutex> lock(g_signal_input_mutex);
+            while (!g_signal_input_queue.empty() && (int)events.size() < limit) {
+                events.push_back(std::move(g_signal_input_queue.front()));
+                g_signal_input_queue.pop_front();
+            }
+        }
+        lua_createtable(L, (int)events.size(), 0);
+        int index = 1;
+        for (const auto& event : events) {
+            lua_createtable(L, 0, 9);
+            lua_pushlstring(L, event.type.data(), event.type.size());
+            lua_setfield(L, -2, "type");
+            lua_pushlstring(L, event.key.data(), event.key.size());
+            lua_setfield(L, -2, "key");
+            lua_pushinteger(L, event.button);
+            lua_setfield(L, -2, "button");
+            lua_pushnumber(L, event.x);
+            lua_setfield(L, -2, "x");
+            lua_pushnumber(L, event.y);
+            lua_setfield(L, -2, "y");
+            lua_pushnumber(L, event.dx);
+            lua_setfield(L, -2, "dx");
+            lua_pushnumber(L, event.dy);
+            lua_setfield(L, -2, "dy");
+            lua_pushnumber(L, (lua_Number)event.sequence);
+            lua_setfield(L, -2, "sequence");
+            lua_pushnumber(L, event.timestamp);
+            lua_setfield(L, -2, "timestamp");
+            lua_rawseti(L, -2, index++);
+        }
+        return 1;
+    }
+
+    static int l_signal_push_frame(lua_State* L) {
+        size_t size = 0;
+        const char* bytes = luaL_checklstring(L, 1, &size);
+        std::string content_type = lua_isstring(L, 2) ? lua_tostring(L, 2) : "image/jpeg";
+        if (size == 0 || size > signal_frames::limit)
+            return luaL_error(L, "signal.push_frame: frame must be between 1 byte and 8 MiB");
+        if (content_type != "image/jpeg" && content_type != "image/png")
+            return luaL_error(L, "signal.push_frame: only image/jpeg and image/png are supported");
+        lua_pushnumber(L, (lua_Number)signal_frames::push(bytes, size, content_type));
+        return 1;
+    }
+
+    static int l_signal_pending(lua_State* L) {
+        std::lock_guard<std::mutex> lock(g_signal_input_mutex);
+        lua_pushnumber(L, (lua_Number)g_signal_input_queue.size());
+        return 1;
+    }
+
+    static int l_signal_clear(lua_State* L) {
+        std::lock_guard<std::mutex> lock(g_signal_input_mutex);
+        size_t count = g_signal_input_queue.size();
+        g_signal_input_queue.clear();
+        lua_pushnumber(L, (lua_Number)count);
+        return 1;
+    }
+
+    static int l_signal_cameras(lua_State* L) {
+        bool include_inactive = lua_gettop(L) < 1 || !lua_isboolean(L, 1) || lua_toboolean(L, 1);
+        auto cameras = signal_get_cameras(include_inactive, false);
+        lua_createtable(L, (int)cameras.size(), 0);
+        int index = 1;
+        for (const auto& camera : cameras) {
+            if (!camera.camera || !camera.camera->IsValid()) continue;
+            signal_push_camera(L, camera);
+            lua_rawseti(L, -2, index++);
+        }
+        return 1;
+    }
+
+    static int l_signal_camera_diagnostics(lua_State* L) {
+        signal_camera_scan_diagnostics diagnostics;
+        {
+            std::lock_guard<std::mutex> lock(g_signal_camera_diagnostics_mutex);
+            diagnostics = g_signal_camera_diagnostics;
+        }
+        lua_createtable(L, 0, 14);
+        lua_pushboolean(L, diagnostics.camera_class_valid);
+        lua_setfield(L, -2, "camera_class_valid");
+        lua_pushinteger(L, diagnostics.main_camera_id);
+        lua_setfield(L, -2, "main_camera_id");
+        lua_pushinteger(L, diagnostics.all_cameras_count);
+        lua_setfield(L, -2, "all_cameras_count");
+        lua_pushboolean(L, diagnostics.all_cameras_array_valid);
+        lua_setfield(L, -2, "all_cameras_array_valid");
+        lua_pushinteger(L, diagnostics.all_cameras_array_count);
+        lua_setfield(L, -2, "all_cameras_array_count");
+        lua_pushboolean(L, diagnostics.find_objects_array_valid);
+        lua_setfield(L, -2, "find_objects_array_valid");
+        lua_pushinteger(L, diagnostics.find_objects_array_count);
+        lua_setfield(L, -2, "find_objects_array_count");
+        lua_pushboolean(L, diagnostics.resources_array_valid);
+        lua_setfield(L, -2, "resources_array_valid");
+        lua_pushinteger(L, diagnostics.resources_array_count);
+        lua_setfield(L, -2, "resources_array_count");
+        lua_pushinteger(L, diagnostics.accepted);
+        lua_setfield(L, -2, "accepted");
+        lua_pushinteger(L, diagnostics.rejected_invalid);
+        lua_setfield(L, -2, "rejected_invalid");
+        lua_pushinteger(L, diagnostics.rejected_game_object);
+        lua_setfield(L, -2, "rejected_game_object");
+        lua_pushinteger(L, diagnostics.rejected_scene);
+        lua_setfield(L, -2, "rejected_scene");
+        lua_pushinteger(L, diagnostics.rejected_instance_id);
+        lua_setfield(L, -2, "rejected_instance_id");
+        return 1;
+    }
+
+    static int l_signal_refresh_cameras(lua_State* L) {
+        bool include_inactive = lua_gettop(L) < 1 || !lua_isboolean(L, 1) || lua_toboolean(L, 1);
+        auto cameras = signal_get_cameras(include_inactive, true);
+        lua_createtable(L, (int)cameras.size(), 0);
+        int index = 1;
+        for (const auto& camera : cameras) {
+            if (!camera.camera || !camera.camera->IsValid()) continue;
+            signal_push_camera(L, camera);
+            lua_rawseti(L, -2, index++);
+        }
+        return 1;
+    }
+
+    static int l_signal_select_camera(lua_State* L) {
+        if (lua_gettop(L) < 1 || !lua_isnumber(L, 1)) return luaL_error(L, "signal.select_camera expects a camera instance id from signal.cameras()");
+        int id = (int)lua_tonumber(L, 1);
+        auto cameras = signal_get_cameras(true, false);
+        auto found = std::find_if(cameras.begin(), cameras.end(), [&](const signal_camera_entry& camera) { return camera.id == id && camera.camera && camera.camera->IsValid(); });
+        if (found == cameras.end()) {
+            cameras = signal_get_cameras(true, true);
+            found = std::find_if(cameras.begin(), cameras.end(), [&](const signal_camera_entry& camera) { return camera.id == id && camera.camera && camera.camera->IsValid(); });
+        }
+        if (found == cameras.end()) return luaL_error(L, "camera id %d was not found in a loaded Unity scene; call signal.refresh_cameras()", id);
+        if (g_signal_capture_object) signal_camera_stop_native();
+        if (g_signal_selected_camera_handle) free_handle(g_signal_selected_camera_handle);
+        g_signal_selected_camera = found->camera;
+        g_signal_selected_camera_handle = new_handle((Il2CppObject*)found->camera);
+        g_signal_selected_camera_id = found->id;
+        signal_push_camera(L, *found);
+        return 1;
+    }
+
+    static int l_signal_selected_camera(lua_State* L) {
+        if (!g_signal_selected_camera || !g_signal_selected_camera->IsValid()) {
+            g_signal_selected_camera = nullptr;
+            g_signal_selected_camera_id = 0;
+            if (g_signal_selected_camera_handle) free_handle(g_signal_selected_camera_handle);
+            g_signal_selected_camera_handle = 0;
+            lua_pushnil(L);
+            return 1;
+        }
+        auto cameras = signal_get_cameras(true, false);
+        auto found = std::find_if(cameras.begin(), cameras.end(), [](const signal_camera_entry& camera) { return camera.camera && camera.camera->IsValid() && camera.id == g_signal_selected_camera_id; });
+        if (found == cameras.end()) {
+            cameras = signal_get_cameras(true, true);
+            found = std::find_if(cameras.begin(), cameras.end(), [](const signal_camera_entry& camera) { return camera.camera && camera.camera->IsValid() && camera.id == g_signal_selected_camera_id; });
+        }
+        if (found == cameras.end()) {
+            g_signal_selected_camera = nullptr;
+            g_signal_selected_camera_id = 0;
+            if (g_signal_selected_camera_handle) free_handle(g_signal_selected_camera_handle);
+            g_signal_selected_camera_handle = 0;
+            lua_pushnil(L);
+            return 1;
+        }
+        signal_push_camera(L, *found);
+        return 1;
+    }
+
+    static int l_signal_start_camera(lua_State* L) {
+        if (!g_signal_selected_camera || !g_signal_selected_camera->IsValid()) return luaL_error(L, "no camera selected; call signal.select_camera(camera.id) first");
+        int width = lua_gettop(L) >= 1 && lua_isnumber(L, 1) ? (int)lua_tonumber(L, 1) : 960;
+        int height = lua_gettop(L) >= 2 && lua_isnumber(L, 2) ? (int)lua_tonumber(L, 2) : 540;
+        int fps = lua_gettop(L) >= 3 && lua_isnumber(L, 3) ? (int)lua_tonumber(L, 3) : 30;
+        int bitrate = lua_gettop(L) >= 4 && lua_isnumber(L, 4) ? (int)lua_tonumber(L, 4) : 4000000;
+        width = std::max(320, std::min(1920, width)) & ~1;
+        height = std::max(180, std::min(1080, height)) & ~1;
+        fps = std::max(5, std::min(60, fps));
+        bitrate = std::max(1000000, std::min(30000000, bitrate));
+        auto* source_camera = g_signal_selected_camera;
+        auto* source_object = source_camera->GetGameObject();
+        if (!source_object || !source_object->IsValid()) return luaL_error(L, "the selected camera GameObject is no longer valid");
+        auto* source_transform = source_camera->GetTransform();
+        if (!source_transform || !source_transform->IsValid()) return luaL_error(L, "the selected camera has no valid Transform");
+        if (g_signal_capture_object) signal_camera_stop_native();
+        if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return luaL_error(L, "the previous Unity GPU readback is still completing; retry after one frame");
+        auto* capture_object = BNM::UnityEngine::GameObject::Create("BNMExplorer Signal Camera");
+        if (!capture_object || !capture_object->IsValid()) return luaL_error(L, "could not create the Signal capture GameObject");
+        capture_object->SetActive(false);
+        capture_object->SetHideFlags(BNM::UnityEngine::HideFlags::HideAndDontSave);
+        auto* capture_component = capture_object->AddComponent("Camera", "UnityEngine");
+        auto* capture_camera = static_cast<BNM::UnityEngine::Camera*>(capture_component);
+        if (!capture_camera || !capture_camera->IsValid()) {
+            BNM::UnityEngine::Object::Destroy(capture_object);
+            return luaL_error(L, "could not add UnityEngine.Camera to the Signal capture GameObject");
+        }
+        auto* capture_transform = capture_object->GetTransform();
+        if (capture_transform && capture_transform->IsValid()) {
+            capture_transform->SetParent(source_transform, false);
+            capture_transform->SetLocalPosition(BNM::Structures::Unity::Vector3(0.0f, 0.0f, 0.0f));
+            capture_transform->SetLocalRotation(BNM::Structures::Unity::Quaternion());
+        }
+        signal_copy_camera_settings(capture_camera, source_camera);
+        auto* capture_texture = BNM::UnityEngine::RenderTexture::Create(width, height, 24);
+        if (!capture_texture || !capture_texture->IsValid() || !capture_texture->Create()) {
+            if (capture_texture && capture_texture->IsValid()) BNM::UnityEngine::Object::Destroy(capture_texture);
+            BNM::UnityEngine::Object::Destroy(capture_object);
+            return luaL_error(L, "could not allocate the Signal RenderTexture");
+        }
+        capture_texture->SetHideFlags(BNM::UnityEngine::HideFlags::HideAndDontSave);
+        capture_camera->SetTargetTexture(capture_texture);
+        capture_camera->SetEnabled(false);
+        capture_object->SetActive(true);
+        g_signal_capture_object = capture_object;
+        g_signal_capture_camera = capture_camera;
+        g_signal_capture_texture = capture_texture;
+        g_signal_capture_object_handle = new_handle((Il2CppObject*)capture_object);
+        g_signal_capture_camera_handle = new_handle((Il2CppObject*)capture_camera);
+        g_signal_capture_texture_handle = new_handle((Il2CppObject*)capture_texture);
+        g_signal_capture_width = width;
+        g_signal_capture_height = height;
+        g_signal_capture_fps = fps;
+        int graphics_api = BNM::UnityEngine::SystemInfo::GetGraphicsDeviceType();
+        g_signal_capture_graphics_api = graphics_api;
+        std::string error;
+        if (graphics_api == 11) {
+            capture_camera->SetEnabled(true);
+            void* native_texture = capture_texture->GetNativeTexturePtr();
+            uintptr_t native_handle = reinterpret_cast<uintptr_t>(native_texture);
+            if (native_handle == 0 || native_handle > 0xFFFFFFFFu) {
+                signal_camera_stop_native();
+                return luaL_error(L, "Unity did not return a valid GLES texture name for the Signal RenderTexture");
+            }
+            if (!signal_capture::start_texture(static_cast<uint32_t>(native_handle), width, height, width, height, fps, bitrate, error)) {
+                signal_camera_stop_native();
+                return luaL_error(L, "Signal GLES encoder start failed: %s", error.c_str());
+            }
+            if (!signal_register_before_render()) {
+                signal_camera_stop_native();
+                return luaL_error(L, "Could not register Unity Application.onBeforeRender for the GLES camera sync loop");
+            }
+        } else {
+            static auto supports_async_readback = BNM::Class("UnityEngine", "SystemInfo").GetMethod("get_supportsAsyncGPUReadback", 0).cast<bool>();
+            static auto readback_class = BNM::Class("UnityEngine.Rendering", "AsyncGPUReadback");
+            static auto request_class_check = BNM::Class("UnityEngine.Rendering", "AsyncGPUReadbackRequest");
+            const bool use_async = supports_async_readback.IsValid() && readback_class.IsValid() && request_class_check.IsValid() && supports_async_readback();
+            g_signal_sync_readback = !use_async;
+            if (g_signal_sync_readback) {
+                g_signal_readback_texture = BNM::UnityEngine::Texture2D::Create(width, height, 4, false);
+                if (!g_signal_readback_texture || !g_signal_readback_texture->IsValid()) {
+                    signal_camera_stop_native();
+                    return luaL_error(L, "could not allocate the Signal ReadPixels Texture2D");
+                }
+                g_signal_readback_texture->SetHideFlags(BNM::UnityEngine::HideFlags::HideAndDontSave);
+                g_signal_readback_texture_handle = new_handle((Il2CppObject*)g_signal_readback_texture);
+            }
+            if (!signal_capture::start_buffer(width, height, fps, bitrate, error)) {
+                signal_camera_stop_native();
+                return luaL_error(L, "Signal buffer encoder start failed: %s", error.c_str());
+            }
+            static auto get_current_pipeline = BNM::Class("UnityEngine.Rendering", "GraphicsSettings").GetMethod("get_currentRenderPipeline", 0).cast<void*>();
+            if (g_signal_sync_readback) {
+                g_signal_srp_capture_mode = false;
+            } else {
+                if (!get_current_pipeline.IsValid()) {
+                    signal_camera_stop_native();
+                    return luaL_error(L, "Unity GraphicsSettings.currentRenderPipeline is unavailable; cannot safely select the camera render path");
+                }
+                g_signal_srp_capture_mode = get_current_pipeline() != nullptr;
+            }
+            if (!signal_register_before_render()) {
+                signal_camera_stop_native();
+                return luaL_error(L, "Could not register Unity Application.onBeforeRender for the AsyncGPUReadback capture loop");
+            }
+            if (g_signal_srp_capture_mode && !signal_register_srp_end_camera_rendering()) {
+                signal_camera_stop_native();
+                return luaL_error(L, "Could not register RenderPipelineManager.endCameraRendering for the active Scriptable Render Pipeline");
+            }
+        }
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+
+    static int l_signal_stop_camera(lua_State* L) {
+        signal_camera_stop_native();
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+
+    static int l_signal_camera_status(lua_State* L) {
+        lua_createtable(L, 0, 18);
+        lua_pushboolean(L, signal_capture::enabled());
+        lua_setfield(L, -2, "running");
+        lua_pushinteger(L, g_signal_selected_camera_id);
+        lua_setfield(L, -2, "selected_camera_id");
+        lua_pushinteger(L, g_signal_capture_width);
+        lua_setfield(L, -2, "width");
+        lua_pushinteger(L, g_signal_capture_height);
+        lua_setfield(L, -2, "height");
+        lua_pushinteger(L, g_signal_capture_fps);
+        lua_setfield(L, -2, "fps");
+        lua_pushboolean(L, g_signal_capture_camera && g_signal_capture_camera->IsValid());
+        lua_setfield(L, -2, "capture_camera_valid");
+        lua_pushboolean(L, g_signal_capture_texture && g_signal_capture_texture->IsValid());
+        lua_setfield(L, -2, "render_texture_valid");
+        auto* selected_game_object = g_signal_selected_camera && g_signal_selected_camera->IsValid() ? g_signal_selected_camera->GetGameObject() : nullptr;
+        lua_pushboolean(L, selected_game_object && selected_game_object->IsValid());
+        lua_setfield(L, -2, "source_camera_valid");
+        int graphics_api = BNM::UnityEngine::SystemInfo::GetGraphicsDeviceType();
+        lua_pushinteger(L, graphics_api);
+        lua_setfield(L, -2, "graphics_api");
+        lua_pushinteger(L, g_signal_capture_graphics_api);
+        lua_setfield(L, -2, "capture_graphics_api");
+        lua_pushstring(L, g_signal_sync_readback ? "sync_read_pixels_builtin" : g_signal_capture_graphics_api == 11 ? "gles3_surface" : (g_signal_capture_graphics_api == 21 ? (g_signal_srp_capture_mode ? "vulkan_async_gpu_readback_srp" : "vulkan_async_gpu_readback_builtin") : (g_signal_capture_graphics_api == 0 ? "none" : (g_signal_srp_capture_mode ? "async_gpu_readback_srp" : "async_gpu_readback_builtin"))));
+        lua_setfield(L, -2, "capture_backend");
+        lua_pushboolean(L, g_signal_async_readback_pending.load(std::memory_order_acquire));
+        lua_setfield(L, -2, "readback_pending");
+        lua_pushboolean(L, signal_capture::enabled());
+        lua_setfield(L, -2, "capture_enabled");
+        lua_pushboolean(L, signal_capture::encoder_ready());
+        lua_setfield(L, -2, "encoder_ready");
+        lua_pushinteger(L, signal_capture::encoder_state());
+        lua_setfield(L, -2, "encoder_state");
+        lua_pushinteger(L, (lua_Integer)signal_capture::submitted_input_frames());
+        lua_setfield(L, -2, "submitted_input_frames");
+        lua_pushinteger(L, (lua_Integer)signal_capture::dropped_input_frames());
+        lua_setfield(L, -2, "dropped_input_frames");
+        std::string error = signal_capture::last_error();
+        lua_pushlstring(L, error.data(), error.size());
+        lua_setfield(L, -2, "error");
+        return 1;
+    }
+
+    static void register_lua_signal(lua_State* L) {
+        lua_newtable(L);
+        lua_pushcfunction(L, l_signal_poll);
+        lua_setfield(L, -2, "poll");
+        lua_pushcfunction(L, l_signal_push_frame);
+        lua_setfield(L, -2, "push_frame");
+        lua_pushcfunction(L, l_signal_pending);
+        lua_setfield(L, -2, "pending");
+        lua_pushcfunction(L, l_signal_clear);
+        lua_setfield(L, -2, "clear");
+        lua_pushcfunction(L, l_signal_cameras);
+        lua_setfield(L, -2, "cameras");
+        lua_pushcfunction(L, l_signal_refresh_cameras);
+        lua_setfield(L, -2, "refresh_cameras");
+        lua_pushcfunction(L, l_signal_camera_diagnostics);
+        lua_setfield(L, -2, "camera_diagnostics");
+        lua_pushcfunction(L, l_signal_select_camera);
+        lua_setfield(L, -2, "select_camera");
+        lua_pushcfunction(L, l_signal_selected_camera);
+        lua_setfield(L, -2, "selected_camera");
+        lua_pushcfunction(L, l_signal_start_camera);
+        lua_setfield(L, -2, "start_camera");
+        lua_pushcfunction(L, l_signal_stop_camera);
+        lua_setfield(L, -2, "stop_camera");
+        lua_pushcfunction(L, l_signal_camera_status);
+        lua_setfield(L, -2, "camera_status");
+        lua_setglobal(L, "signal");
+    }
+
+#ifdef BNM_APP_NAMESPACE_CLOSE
+}
+#undef BNM_APP_NAMESPACE_CLOSE
+#endif

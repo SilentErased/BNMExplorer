@@ -1,6 +1,8 @@
 #include <Internals.hpp>
 #include <BNM/UserSettings/Il2CppMethodNames.hpp>
 
+extern "C" void BNMExplorerMarkLateInit() noexcept;
+
 using namespace BNM;
 
 #if UNITY_VER >= 192
@@ -50,6 +52,7 @@ IL2CPP::Il2CppClass *Internal::BNM_Class$$FromIl2CppType(IL2CPP::Il2CppReflectio
     Unhook(BNM_il2cpp_init_origin);
     Unhook(BNM_Class$$FromIl2CppType_origin);
 
+    BNMExplorerMarkLateInit();
     Load();
 
     return klass;

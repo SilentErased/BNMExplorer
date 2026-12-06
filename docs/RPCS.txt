@@ -1,0 +1,616 @@
+# Photon RPCs
+
+> This file explains how Photon PUN 2 Remote Procedure Calls work, how Unity games define and invoke them, and how to locate their handlers and call sites in managed assemblies, IL2CPP metadata, native binaries and live game objects.
+
+This document is a standalone reference for researching Unity multiplayer games. It does not depend on a particular game, mod menu, source archive or prefab set. The goal is to identify the actual networking path used by a game instead of replacing multiplayer behavior with local-only Unity changes.
+
+The main API covered here is Photon PUN 2 (`Photon.Pun`) on top of Photon Realtime (`Photon.Realtime`). Do not assume that a game uses PUN merely because it uses Photon. Identify the product and SDK version first.
+
+## Writing or researching Photon RPCs - rules for AI assistants (read before writing code)
+
+1. Identify the Photon product and version before using any API. PUN 2, Realtime, Fusion and Quantum have different object models and APIs.
+2. An RPC is a remote method invocation on a matching `PhotonView`. It is not a direct method call on Photon Cloud and it is not automatically a server-authoritative game action.
+3. Find the exact `PhotonView` used by the game action. The receiver resolves the RPC against the matching networked object on each receiving client.
+4. Find the receiving method and its real signature. Do not invent method names, argument types, overloads, enum values, `ViewID` values or event codes.
+5. Confirm that the RPC method is attached to the same `GameObject` as the relevant `PhotonView`. A method on a parent or child is not equivalent.
+6. Determine who sends the RPC, who receives it, whether the sender executes locally, and whether the call is buffered.
+7. Verify ownership and controller behavior separately from RPC target selection. `RpcTarget` does not grant ownership or authority.
+8. Confirm the remote object exists and has the same `ViewID` when the message is processed. A missing or not-yet-created view can cause an RPC to be lost.
+9. Inspect the game's own call site before invoking a handler. The handler may assume state that is normally prepared by the caller.
+10. A successful local `PhotonView.RPC` call proves only that the local API accepted the request. Verify the expected effects on other clients.
+11. Do not treat an RPC argument such as `Player`, `PhotonMessageInfo.Sender`, damage amount or item ID as trusted proof. In PUN, clients execute game code locally and can send client-originated data.
+12. Prefer the game's existing RPC path and payload format. Do not create a new event protocol when the game already has a method for the action.
+
+## RPC fundamentals
+
+A PUN RPC is a method marked with `[PunRPC]` and invoked through a `PhotonView`.
+
+```csharp
+using Photon.Pun;
+using Photon.Realtime;
+using UnityEngine;
+
+public class DoorNetwork : MonoBehaviourPun
+{
+    [PunRPC]
+    private void SetDoorState(bool isOpen, PhotonMessageInfo info)
+    {
+        ApplyDoorState(isOpen);
+    }
+
+    private void RequestOpen()
+    {
+        photonView.RPC("SetDoorState", RpcTarget.All, true);
+    }
+
+    private void ApplyDoorState(bool isOpen)
+    {
+    }
+}
+```
+
+The sender does not call `SetDoorState` directly. It calls `PhotonView.RPC`. PUN packages the method identifier, target view identifier and serialized arguments into a network event. Receiving clients resolve the matching `PhotonView`, find a compatible RPC method on that object's components and invoke it locally.
+
+The method body executes inside each receiving game's process. Photon Cloud relays and coordinates the event; it does not execute the game's C# method.
+
+### What an RPC does and does not guarantee
+
+An RPC can:
+
+- Deliver an invocation to the selected room participants.
+- Identify the network object through a `PhotonView` and its `ViewID`.
+- Carry serializable arguments.
+- Include sender context through a final `PhotonMessageInfo` parameter.
+- Be cached for later room participants when a buffered target is used.
+- Use server arrival order with a `ViaServer` target variant.
+
+An RPC does not automatically:
+
+- Run code on Photon Cloud.
+- Run code on a dedicated authoritative game server.
+- Validate that the requested action is legal in the game.
+- Grant the sender ownership or control of a `PhotonView`.
+- Synchronize arbitrary fields that the RPC does not explicitly change.
+- Guarantee that every client has loaded the target scene or instantiated the target object.
+- Make a client-originated argument trustworthy.
+- Return the remote method's C# return value to the sender.
+
+## The PhotonView is the RPC address
+
+A `PhotonView` identifies a networked `GameObject` across clients. Its `ViewID` is the network identifier used to route RPCs and other view-related messages.
+
+Important members and concepts to inspect:
+
+- `PhotonView.ViewID` - network identifier of the view.
+- `PhotonView.Owner` - player that owns the view, when it has an owner.
+- `PhotonView.Controller` - player currently controlling the view.
+- `PhotonView.IsMine` - whether the local player is the current controller.
+- `PhotonView.AmOwner` - whether the local player is the owner, when exposed by the installed version.
+- `PhotonView.Group` - interest group used by view-related traffic.
+- `PhotonView.ObservedComponents` - components used for view serialization.
+- `PhotonView.InstantiationData` - initial data attached to a network instantiate operation.
+- `PhotonView.OwnershipTransfer` - ownership transfer policy.
+
+Do not treat `ViewID` as a permanent object identifier. Runtime-instantiated views receive identifiers associated with the current room/session. IDs can change after leaving and rejoining a room or after a new instantiation.
+
+### Which GameObject receives an RPC
+
+PUN resolves an RPC for the `PhotonView` identified by the message. The receiving client must have the corresponding view. The RPC methods are expected on components attached to the exact same `GameObject` as that `PhotonView`.
+
+Do not assume that a method on a parent or child object will be discovered. Inspect the actual `PhotonView` GameObject and its attached components.
+
+A networked hierarchy can contain nested `PhotonView` components. Determine whether the RPC uses the root view or a nested view. A child object with its own view has a distinct routing identity and may have different ownership or lifetime behavior.
+
+### Multiple PhotonViews
+
+One GameObject can contain more than one component, but a PUN networked object is normally represented by its relevant root `PhotonView`. A hierarchy may contain nested networked objects. Record the exact view used by the call site rather than selecting the first `PhotonView` found in the scene.
+
+## Defining an RPC handler
+
+A PUN RPC handler is normally an instance method marked with `[PunRPC]`.
+
+```csharp
+[PunRPC]
+private void ApplyDamage(int amount, int sourceActor)
+{
+    health -= amount;
+}
+```
+
+Rules:
+
+- The method must be discoverable by PUN as an RPC method.
+- The method must be on the same GameObject as the target `PhotonView`.
+- The method must not be static.
+- Generic RPC methods are not supported.
+- Use `void` for RPC handlers. A non-void return value is ignored by PUN.
+- The sender's supplied arguments must match the receiver's RPC signature.
+- Every receiving build must contain a compatible method and compatible Photon RPC name mapping.
+- The final parameter may be `PhotonMessageInfo`. The caller does not supply it; PUN fills it.
+
+Avoid ambiguous RPC overloads. A method name can be resolved through PUN's RPC lookup rules, and incompatible overload sets can lead to ambiguous or version-dependent behavior. Use one unambiguous RPC signature per name unless the exact installed PUN version and its resolution behavior have been verified.
+
+An RPC can be declared `private` or `public` if the version's reflection path can discover it; do not infer discoverability from C# visibility alone. Inspect the actual PUN version and the game's compiled attributes.
+
+## PhotonMessageInfo
+
+`PhotonMessageInfo` is a special optional final argument on an RPC handler. It is not passed in the argument list supplied to `PhotonView.RPC`.
+
+Relevant information includes:
+
+- `info.Sender` - the `Player` associated with the sending actor.
+- `info.photonView` - the view associated with the invocation.
+- `info.SentServerTime` - server timestamp associated with the message, where supported by the installed version.
+
+Example:
+
+```csharp
+[PunRPC]
+private void TriggerAction(int actionId, PhotonMessageInfo info)
+{
+    int senderActor = info.Sender.ActorNumber;
+    ExecuteAction(actionId, senderActor);
+}
+```
+
+`PhotonMessageInfo.Sender` identifies the network sender as reported by Photon. It does not prove that the sender is allowed to perform the requested game action. PUN does not automatically validate game rules or prevent a modified client from submitting a fabricated game-level request.
+
+Do not send a `PhotonMessageInfo` object as an ordinary RPC argument. It is injected by PUN as the special final parameter.
+
+## Calling an RPC
+
+Typical PUN call:
+
+```csharp
+PhotonView view = GetComponent<PhotonView>();
+view.RPC("ApplyDamage", RpcTarget.All, 25, PhotonNetwork.LocalPlayer.ActorNumber);
+```
+
+A `MonoBehaviourPun` subclass can use its cached `photonView` property:
+
+```csharp
+photonView.RPC("SetDoorState", RpcTarget.All, true);
+```
+
+Common call forms include:
+
+```csharp
+view.RPC("MethodName", RpcTarget.All, argument);
+view.RPC("MethodName", RpcTarget.Others, argument);
+view.RPC("MethodName", RpcTarget.MasterClient, argument);
+view.RPC("MethodName", targetPlayer, argument);
+```
+
+Check the installed PUN API for available overloads. PUN 2 normally exposes an overload that accepts a `RpcTarget` and an overload that accepts a specific `Player`.
+
+The RPC method name is normally a string at the C# call site. PUN may replace it with a compact RPC identifier using the RPC list stored in `PhotonServerSettings`.
+
+### Params arrays and object arrays
+
+PUN RPC arguments are serialized as an argument list. A C# `params object[]` parameter can make an array appear as multiple RPC arguments unless the array is explicitly passed as one object.
+
+If the receiving method expects one `object[]` argument, the sender must pass that array as a single RPC argument. The Photon documentation demonstrates this with an explicit cast to `object`.
+
+```csharp
+object[] payload = new object[] { 4, "item", true };
+view.RPC("ReceivePayload", RpcTarget.All, payload as object);
+
+[PunRPC]
+private void ReceivePayload(object[] payload)
+{
+    ProcessPayload(payload);
+}
+```
+
+When reconstructing a call from IL2CPP or Lua, determine whether the RPC expects multiple parameters or one array parameter. The managed method signature and the actual `object[]` passed to `PhotonView.RPC` must agree.
+
+## RpcTarget and receiver selection
+
+`RpcTarget` determines which clients execute the RPC. It does not control object ownership.
+
+Common PUN 2 targets:
+
+| Target | Intended recipients | Sender behavior |
+|---|---|---|
+| `All` | All clients in the room | Sender executes locally through the local shortcut; remote clients receive the event. |
+| `Others` | All other clients | Sender does not execute the RPC locally. |
+| `MasterClient` | Current Master Client | Executes on the Master Client; if sender is Master Client, local target handling applies. |
+| `AllBuffered` | All current clients and later joiners through the event cache | Sender executes locally and the RPC is cached. |
+| `OthersBuffered` | Other current clients and later joiners through the event cache | Sender does not execute locally; the RPC is cached. |
+| `AllViaServer` | All clients through the server relay | Sender receives the relayed event rather than using the immediate local `All` shortcut. |
+| `AllBufferedViaServer` | All clients through the server relay, with caching | Server-relayed ordering and buffered replay. |
+| `OthersViaServer` | Other clients through the server relay | Sender is excluded. |
+
+Confirm the exact enum members with the installed `RpcTarget` type. Do not copy enum values from a different PUN release or assume their numeric values.
+
+### All versus Others
+
+Use `All` when the sender and every other participant must run the same handler. In the common PUN path, the sender executes the method immediately and the event is sent to the other clients.
+
+Use `Others` when the sender has already performed its local action or when the method must run only on the other clients. Do not add a second local method call unless the original game call path does so.
+
+### MasterClient
+
+`MasterClient` targets the client currently designated as room Master Client. It is not a dedicated server and does not imply server-side execution.
+
+The Master Client can host game-level coordination logic if the game implements it. That logic runs in the Master Client process and can be affected by disconnects, migration and client modification.
+
+### ViaServer ordering
+
+The normal `All` target can execute locally before the server relays the RPC to others. That local shortcut can produce a different observed order on the sender than on remote clients.
+
+A `ViaServer` target sends through the server relay so all receiving clients process the events in server arrival order. This can be important for ordered actions such as turn changes, round results or sequential state transitions.
+
+Server arrival order is not the same as authoritative validation. The relay orders received messages; it does not decide whether the action is legal.
+
+## Buffered RPCs
+
+Buffered RPC targets store the RPC in the room event cache. A player joining later can receive and execute the buffered RPC after joining.
+
+Use buffering for persistent event history that late joiners genuinely need, such as a sequence of state-building events. Do not use it as a substitute for a current state snapshot when the buffer can grow without bound.
+
+Risks:
+
+- Long buffers increase join-time traffic and replay work.
+- A late joiner may execute old actions in sequence.
+- Repeatedly buffering transient effects can create duplicates or stale state.
+- Cached RPCs are tied to the relevant PhotonView and room cache lifetime.
+- Destroying a networked object through the supported PUN path also removes related cached instantiate data and buffered RPCs for its hierarchy.
+- Room cache cleanup and actor-leave behavior affect whether events remain available.
+
+Prefer custom room/player properties or a compact current-state representation when late joiners need the latest state rather than every historical action.
+
+Do not assume a buffered RPC is globally persistent. It is room-cache data subject to room lifetime and cache cleanup rules.
+
+### Buffer investigation
+
+Search for:
+
+- `RpcTarget.AllBuffered`
+- `RpcTarget.OthersBuffered`
+- `RpcTarget.AllBufferedViaServer`
+- `PhotonNetwork.RemoveRPCs`
+- `PhotonNetwork.RemoveBufferedRPCs`
+- `PhotonNetwork.CleanRpcBufferIfMine`
+- `PhotonNetwork.Destroy`
+- `EventCaching`
+- `RemoveFromRoomCache`
+- `CleanupCacheOnLeave`
+
+These names vary by PUN/Realtime version. Resolve them against the actual installed assemblies before invoking them.
+
+## RPC name lookup and RpcList
+
+PUN can compile RPC method names into a compact lookup list. The list is stored through `PhotonServerSettings` and maps RPC names to identifiers used by the networking layer.
+
+Important consequences:
+
+- A call written as `view.RPC("OpenDoor", ...)` may be transmitted using an integer RPC identifier rather than the string.
+- Different game builds can have different RPC name lists or different identifier mappings.
+- Two builds with mismatched RPC lists can interpret identifiers differently.
+- RPC identifiers must not be assumed stable across versions, platforms, builds or stripped metadata.
+- A runtime dump of a numeric RPC identifier is not enough to recover the method name without the matching game's RPC list or a verified call/handler mapping.
+
+Look for `PhotonServerSettings`, `RpcList`, RPC list hash functions, editor refresh code and any runtime RPC name cache. Do not hardcode an RPC identifier copied from another game's build.
+
+## RPC argument serialization
+
+PUN sends RPC arguments through Photon serialization. Every argument must be supported by the installed Photon serializer or have a custom type registration that is present on every relevant client.
+
+Common supported categories include primitive values, strings, byte arrays, supported arrays, supported Unity structs and Photon-supported data structures. Exact support depends on the Photon Realtime/PUN version.
+
+Inspect:
+
+- `ExitGames.Client.Photon.Protocol`
+- `PhotonPeer.RegisterType`
+- `PhotonNetwork.RegisterPhotonClasses`
+- `CustomTypes`
+- `SerializeMethod`
+- `DeserializeMethod`
+- `PhotonStream`
+- `SendNext`
+- `ReceiveNext`
+
+Do not assume arbitrary Unity components, `GameObject`, `Transform`, `MonoBehaviour`, delegates or arbitrary managed class instances can be sent as ordinary RPC arguments.
+
+For a custom type, identify its registration code and the serialize/deserialize functions. Confirm that the receiver registers the same type code and compatible serializers before the message is received.
+
+### Arrays and nested data
+
+Check the exact declared argument type:
+
+- `byte[]` is often used for compact binary payloads.
+- `object[]` can carry several serializable values as one logical argument when passed as one object.
+- `Vector3`, `Quaternion`, `Color` and similar Unity values may be supported by the installed serializer.
+- A list or dictionary is not automatically valid merely because it is a standard .NET collection. Check the serializer and any custom registration.
+
+Do not convert data to a different shape without checking the receiving method. The method may cast values directly and throw when the type or array layout differs.
+
+## RPC versus RaiseEvent versus properties versus serialization
+
+| Mechanism | Use it for | Needs PhotonView | Late-join state |
+|---|---|---|---|
+| RPC | Calling a named method on a particular network object | Yes | Only when buffered or reconstructed separately |
+| `PhotonNetwork.RaiseEvent` | Sending an event identified by a byte code without a PhotonView target | No | Optional event-cache behavior |
+| Custom room/player properties | Storing current shared key/value state | No | Current property values are available to joining room participants |
+| `OnPhotonSerializeView` | Repeated state updates for a PhotonView | Yes | Not a durable history; initialize the current state separately |
+| `PhotonNetwork.Instantiate` | Creating a networked object and synchronizing its creation | Yes, on the prefab | Instantiate event is cached by PUN while relevant to the room |
+
+Decision rules:
+
+- Use an RPC when the game has a specific method on a known network object and all receivers need to execute that method.
+- Use `RaiseEvent` when the message is not naturally attached to a PhotonView or when the game's protocol is event-code based.
+- Use custom properties for values that represent current room/player state and must be visible to late joiners.
+- Use `OnPhotonSerializeView` for continuously changing state such as position, rotation, animation values or small recurring state updates.
+- Use `PhotonNetwork.Instantiate` for network object creation rather than creating a local GameObject and expecting other clients to discover it.
+
+## Scene timing and missing RPCs
+
+RPC delivery depends on the receiving client having the matching PhotonView at the time the event is processed. If the view has not been instantiated, has already been destroyed or is absent because the client has not loaded the required scene, the RPC cannot be resolved normally.
+
+Inspect:
+
+- `PhotonNetwork.AutomaticallySyncScene`
+- `PhotonNetwork.LoadLevel`
+- `PhotonNetwork.IsMessageQueueRunning`
+- `PhotonNetwork.CurrentRoom`
+- `PhotonView.ViewID`
+- scene `PhotonView` identifiers
+- `OnEnable`, `Start`, `Awake` and scene-load callbacks
+
+When the game coordinates levels through PUN, inspect whether the Master Client calls `PhotonNetwork.LoadLevel` and whether automatic scene synchronization is enabled before connection. Do not substitute `SceneManager.LoadScene` blindly; local scene loading can leave clients at different scene states.
+
+## RPC tracing in a game dump
+
+A dump is a signature map, not a complete execution trace. Find both ends of the RPC:
+
+1. The handler marked with `[PunRPC]` or otherwise discoverable by PUN.
+2. The call site that invokes `PhotonView.RPC`.
+3. The code that obtains the target `PhotonView`.
+4. The code that determines the target enum or target player.
+5. The code that builds the argument list.
+6. The game action that changes actual state after the handler is invoked.
+
+Do not stop after finding a method with a promising name. A method called `GiveItem`, `SpawnObject`, `SetHealth` or `KillPlayer` may be a local helper, a server message handler, an RPC handler, a UI event or an unused method. Confirm the call graph and network API boundary.
+
+### Search terms
+
+Search case-insensitively across assemblies, metadata and strings for:
+
+- `PunRPC`
+- `PunRPCAttribute`
+- `PhotonView`
+- `PhotonView.RPC`
+- `RPC`
+- `RpcTarget`
+- `PhotonMessageInfo`
+- `PhotonServerSettings`
+- `RpcList`
+- `ViewID`
+- `Owner`
+- `Controller`
+- `IsMine`
+- `AllBuffered`
+- `OthersBuffered`
+- `ViaServer`
+- `PhotonNetwork.RaiseEvent`
+- `PunEvent`
+- `IOnEventCallback`
+- `EventReceived`
+- `OnEvent`
+
+Search game-specific verbs and nouns as well: `Spawn`, `Destroy`, `Grab`, `Drop`, `Pickup`, `Throw`, `Use`, `Interact`, `Damage`, `Heal`, `Revive`, `Teleport`, `Door`, `Lever`, `Round`, `StartGame`, `EndGame`, `Purchase`, `Equip`, `Score`, `Team`.
+
+### Managed assemblies
+
+For Mono games, inspect the assemblies in the game's `*_Data/Managed` directory. Typical Photon files include:
+
+- `PhotonUnityNetworking.dll`
+- `PhotonRealtime.dll`
+- `Photon3Unity3D.dll`
+- `PhotonChat.dll` when Photon Chat is included
+
+Assembly names are not the same thing as namespaces. `Photon.Pun` is a namespace; the assembly commonly containing PUN 2 classes is named `PhotonUnityNetworking.dll`. `Photon.Realtime` is commonly in `PhotonRealtime.dll`. `ExitGames.Client.Photon` is commonly in `Photon3Unity3D.dll`.
+
+The game can merge, rename, strip or package libraries differently. Confirm actual assembly identity rather than relying only on these conventional names.
+
+Use ILSpy, dnSpyEx or dotPeek to inspect:
+
+- `[PunRPC]` attributes on game methods.
+- `PhotonView.RPC` call sites.
+- `PhotonView` fields and properties.
+- `RpcTarget` enum names and numeric values.
+- `PhotonServerSettings.RpcList` contents.
+- serializers and custom type registration.
+- `OnPhotonSerializeView` implementations.
+- `IOnEventCallback.OnEvent` implementations.
+
+### IL2CPP games
+
+The original managed DLLs may not exist in usable form. Locate:
+
+- `GameAssembly.dll` on Windows IL2CPP builds.
+- `libil2cpp.so` on Android/Linux IL2CPP builds.
+- `global-metadata.dat` for managed type and method metadata.
+- Unity `Managed` and plugin directories for any remaining managed assemblies.
+
+Use Il2CppDumper, Cpp2IL or Il2CppInspector according to Unity version, metadata format and binary compatibility. Inspect both the generated dummy assemblies and the metadata/native call mapping. A generated C# declaration does not prove a method has a live native implementation.
+
+For LuaBNM, use runtime reflection when IL2CPP types are loaded:
+
+```lua
+local photon_view_class = find_class("Photon.Pun.PhotonView")
+if not is_valid(photon_view_class) then
+    print("PhotonView class not found")
+    return
+end
+
+print(photon_view_class:dump())
+
+for _, method in ipairs(photon_view_class:list_methods("RPC", true)) do
+    print(method.name, method.params, method.type, method.address)
+end
+```
+
+Find candidate methods and inspect their declaring class, parameter types, static/instance status and overloads before invoking anything.
+
+### Runtime object inspection
+
+At runtime, locate actual `PhotonView` instances and inspect their GameObjects, IDs and ownership state. Do not assume that a class reference is an instance or that the first view returned belongs to the desired object.
+
+```lua
+local views = find_objects_of_type("Photon.Pun.PhotonView")
+
+for _, view in ipairs(views) do
+    if is_valid(view) then
+        local game_object = view.gameObject
+        local owner = view.Owner
+        local controller = view.Controller
+        print(view.ViewID, game_object.name, view.IsMine, owner and owner.ActorNumber, controller and controller.ActorNumber)
+    end
+end
+```
+
+`find_objects_of_type` can be expensive. Cache results and refresh only when the room, scene or object population changes. Revalidate references before later use because Unity objects can be destroyed.
+
+### Inspecting the RPC handler
+
+After locating a candidate component:
+
+1. Confirm its `GameObject` is the same object as the intended `PhotonView`.
+2. Inspect all overloads and inherited members.
+3. Confirm the `[PunRPC]` attribute in a managed decompiler when available.
+4. If attributes were stripped or are not displayed, trace PUN's RPC registration and method discovery path for the exact build.
+5. Record exact parameter order and types.
+6. Confirm whether the final parameter is `PhotonMessageInfo`.
+7. Identify assumptions made inside the method: ownership, local player, room properties, object state, inventory state or manager singletons.
+8. Locate the normal sender call site and compare its arguments.
+
+### Inspecting the sender
+
+The sender's call site is often more useful than the handler name. Trace backward from `PhotonView.RPC`:
+
+- Where does the `PhotonView` come from?
+- Is it a field, component lookup, cached reference, parameter or singleton property?
+- Is `IsMine`, `AmOwner`, `Controller`, `Owner` or `IsMasterClient` checked first?
+- Which `RpcTarget` is selected?
+- Is there an explicit `Player` target?
+- Are arguments constants, fields, calculated values or newly allocated arrays?
+- Does the caller modify local state before or after sending?
+- Does the method perform validation before sending?
+- Does a game-specific wrapper choose the RPC name or payload?
+
+A direct invocation of a handler method is not equivalent to sending the RPC. A direct C# or Lua method call executes only in the local process. Use the actual game's network call path when network replication is required.
+
+## Calling through LuaBNM
+
+LuaBNM can find IL2CPP classes and methods by managed name and invoke them through runtime reflection. That capability does not automatically resolve PUN overloads, construct a valid `object[]`, choose the correct enum, find the correct live view or satisfy game-specific preconditions.
+
+The general inspection sequence is:
+
+```lua
+local photon_view_class = find_class("Photon.Pun.PhotonView")
+local rpc_target_class = find_class("Photon.Pun.RpcTarget")
+
+if not is_valid(photon_view_class) or not is_valid(rpc_target_class) then
+    print("PUN RPC API unavailable")
+    return
+end
+
+print(photon_view_class:dump())
+print(rpc_target_class:dump())
+```
+
+Check the method signature and enum values from the actual runtime before preparing an invocation. If the `RPC` overload expects `System.Object[]`, create a real IL2CPP object array with the exact element types expected by the call. Do not pass a Lua table and assume it becomes a managed `object[]` unless the LuaBNM conversion layer explicitly supports that conversion.
+
+```lua
+local object_class = find_class("System.Object")
+local payload = make_array("System.Object", { true })
+print(payload and payload.class_name)
+```
+
+The snippet demonstrates array construction only. It does not identify a target view, RPC name, target enum, game-specific arguments or a valid action.
+
+Before invoking `PhotonView.RPC`:
+
+- Verify the local client is in the expected room.
+- Verify the target view is a live instance and belongs to the intended network object.
+- Read its current `ViewID` and ownership/controller state.
+- Resolve the `RpcTarget` enum member from the installed assembly rather than guessing its integer.
+- Resolve the exact `RPC` overload and its parameter count/types.
+- Construct the argument array using the expected managed element types.
+- Confirm the receiving handler exists and has the same signature in the installed game build.
+- Use the game's normal caller path when it performs required setup or validation.
+
+Do not call a method merely because `find_class` returned a valid class. A class reference is not a live `PhotonView` instance.
+
+### LuaBNM RPC invocation pattern
+
+The following pattern applies only after runtime inspection has identified a real `PhotonView` instance, the exact handler signature and the matching `RPC` overload. It is not a generic way to invoke an unknown game action.
+
+```lua
+local rpc_target_values = enum_values("Photon.Pun.RpcTarget")
+local all_target = rpc_target_values and rpc_target_values.All
+local arguments = make_array("System.Object", { true })
+local rpc_method = target_view:get_method("RPC", 3)
+
+if not is_valid(target_view) or not rpc_method:is_valid() or all_target == nil or not arguments then
+    print("RPC invocation prerequisites are missing")
+    return
+end
+
+rpc_method("SetDoorState", all_target, arguments)
+```
+
+This example assumes the inspected PUN build exposes a three-argument `RPC(string, RpcTarget, object[])` overload, the handler is `SetDoorState(bool)`, and `target_view` is the correct live view. Verify these assumptions from the actual method metadata before using the pattern. Some builds expose multiple overloads with the same argument count; `get_method(name, argc)` may not be sufficient to distinguish them. In that case, identify the exact overload through `find_methods`, `list_methods`, decompiled metadata or a game-side wrapper.
+
+LuaBNM converts enum values as numbers and can create managed arrays with `make_array`. A Lua table is not automatically a managed `System.Object[]`. For value types, references, nested arrays or custom Photon types, verify the element boxing and marshalling behavior against LuaBNM's actual conversion rules.
+
+The call must still satisfy PUN requirements: connected room, correct network view, matching RPC handler, compatible argument serialization, correct target and the game's required preconditions. Calling `PhotonView.RPC` does not bypass the game's RPC protocol or create authority that the local actor does not have.
+
+## Common RPC failures
+
+| Symptom | Likely cause | What to inspect |
+|---|---|---|
+| Nothing happens on other clients | Local method was called instead of `PhotonView.RPC`, wrong target, wrong view or no room connection | Sender call site, target, `InRoom`, `ViewID` |
+| Sender changes state but others do not | `All` local shortcut was confused with network delivery, or the game made a local-only change | Actual RPC event, target selection and remote handler |
+| RPC method not found | Missing `[PunRPC]`, wrong GameObject, wrong view, incompatible build or wrong RPC list | Attribute, component placement, RPC list/hash |
+| RPC parameter error | Incorrect order, wrong type, array expanded into separate arguments, unsupported serialization | Handler signature and serialized argument layout |
+| RPC works only sometimes | Target object is not yet created, scene timing, message queue stopped, stale `ViewID` | Scene sync, instantiation order and `IsMessageQueueRunning` |
+| MasterClient does not run it | Master Client changed, wrong target or room state | `PhotonNetwork.MasterClient`, `IsMasterClient`, actor number |
+| Late joiner misses state | RPC was not buffered and state was not stored elsewhere | Buffer target, properties, instantiate cache, snapshot logic |
+| Duplicate action | Both sender and RPC handler apply the same change, or a cached RPC replays | `All` versus `Others`, buffer contents, local caller order |
+| Different builds call different methods | RPC name-to-ID list mismatch | `PhotonServerSettings.RpcList`, RPC list hash, build version |
+
+## RPC research checklist
+
+Before documenting or using an RPC, record:
+
+- [ ] Photon product and exact SDK version.
+- [ ] Declaring assembly and namespace.
+- [ ] Handler class and method name.
+- [ ] `[PunRPC]` attribute or verified PUN registration path.
+- [ ] Exact handler parameter types and order.
+- [ ] Whether the final parameter is `PhotonMessageInfo`.
+- [ ] Exact `PhotonView` GameObject and `ViewID` source.
+- [ ] Sender call site and caller preconditions.
+- [ ] `RpcTarget` or explicit `Player` target.
+- [ ] Sender local-execution behavior.
+- [ ] Buffered or non-buffered behavior.
+- [ ] Serialization support for every argument.
+- [ ] Ownership/controller requirements.
+- [ ] Remote-side effect and how it was verified.
+- [ ] Scene/object timing requirements.
+- [ ] Whether the operation is merely client-coordinated or validated by a separate game backend.
+
+## Sources
+
+- PUN 2 RPCs and RaiseEvent: https://doc.photonengine.com/pun/current/gameplay/rpcsandraiseevent
+- PUN 2 PhotonView Instantiation: https://doc.photonengine.com/pun/current/gameplay/instantiation
+- PUN 2 Ownership and Control: https://doc.photonengine.com/pun/current/gameplay/ownershipandcontrol
+- PUN 2 Synchronization and State: https://doc.photonengine.com/pun/current/gameplay/synchronization-and-state
+- Photon Serialization: https://doc.photonengine.com/pun/current/reference/serialization-in-photon
+- Photon PUN API Reference: https://doc-api.photonengine.com/en/pun/current/
+- LuaBNM documentation: https://silenterased.github.io/BNMExplorer/llms.txt
+
+Research date: 2026-12-05. Photon documentation labels PUN 2 as maintenance/LTS. The `current` documentation paths can change as Photon updates its site. Verify enum members, overloads, serializer support and assembly names against the actual game build before applying this reference. Do not transfer PUN 2 APIs to Fusion, Quantum, PUN 1 or a custom Photon Realtime implementation without verification.

@@ -12,6 +12,7 @@
 #include "json.hpp"
 #include "httplib.h"
 #include "workspace.hpp"
+#include "fs_access.hpp"
 #include "lua_objects.hpp"
 
 #include "autodetect/variant_namespace.hpp"
@@ -1284,6 +1285,45 @@ static void l_array_fill_element(lua_State* L, l_array_view& view, int table_ind
     lua_pop(L, 1);
 }
 
+static int l_list_dir(lua_State* L) {
+    std::string resolved, error;
+    std::vector<fs_item> items;
+    if (!fs_list(luaL_optstring(L, 1, ""), resolved, items, error)) return luaL_error(L, "list_dir: %s", error.c_str());
+    lua_createtable(L, (int)items.size(), 0);
+    int index = 1;
+    for (const auto& it : items) {
+        lua_createtable(L, 0, 3);
+        lua_pushstring(L, it.name.c_str());
+        lua_setfield(L, -2, "name");
+        lua_pushboolean(L, it.dir);
+        lua_setfield(L, -2, "dir");
+        lua_pushnumber(L, (double)it.size);
+        lua_setfield(L, -2, "size");
+        lua_rawseti(L, -2, index++);
+    }
+    return 1;
+}
+
+static int l_read_file(lua_State* L) {
+    std::string data, error;
+    long long total = 0;
+    size_t max_bytes = lua_isnumber(L, 2) ? (size_t)lua_tonumber(L, 2) : 0;
+    if (!fs_read(luaL_checkstring(L, 1), max_bytes, data, total, error)) return luaL_error(L, "read_file: %s", error.c_str());
+    lua_pushlstring(L, data.data(), data.size());
+    return 1;
+}
+
+static int l_file_exists(lua_State* L) {
+    std::string resolved, error;
+    lua_pushboolean(L, fs_resolve(luaL_checkstring(L, 1), resolved, error));
+    return 1;
+}
+
+static int l_game_data_dir(lua_State* L) {
+    lua_pushstring(L, fs_default_root().c_str());
+    return 1;
+}
+
 static int l_make_array(lua_State* L) {
     Il2CppClass* elem_class = class_from_arg(L, 1);
     if (!class_metadata_readable(elem_class)) return luaL_error(L, "element class not found or invalid");
@@ -1295,8 +1335,17 @@ static int l_make_array(lua_State* L) {
     auto* arr = (Il2CppObject*)m.il2cpp_array_new(elem_class, (il2cpp_array_size_t)requested);
     if (!arr) return luaL_error(L, "array allocation failed");
     l_array_view view;
-    if (!l_array_view_init(arr, view) || view.elem_class != elem_class || view.length < (int32_t)requested)
-        return luaL_error(L, "array allocation returned invalid metadata");
+    if (!l_array_view_init(arr, view))
+        return luaL_error(L, "array allocation returned invalid metadata: array header is unreadable");
+    if (view.length < (int32_t)requested)
+        return luaL_error(L, "array allocation returned invalid metadata: length %d < %d", (int)view.length, (int)requested);
+    if (view.elem_class != elem_class) {
+        char a[256] = {}, b[256] = {};
+        safe_copy_cstring(view.elem_class->name, a, sizeof(a));
+        safe_copy_cstring(elem_class->name, b, sizeof(b));
+        if (strcmp(a, b) != 0)
+            return luaL_error(L, "array allocation returned invalid metadata: element class %s, expected %s", a, b);
+    }
     for (size_t i = 0; i < requested; i++)
         l_array_fill_element(L, view, 2, (int)i + 1, view.base + i * view.elem_size);
     push_object(L, arr);
@@ -1953,6 +2002,10 @@ static void l_register_stdlib(lua_State* L) {
     l_std_register(L, "enum_name", l_enum_name);
     l_std_register(L, "to_table", l_to_table);
     l_std_register(L, "make_array", l_make_array);
+    l_std_register(L, "list_dir", l_list_dir);
+    l_std_register(L, "read_file", l_read_file);
+    l_std_register(L, "file_exists", l_file_exists);
+    l_std_register(L, "game_data_dir", l_game_data_dir);
     l_std_register(L, "make_byte_array", l_make_byte_array);
     l_std_register(L, "array_set", l_array_set);
     l_std_register(L, "array_set_floats", l_array_set_floats);

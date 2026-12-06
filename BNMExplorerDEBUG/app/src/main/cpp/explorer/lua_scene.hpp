@@ -1,4 +1,14 @@
 #pragma once
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <mutex>
+#include <memory>
+#include <unordered_map>
+#include <vector>
+#include <utility>
 #include "lua_objects.hpp"
 
 #include "autodetect/variant_namespace.hpp"
@@ -49,30 +59,85 @@ static Array<Il2CppObject*>* find_objects_array(Il2CppClass* klass, char* err, s
     return nullptr;
 }
 
+struct lua_scene_cache_entry {
+    std::shared_ptr<const std::vector<Il2CppObject*>> objects;
+    std::chrono::steady_clock::time_point updated;
+};
+
+static std::mutex g_lua_scene_cache_mutex;
+static std::unordered_map<Il2CppClass*, lua_scene_cache_entry> g_lua_scene_cache;
+static constexpr size_t g_lua_scene_cache_limit = 64;
+static constexpr std::chrono::milliseconds g_lua_scene_cache_ttl{2000};
+
+static bool lua_scene_cache_read(Il2CppClass* klass, std::shared_ptr<const std::vector<Il2CppObject*>>& objects) {
+    std::lock_guard<std::mutex> lock(g_lua_scene_cache_mutex);
+    auto it = g_lua_scene_cache.find(klass);
+    if (it == g_lua_scene_cache.end()) return false;
+    if (std::chrono::steady_clock::now() - it->second.updated >= g_lua_scene_cache_ttl) {
+        g_lua_scene_cache.erase(it);
+        return false;
+    }
+    objects = it->second.objects;
+    return static_cast<bool>(objects);
+}
+
+static std::shared_ptr<const std::vector<Il2CppObject*>> lua_scene_cache_write(Il2CppClass* klass, std::vector<Il2CppObject*>&& objects) {
+    auto stored = std::make_shared<const std::vector<Il2CppObject*>>(std::move(objects));
+    std::lock_guard<std::mutex> lock(g_lua_scene_cache_mutex);
+    if (g_lua_scene_cache.size() >= g_lua_scene_cache_limit && g_lua_scene_cache.find(klass) == g_lua_scene_cache.end()) {
+        auto oldest = g_lua_scene_cache.begin();
+        for (auto it = g_lua_scene_cache.begin(); it != g_lua_scene_cache.end(); ++it)
+            if (it->second.updated < oldest->second.updated) oldest = it;
+        g_lua_scene_cache.erase(oldest);
+    }
+    g_lua_scene_cache[klass] = {stored, std::chrono::steady_clock::now()};
+    return stored;
+}
+
+static size_t lua_scene_cache_clear() {
+    std::lock_guard<std::mutex> lock(g_lua_scene_cache_mutex);
+    size_t count = g_lua_scene_cache.size();
+    g_lua_scene_cache.clear();
+    return count;
+}
+
+static int l_scene_invalidate_cache(lua_State* L) {
+    lua_pushnumber(L, (lua_Number)lua_scene_cache_clear());
+    return 1;
+}
+
 static int push_objects_of_class(lua_State* L, Il2CppClass* klass) {
-    char err[256];
-    auto* arr = find_objects_array(klass, err, sizeof(err));
-    if (err[0] != '\0') return luaL_error(L, "%s", err);
-    lua_newtable(L);
-    if (arr) {
-        if (!is_readable_bytes(arr, sizeof(Array<Il2CppObject*>)))
-            return luaL_error(L, "FindObjects returned an unreadable array");
-        size_t capacity = (size_t)arr->capacity;
-        if (capacity > 10000) capacity = 10000;
-        int n = 0;
-        constexpr size_t chunk_items = 256;
-        for (size_t offset = 0; offset < capacity; offset += chunk_items) {
-            size_t count = std::min(chunk_items, capacity - offset);
-            if (!is_readable_bytes(&arr->m_Items[offset], count * sizeof(Il2CppObject*)))
-                return luaL_error(L, "FindObjects returned an unreadable array buffer");
-            for (size_t i = 0; i < count; ++i) {
-                Il2CppObject* obj = arr->m_Items[offset + i];
-                if (!obj) continue;
-                push_object(L, obj);
-                if (!lua_isnil(L, -1)) lua_rawseti(L, -2, ++n);
-                else lua_pop(L, 1);
+    std::shared_ptr<const std::vector<Il2CppObject*>> objects;
+    if (!lua_scene_cache_read(klass, objects)) {
+        std::vector<Il2CppObject*> fresh_objects;
+        char err[256];
+        auto* arr = find_objects_array(klass, err, sizeof(err));
+        if (err[0] != '\0') return luaL_error(L, "%s", err);
+        if (arr) {
+            if (!is_readable_bytes(arr, sizeof(Array<Il2CppObject*>)))
+                return luaL_error(L, "FindObjects returned an unreadable array");
+            size_t capacity = (size_t)arr->capacity;
+            fresh_objects.reserve(capacity);
+            constexpr size_t chunk_items = 256;
+            for (size_t offset = 0; offset < capacity; offset += chunk_items) {
+                size_t count = std::min(chunk_items, capacity - offset);
+                if (!is_readable_bytes(&arr->m_Items[offset], count * sizeof(Il2CppObject*)))
+                    return luaL_error(L, "FindObjects returned an unreadable array buffer");
+                for (size_t i = 0; i < count; ++i) {
+                    Il2CppObject* obj = arr->m_Items[offset + i];
+                    if (obj) fresh_objects.push_back(obj);
+                }
             }
         }
+        objects = lua_scene_cache_write(klass, std::move(fresh_objects));
+    }
+    lua_newtable(L);
+    int n = 0;
+    for (Il2CppObject* obj : *objects) {
+        if (!obj) continue;
+        push_object(L, obj);
+        if (!lua_isnil(L, -1)) lua_rawseti(L, -2, ++n);
+        else lua_pop(L, 1);
     }
     return 1;
 }
@@ -139,7 +204,9 @@ static int l_destroy(lua_State* L) {
     if (!addr) return luaL_error(L, "object expected");
     bool has_delay = lua_gettop(L) >= 2 && lua_isnumber(L, 2);
     float delay = has_delay ? (float)lua_tonumber(L, 2) : 0.0f;
-    return destroy_object(L, addr, has_delay, delay);
+    int result = destroy_object(L, addr, has_delay, delay);
+    lua_scene_cache_clear();
+    return result;
 }
 
 static int l_scene_get_objects(lua_State* L) {
