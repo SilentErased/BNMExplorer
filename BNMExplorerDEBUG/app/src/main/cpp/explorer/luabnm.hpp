@@ -20,7 +20,7 @@ namespace BNM_APP_NAMESPACE {
 #endif
 
 static const char* lua_prelude_source = R"lua(
-luabnm_build = "2026-12-05a"
+luabnm_build = "2026-12-06a"
 game_object = find_class("UnityEngine.GameObject")
 unity_object = find_class("UnityEngine.Object")
 time = find_class("UnityEngine.Time")
@@ -277,6 +277,7 @@ static std::string execute_lua_chunk_impl(const std::string& code, const std::st
         } else {
             if (restart) {
                 stage = "restart_runtime";
+                signal_clear_input_callbacks(L);
                 for (auto& t : g_rt.tasks) t.dead = true;
                 lua_hooks_deactivate_all();
                 module_cache_reset(L);
@@ -386,6 +387,7 @@ static std::string execute_lua_workspace(const std::string& rel_path, bool prefe
 static void stop_lua_bnm() {
     std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
     if (g_rt.state) {
+        signal_clear_input_callbacks(g_rt.state);
         for (auto& t : g_rt.tasks)
             if (t.ref != LUA_NOREF && t.ref != LUA_REFNIL) luaL_unref(g_rt.state, LUA_REGISTRYINDEX, t.ref);
         for (auto& cb : g_rt.deferred)
@@ -423,6 +425,7 @@ static bool reset_lua_bnm(std::string& error) noexcept {
         g_rt.exec_depth = 0;
         g_rt.exec_output.clear();
         if (g_rt.state) {
+            signal_clear_input_callbacks(g_rt.state);
             lua_State* old = g_rt.state;
             g_rt.state = nullptr;
             lua_close(old);

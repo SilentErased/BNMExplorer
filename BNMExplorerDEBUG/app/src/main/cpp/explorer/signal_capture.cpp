@@ -995,6 +995,7 @@ static bool start_internal(int width, int height, int fps, int bitrate, uint32_t
         std::lock_guard<std::mutex> lock(g_input_mutex);
         g_input_queue.clear();
     }
+    set_error("");
     g_capture_enabled.store(true, std::memory_order_release);
     error.clear();
     return true;
@@ -1055,6 +1056,14 @@ uint64_t submitted_input_frames() {
 
 uint64_t dropped_input_frames() {
     return g_dropped_input_frames.load(std::memory_order_relaxed);
+}
+
+uint64_t captured_frames() {
+    return g_frame_counter.load(std::memory_order_relaxed);
+}
+
+bool hook_installed() {
+    return g_hook_installed.load(std::memory_order_acquire);
 }
 
 void stop() {

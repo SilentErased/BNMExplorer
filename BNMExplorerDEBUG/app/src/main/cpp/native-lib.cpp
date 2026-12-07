@@ -76,6 +76,67 @@ namespace BNM_APP_NAMESPACE {
         return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
 
+    static bool signal_handle_input_payload(const std::string& body, size_t& accepted, std::string& error) {
+        accepted = 0;
+        if (body.size() > 16384) {
+            error = "input payload is too large";
+            return false;
+        }
+        auto payload = nlohmann::json::parse(body, nullptr, false);
+        if (payload.is_discarded()) {
+            error = "invalid JSON";
+            return false;
+        }
+        nlohmann::json events;
+        if (payload.is_array()) {
+            events = payload;
+        } else if (payload.is_object()) {
+            auto events_it = payload.find("events");
+            events = events_it == payload.end() ? nlohmann::json::array() : *events_it;
+        } else {
+            error = "payload must be an object or array";
+            return false;
+        }
+        if (!events.is_array()) {
+            error = "events must be an array";
+            return false;
+        }
+        static const std::unordered_set<std::string> valid_types = {
+            "key_down", "key_up", "mouse_move", "mouse_down", "mouse_up", "mouse_wheel"
+        };
+        for (const auto& item : events) {
+            if (!item.is_object() || accepted >= 128) continue;
+            auto type_it = item.find("type");
+            if (type_it == item.end() || !type_it->is_string()) continue;
+            signal_input_event event;
+            event.type = type_it->get<std::string>();
+            if (valid_types.find(event.type) == valid_types.end()) continue;
+            auto read_text = [&item](const char* name) {
+                auto value = item.find(name);
+                return value != item.end() && value->is_string() ? value->get<std::string>() : std::string();
+            };
+            event.key = read_text("key");
+            event.code = read_text("code");
+            if (event.key.size() > 64 || event.code.size() > 64) continue;
+            if ((event.type == "key_down" || event.type == "key_up") && event.key.empty()) continue;
+            auto read_number = [&item](const char* name, double fallback) {
+                auto value = item.find(name);
+                return value != item.end() && value->is_number() ? value->get<double>() : fallback;
+            };
+            event.button = static_cast<int>(std::clamp(read_number("button", -1.0), -1.0, 31.0));
+            if ((event.type == "mouse_down" || event.type == "mouse_up") && event.button < 0) continue;
+            event.x = std::clamp(read_number("x", 0.0), 0.0, 1.0);
+            event.y = std::clamp(read_number("y", 0.0), 0.0, 1.0);
+            event.dx = std::clamp(read_number("dx", 0.0), -10000.0, 10000.0);
+            event.dy = std::clamp(read_number("dy", 0.0), -10000.0, 10000.0);
+            event.timestamp = now_seconds();
+            signal_queue_input(std::move(event));
+            ++accepted;
+        }
+        error.clear();
+        return true;
+    }
+
     static void attach_thread() {
         BNM::AttachIl2Cpp();
     }
@@ -2603,46 +2664,14 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Post("/api/signal/input",[](const httplib::Request& req, httplib::Response& res) {
-            auto payload = nlohmann::json::parse(req.body, nullptr, false);
-            if (payload.is_discarded()) {
-                res.status = 400;
-                res.set_content("{\"ok\":false,\"error\":\"invalid JSON\"}", "application/json");
-                return;
-            }
-            nlohmann::json events = payload.is_array() ? payload : payload.value("events", nlohmann::json::array());
-            if (!events.is_array()) {
-                res.status = 400;
-                res.set_content("{\"ok\":false,\"error\":\"events must be an array\"}", "application/json");
-                return;
-            }
             size_t accepted = 0;
-            for (const auto& item : events) {
-                if (!item.is_object() || accepted >= 128) continue;
-                auto type_it = item.find("type");
-                if (type_it == item.end() || !type_it->is_string()) continue;
-                signal_input_event event;
-                event.type = type_it->get<std::string>();
-                static const std::unordered_set<std::string> valid_types = {
-                    "key_down", "key_up", "mouse_move", "mouse_down", "mouse_up", "mouse_wheel"
-                };
-                if (valid_types.find(event.type) == valid_types.end()) continue;
-                auto key_it = item.find("key");
-                if (key_it != item.end() && key_it->is_string()) event.key = key_it->get<std::string>();
-                if (event.key.size() > 64) continue;
-                auto read_number = [&item](const char* name, double fallback) {
-                    auto value = item.find(name);
-                    return value != item.end() && value->is_number() ? value->get<double>() : fallback;
-                };
-                event.button = (int)read_number("button", -1.0);
-                event.x = read_number("x", 0.0);
-                event.y = read_number("y", 0.0);
-                event.dx = read_number("dx", 0.0);
-                event.dy = read_number("dy", 0.0);
-                event.timestamp = now_seconds();
-                signal_queue_input(std::move(event));
-                ++accepted;
+            std::string error;
+            if (!signal_handle_input_payload(req.body, accepted, error)) {
+                res.status = 400;
+                res.set_content(nlohmann::json{{"ok", false}, {"error", error}}.dump(), "application/json");
+                return;
             }
-            res.set_content("{\"ok\":true,\"accepted\":" + std::to_string(accepted) + "}", "application/json");
+            res.set_content(nlohmann::json{{"ok", true}, {"accepted", accepted}}.dump(), "application/json");
         });
 
         svr.Get("/api/assemblies",[](const httplib::Request&, httplib::Response& res) {
@@ -3669,7 +3698,11 @@ namespace BNM_APP_NAMESPACE {
         register_fs_routes(svr);
         register_mcp_routes(svr);
 
-        signal_ws::start(g_port + 1);
+        signal_ws::start(g_port + 1, [](const std::string& payload) {
+            size_t accepted = 0;
+            std::string error;
+            signal_handle_input_payload(payload, accepted, error);
+        });
 
         svr.listen("0.0.0.0", g_port);
     }

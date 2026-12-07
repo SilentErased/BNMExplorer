@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <atomic>
 #include <cstddef>
+#include <cmath>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -22,6 +23,7 @@ namespace BNM_APP_NAMESPACE {
     struct signal_input_event {
         std::string type;
         std::string key;
+        std::string code;
         int button = -1;
         double x = 0.0;
         double y = 0.0;
@@ -46,6 +48,17 @@ namespace BNM_APP_NAMESPACE {
     static std::deque<signal_input_event> g_signal_input_queue;
     static uint64_t g_signal_input_sequence = 0;
     static constexpr size_t g_signal_input_limit = 2048;
+    static int g_signal_keyboard_callback_ref = LUA_NOREF;
+    static int g_signal_mouse_move_callback_ref = LUA_NOREF;
+    static int g_signal_mouse_down_callback_ref = LUA_NOREF;
+    static int g_signal_mouse_up_callback_ref = LUA_NOREF;
+    static int g_signal_mouse_wheel_callback_ref = LUA_NOREF;
+    static std::atomic<uint32_t> g_signal_input_callback_mask{0};
+    static constexpr uint32_t signal_input_keyboard_mask = 1u << 0;
+    static constexpr uint32_t signal_input_mouse_move_mask = 1u << 1;
+    static constexpr uint32_t signal_input_mouse_down_mask = 1u << 2;
+    static constexpr uint32_t signal_input_mouse_up_mask = 1u << 3;
+    static constexpr uint32_t signal_input_mouse_wheel_mask = 1u << 4;
     static std::mutex g_signal_camera_mutex;
     static std::vector<signal_camera_entry> g_signal_camera_cache;
     static std::chrono::steady_clock::time_point g_signal_camera_cache_time{};
@@ -81,6 +94,8 @@ namespace BNM_APP_NAMESPACE {
     static int g_signal_capture_height = 0;
     static int g_signal_capture_fps = 0;
     static int g_signal_capture_graphics_api = 0;
+    static float g_signal_view_yaw = 0.0f;
+    static float g_signal_view_pitch = 0.0f;
 
     struct alignas(8) signal_async_gpu_readback_request {
         void* pointer;
@@ -101,8 +116,6 @@ namespace BNM_APP_NAMESPACE {
     static bool g_signal_before_render_registered = false;
     static bool g_signal_srp_end_camera_registered = false;
     static bool g_signal_srp_capture_mode = false;
-    static bool g_signal_srp_capture_armed = false;
-    static std::chrono::steady_clock::time_point g_signal_srp_capture_arm_time{};
     static BNM::UnityEngine::UnityAction<>* g_signal_before_render_action = nullptr;
     static BNM::Delegate<void>* g_signal_async_readback_action = nullptr;
     static BNM::Delegate<void>* g_signal_srp_end_camera_action = nullptr;
@@ -144,10 +157,36 @@ namespace BNM_APP_NAMESPACE {
         if (set_stereo_target_eye.IsValid()) set_stereo_target_eye[(void*)target](0);
     }
 
+    static void signal_apply_view_rotation() {
+        if (!g_signal_capture_object || !g_signal_capture_object->IsValid()) return;
+        auto* transform = g_signal_capture_object->GetTransform();
+        if (!transform || !transform->IsValid()) return;
+        transform->SetLocalRotation(BNM::Structures::Unity::Quaternion::FromEuler(g_signal_view_yaw, g_signal_view_pitch, 0.0f));
+    }
+
+    static void signal_reset_view_rotation() {
+        g_signal_view_yaw = 0.0f;
+        g_signal_view_pitch = 0.0f;
+        signal_apply_view_rotation();
+    }
+
     static void signal_queue_input(signal_input_event event) {
+        uint32_t required_mask = 0;
+        if (event.type == "key_down" || event.type == "key_up") required_mask = signal_input_keyboard_mask;
+        else if (event.type == "mouse_move") required_mask = signal_input_mouse_move_mask;
+        else if (event.type == "mouse_down") required_mask = signal_input_mouse_down_mask;
+        else if (event.type == "mouse_up") required_mask = signal_input_mouse_up_mask;
+        else if (event.type == "mouse_wheel") required_mask = signal_input_mouse_wheel_mask;
+        if (required_mask == 0 || (g_signal_input_callback_mask.load(std::memory_order_acquire) & required_mask) == 0) return;
         std::lock_guard<std::mutex> lock(g_signal_input_mutex);
         event.sequence = ++g_signal_input_sequence;
-        if (g_signal_input_queue.size() >= g_signal_input_limit) g_signal_input_queue.pop_front();
+        if (g_signal_input_queue.size() >= g_signal_input_limit) {
+            auto move_event = std::find_if(g_signal_input_queue.begin(), g_signal_input_queue.end(), [](const signal_input_event& queued) {
+                return queued.type == "mouse_move";
+            });
+            if (move_event != g_signal_input_queue.end()) g_signal_input_queue.erase(move_event);
+            else g_signal_input_queue.pop_front();
+        }
         g_signal_input_queue.push_back(std::move(event));
     }
 
@@ -300,8 +339,6 @@ namespace BNM_APP_NAMESPACE {
         g_signal_capture_fps = 0;
         g_signal_capture_graphics_api = 0;
         g_signal_srp_capture_mode = false;
-        g_signal_srp_capture_armed = false;
-        g_signal_srp_capture_arm_time = {};
         if (capture_camera && capture_camera->IsValid()) {
             capture_camera->SetEnabled(false);
             capture_camera->SetTargetTexture(nullptr);
@@ -334,11 +371,11 @@ namespace BNM_APP_NAMESPACE {
             if (remove_end.IsValid()) remove_end((void*)g_signal_srp_end_camera_action);
             g_signal_srp_end_camera_registered = false;
         }
-        g_signal_srp_capture_armed = false;
-        g_signal_srp_capture_arm_time = {};
     }
 
     static void signal_camera_stop_native() {
+        if (g_signal_capture_camera && g_signal_capture_camera->IsValid()) g_signal_capture_camera->SetEnabled(false);
+        signal_reset_view_rotation();
         signal_capture::stop();
         signal_remove_before_render();
         if (g_signal_async_readback_pending.load(std::memory_order_acquire)) {
@@ -418,11 +455,14 @@ namespace BNM_APP_NAMESPACE {
     }
 
     static void signal_srp_end_camera_rendering(signal_scriptable_render_context context, BNM::UnityEngine::Camera* camera) {
-        if (!g_signal_srp_capture_armed || !camera || camera != g_signal_capture_camera) return;
-        g_signal_srp_capture_armed = false;
-        g_signal_srp_capture_arm_time = {};
-        if (g_signal_capture_camera && g_signal_capture_camera->IsValid()) g_signal_capture_camera->SetEnabled(false);
-        if (signal_capture::enabled()) signal_issue_async_readback();
+        if (!g_signal_srp_capture_mode || !camera || camera != g_signal_capture_camera) return;
+        if (!signal_capture::enabled() || !signal_capture::encoder_ready()) return;
+        if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return;
+        const auto now = std::chrono::steady_clock::now();
+        const auto interval = std::chrono::microseconds(1000000 / std::max(1, g_signal_capture_fps));
+        if (g_signal_last_async_capture.time_since_epoch().count() != 0 && now - g_signal_last_async_capture < interval) return;
+        g_signal_last_async_capture = now;
+        signal_issue_async_readback();
     }
 
     static bool signal_register_srp_end_camera_rendering() {
@@ -511,44 +551,33 @@ namespace BNM_APP_NAMESPACE {
             return;
         }
         if (!signal_capture::encoder_ready()) return;
-        if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return;
-        const auto now = std::chrono::steady_clock::now();
-        if (g_signal_srp_capture_armed) {
-            if (now - g_signal_srp_capture_arm_time > std::chrono::seconds(1)) {
-                g_signal_srp_capture_armed = false;
-                if (g_signal_capture_camera->IsValid()) g_signal_capture_camera->SetEnabled(false);
-                signal_capture::report_error("The active Scriptable Render Pipeline did not complete the Signal capture camera render callback");
-                signal_camera_stop_native();
-            }
-            return;
-        }
-        const auto interval = std::chrono::microseconds(1000000 / std::max(1, g_signal_capture_fps));
-        if (g_signal_last_async_capture.time_since_epoch().count() != 0 && now - g_signal_last_async_capture < interval) return;
         if (!g_signal_capture_camera->IsValid() || !g_signal_capture_texture->IsValid() || !g_signal_selected_camera->IsValid()) {
             signal_capture::report_error("The selected Unity Camera or private RenderTexture became invalid");
             signal_camera_stop_native();
             return;
         }
-        static auto render = BNM::Class("UnityEngine", "Camera").GetMethod("Render", 0).cast<void>();
         signal_copy_camera_settings(g_signal_capture_camera, g_signal_selected_camera);
         g_signal_capture_camera->SetTargetTexture(g_signal_capture_texture);
-        g_signal_last_async_capture = now;
         if (g_signal_srp_capture_mode) {
             if (!signal_register_srp_end_camera_rendering()) {
                 signal_capture::report_error("Could not register RenderPipelineManager.endCameraRendering for the active Scriptable Render Pipeline");
                 signal_camera_stop_native();
                 return;
             }
-            g_signal_srp_capture_armed = true;
-            g_signal_srp_capture_arm_time = now;
             g_signal_capture_camera->SetEnabled(true);
             return;
         }
+        if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return;
+        const auto now = std::chrono::steady_clock::now();
+        const auto interval = std::chrono::microseconds(1000000 / std::max(1, g_signal_capture_fps));
+        if (g_signal_last_async_capture.time_since_epoch().count() != 0 && now - g_signal_last_async_capture < interval) return;
+        static auto render = BNM::Class("UnityEngine", "Camera").GetMethod("Render", 0).cast<void>();
         if (!render.IsValid()) {
             signal_capture::report_error("Unity Camera.Render was not found for the Built-in Render Pipeline");
             signal_camera_stop_native();
             return;
         }
+        g_signal_last_async_capture = now;
         g_signal_capture_camera->SetEnabled(false);
         render[(void*)g_signal_capture_camera]();
         signal_issue_async_readback();
@@ -592,42 +621,161 @@ namespace BNM_APP_NAMESPACE {
         return true;
     }
 
-    static int l_signal_poll(lua_State* L) {
-        int limit = lua_gettop(L) >= 1 && lua_isnumber(L, 1) ? (int)lua_tonumber(L, 1) : 64;
-        limit = std::max(1, std::min(128, limit));
+    static void signal_refresh_input_callback_state() {
+        uint32_t mask = 0;
+        if (g_signal_keyboard_callback_ref != LUA_NOREF && g_signal_keyboard_callback_ref != LUA_REFNIL) mask |= signal_input_keyboard_mask;
+        if (g_signal_mouse_move_callback_ref != LUA_NOREF && g_signal_mouse_move_callback_ref != LUA_REFNIL) mask |= signal_input_mouse_move_mask;
+        if (g_signal_mouse_down_callback_ref != LUA_NOREF && g_signal_mouse_down_callback_ref != LUA_REFNIL) mask |= signal_input_mouse_down_mask;
+        if (g_signal_mouse_up_callback_ref != LUA_NOREF && g_signal_mouse_up_callback_ref != LUA_REFNIL) mask |= signal_input_mouse_up_mask;
+        if (g_signal_mouse_wheel_callback_ref != LUA_NOREF && g_signal_mouse_wheel_callback_ref != LUA_REFNIL) mask |= signal_input_mouse_wheel_mask;
+        g_signal_input_callback_mask.store(mask, std::memory_order_release);
+    }
+
+    static int signal_set_input_callback(lua_State* L, int& callback_ref, const char* callback_name) {
+        if (!lua_isnoneornil(L, 1)) luaL_checktype(L, 1, LUA_TFUNCTION);
+        if (!mt_install()) {
+            std::string error = mt_last_error();
+            return luaL_error(L, "signal.%s requires the Unity main-thread hook: %s", callback_name, error.c_str());
+        }
+        g_rt.prefer_main.store(true, std::memory_order_release);
+        try {
+            rt_ensure_worker();
+        } catch (...) {
+            return luaL_error(L, "signal.%s could not start the Lua callback pump", callback_name);
+        }
+        int replacement = LUA_NOREF;
+        if (!lua_isnoneornil(L, 1)) {
+            lua_pushvalue(L, 1);
+            replacement = luaL_ref(L, LUA_REGISTRYINDEX);
+        }
+        if (callback_ref != LUA_NOREF && callback_ref != LUA_REFNIL) luaL_unref(L, LUA_REGISTRYINDEX, callback_ref);
+        callback_ref = replacement;
+        signal_refresh_input_callback_state();
+        if (g_signal_input_callback_mask.load(std::memory_order_acquire) == 0) {
+            std::lock_guard<std::mutex> lock(g_signal_input_mutex);
+            g_signal_input_queue.clear();
+        }
+        return 0;
+    }
+
+    static int l_signal_keyboard(lua_State* L) {
+        return signal_set_input_callback(L, g_signal_keyboard_callback_ref, "keyboard");
+    }
+
+    static int l_signal_mouse_move(lua_State* L) {
+        return signal_set_input_callback(L, g_signal_mouse_move_callback_ref, "mouse_move");
+    }
+
+    static int l_signal_mouse_down(lua_State* L) {
+        return signal_set_input_callback(L, g_signal_mouse_down_callback_ref, "mouse_down");
+    }
+
+    static int l_signal_mouse_up(lua_State* L) {
+        return signal_set_input_callback(L, g_signal_mouse_up_callback_ref, "mouse_up");
+    }
+
+    static int l_signal_mouse_wheel(lua_State* L) {
+        return signal_set_input_callback(L, g_signal_mouse_wheel_callback_ref, "mouse_wheel");
+    }
+
+    static void signal_push_input_event(lua_State* L, const signal_input_event& event) {
+        lua_createtable(L, 0, 11);
+        lua_pushlstring(L, event.type.data(), event.type.size());
+        lua_setfield(L, -2, "type");
+        lua_pushlstring(L, event.key.data(), event.key.size());
+        lua_setfield(L, -2, "key");
+        lua_pushlstring(L, event.code.data(), event.code.size());
+        lua_setfield(L, -2, "code");
+        lua_pushinteger(L, event.button);
+        lua_setfield(L, -2, "button");
+        lua_pushnumber(L, event.x);
+        lua_setfield(L, -2, "x");
+        lua_pushnumber(L, event.y);
+        lua_setfield(L, -2, "y");
+        lua_pushnumber(L, event.dx);
+        lua_setfield(L, -2, "dx");
+        lua_pushnumber(L, event.dy);
+        lua_setfield(L, -2, "dy");
+        lua_pushnumber(L, (lua_Number)event.sequence);
+        lua_setfield(L, -2, "sequence");
+        lua_pushnumber(L, event.timestamp);
+        lua_setfield(L, -2, "timestamp");
+    }
+
+    static void signal_invoke_input_callback(lua_State* L, int callback_ref, const signal_input_event& event) {
+        if (callback_ref == LUA_NOREF || callback_ref == LUA_REFNIL) return;
+        int base = lua_gettop(L);
+        double previous_deadline = g_rt.deadline;
+        rt_push_error_handler(L);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, callback_ref);
+        int argument_count = 0;
+        if (event.type == "key_down" || event.type == "key_up") {
+            lua_pushlstring(L, event.key.data(), event.key.size());
+            lua_pushstring(L, event.type == "key_down" ? "down" : "up");
+            signal_push_input_event(L, event);
+            argument_count = 3;
+        } else if (event.type == "mouse_move") {
+            lua_pushnumber(L, event.dx);
+            lua_pushnumber(L, event.dy);
+            signal_push_input_event(L, event);
+            argument_count = 3;
+        } else if (event.type == "mouse_down" || event.type == "mouse_up") {
+            lua_pushinteger(L, event.button);
+            signal_push_input_event(L, event);
+            argument_count = 2;
+        } else if (event.type == "mouse_wheel") {
+            lua_pushnumber(L, event.dx);
+            lua_pushnumber(L, event.dy);
+            signal_push_input_event(L, event);
+            argument_count = 3;
+        }
+        g_rt.deadline = rt_now() + callback_timeout_seconds;
+        if (lua_pcall(L, argument_count, 0, base + 1) != 0) {
+            const char* prefix = event.type == "key_down" || event.type == "key_up" ? "SignalKeyboardError: " : "SignalInputError: ";
+            rt_report_error(L, prefix);
+        }
+        g_rt.deadline = previous_deadline;
+        lua_settop(L, base);
+    }
+
+    static void signal_pump_input(lua_State* L) {
+        if (!L || L != g_rt.state || g_signal_input_callback_mask.load(std::memory_order_acquire) == 0) return;
         std::deque<signal_input_event> events;
         {
             std::lock_guard<std::mutex> lock(g_signal_input_mutex);
-            while (!g_signal_input_queue.empty() && (int)events.size() < limit) {
+            while (!g_signal_input_queue.empty() && events.size() < 256) {
                 events.push_back(std::move(g_signal_input_queue.front()));
                 g_signal_input_queue.pop_front();
             }
         }
-        lua_createtable(L, (int)events.size(), 0);
-        int index = 1;
         for (const auto& event : events) {
-            lua_createtable(L, 0, 9);
-            lua_pushlstring(L, event.type.data(), event.type.size());
-            lua_setfield(L, -2, "type");
-            lua_pushlstring(L, event.key.data(), event.key.size());
-            lua_setfield(L, -2, "key");
-            lua_pushinteger(L, event.button);
-            lua_setfield(L, -2, "button");
-            lua_pushnumber(L, event.x);
-            lua_setfield(L, -2, "x");
-            lua_pushnumber(L, event.y);
-            lua_setfield(L, -2, "y");
-            lua_pushnumber(L, event.dx);
-            lua_setfield(L, -2, "dx");
-            lua_pushnumber(L, event.dy);
-            lua_setfield(L, -2, "dy");
-            lua_pushnumber(L, (lua_Number)event.sequence);
-            lua_setfield(L, -2, "sequence");
-            lua_pushnumber(L, event.timestamp);
-            lua_setfield(L, -2, "timestamp");
-            lua_rawseti(L, -2, index++);
+            int callback_ref = LUA_NOREF;
+            if (event.type == "key_down" || event.type == "key_up") callback_ref = g_signal_keyboard_callback_ref;
+            else if (event.type == "mouse_move") callback_ref = g_signal_mouse_move_callback_ref;
+            else if (event.type == "mouse_down") callback_ref = g_signal_mouse_down_callback_ref;
+            else if (event.type == "mouse_up") callback_ref = g_signal_mouse_up_callback_ref;
+            else if (event.type == "mouse_wheel") callback_ref = g_signal_mouse_wheel_callback_ref;
+            signal_invoke_input_callback(L, callback_ref, event);
         }
-        return 1;
+    }
+
+    static void signal_clear_input_callbacks(lua_State* L) {
+        if (L) {
+            int* refs[] = {
+                &g_signal_keyboard_callback_ref,
+                &g_signal_mouse_move_callback_ref,
+                &g_signal_mouse_down_callback_ref,
+                &g_signal_mouse_up_callback_ref,
+                &g_signal_mouse_wheel_callback_ref
+            };
+            for (int* ref : refs) {
+                if (*ref != LUA_NOREF && *ref != LUA_REFNIL) luaL_unref(L, LUA_REGISTRYINDEX, *ref);
+                *ref = LUA_NOREF;
+            }
+        }
+        g_signal_input_callback_mask.store(0, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(g_signal_input_mutex);
+        g_signal_input_queue.clear();
     }
 
     static int l_signal_push_frame(lua_State* L) {
@@ -639,20 +787,6 @@ namespace BNM_APP_NAMESPACE {
         if (content_type != "image/jpeg" && content_type != "image/png")
             return luaL_error(L, "signal.push_frame: only image/jpeg and image/png are supported");
         lua_pushnumber(L, (lua_Number)signal_frames::push(bytes, size, content_type));
-        return 1;
-    }
-
-    static int l_signal_pending(lua_State* L) {
-        std::lock_guard<std::mutex> lock(g_signal_input_mutex);
-        lua_pushnumber(L, (lua_Number)g_signal_input_queue.size());
-        return 1;
-    }
-
-    static int l_signal_clear(lua_State* L) {
-        std::lock_guard<std::mutex> lock(g_signal_input_mutex);
-        size_t count = g_signal_input_queue.size();
-        g_signal_input_queue.clear();
-        lua_pushnumber(L, (lua_Number)count);
         return 1;
     }
 
@@ -819,6 +953,10 @@ namespace BNM_APP_NAMESPACE {
         g_signal_capture_width = width;
         g_signal_capture_height = height;
         g_signal_capture_fps = fps;
+        g_signal_view_yaw = 0.0f;
+        g_signal_view_pitch = 0.0f;
+        signal_apply_view_rotation();
+        g_signal_last_async_capture = {};
         int graphics_api = BNM::UnityEngine::SystemInfo::GetGraphicsDeviceType();
         g_signal_capture_graphics_api = graphics_api;
         std::string error;
@@ -858,15 +996,11 @@ namespace BNM_APP_NAMESPACE {
                 return luaL_error(L, "Signal buffer encoder start failed: %s", error.c_str());
             }
             static auto get_current_pipeline = BNM::Class("UnityEngine.Rendering", "GraphicsSettings").GetMethod("get_currentRenderPipeline", 0).cast<void*>();
-            if (g_signal_sync_readback) {
-                g_signal_srp_capture_mode = false;
-            } else {
-                if (!get_current_pipeline.IsValid()) {
-                    signal_camera_stop_native();
-                    return luaL_error(L, "Unity GraphicsSettings.currentRenderPipeline is unavailable; cannot safely select the camera render path");
-                }
-                g_signal_srp_capture_mode = get_current_pipeline() != nullptr;
+            if (!get_current_pipeline.IsValid()) {
+                signal_camera_stop_native();
+                return luaL_error(L, "Unity GraphicsSettings.currentRenderPipeline is unavailable; cannot select the camera render path");
             }
+            g_signal_srp_capture_mode = get_current_pipeline() != nullptr;
             if (!signal_register_before_render()) {
                 signal_camera_stop_native();
                 return luaL_error(L, "Could not register Unity Application.onBeforeRender for the AsyncGPUReadback capture loop");
@@ -875,7 +1009,26 @@ namespace BNM_APP_NAMESPACE {
                 signal_camera_stop_native();
                 return luaL_error(L, "Could not register RenderPipelineManager.endCameraRendering for the active Scriptable Render Pipeline");
             }
+            if (g_signal_srp_capture_mode) capture_camera->SetEnabled(true);
         }
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+
+    static int l_signal_set_view_rotation(lua_State* L) {
+        float yaw = (float)luaL_checknumber(L, 1);
+        float pitch = (float)luaL_checknumber(L, 2);
+        if (!std::isfinite(yaw) || !std::isfinite(pitch)) return luaL_error(L, "signal.set_view_rotation expects finite yaw and pitch values");
+        if (!signal_capture::enabled() || !g_signal_capture_object || !g_signal_capture_object->IsValid()) return luaL_error(L, "signal.set_view_rotation requires an active native capture camera");
+        g_signal_view_yaw = std::remainder(yaw, 360.0f);
+        g_signal_view_pitch = std::clamp(pitch, -89.0f, 89.0f);
+        signal_apply_view_rotation();
+        lua_pushboolean(L, 1);
+        return 1;
+    }
+
+    static int l_signal_reset_view(lua_State* L) {
+        signal_reset_view_rotation();
         lua_pushboolean(L, 1);
         return 1;
     }
@@ -887,7 +1040,7 @@ namespace BNM_APP_NAMESPACE {
     }
 
     static int l_signal_camera_status(lua_State* L) {
-        lua_createtable(L, 0, 18);
+        lua_createtable(L, 0, 20);
         lua_pushboolean(L, signal_capture::enabled());
         lua_setfield(L, -2, "running");
         lua_pushinteger(L, g_signal_selected_camera_id);
@@ -910,7 +1063,7 @@ namespace BNM_APP_NAMESPACE {
         lua_setfield(L, -2, "graphics_api");
         lua_pushinteger(L, g_signal_capture_graphics_api);
         lua_setfield(L, -2, "capture_graphics_api");
-        lua_pushstring(L, g_signal_sync_readback ? "sync_read_pixels_builtin" : g_signal_capture_graphics_api == 11 ? "gles3_surface" : (g_signal_capture_graphics_api == 21 ? (g_signal_srp_capture_mode ? "vulkan_async_gpu_readback_srp" : "vulkan_async_gpu_readback_builtin") : (g_signal_capture_graphics_api == 0 ? "none" : (g_signal_srp_capture_mode ? "async_gpu_readback_srp" : "async_gpu_readback_builtin"))));
+        lua_pushstring(L, g_signal_capture_graphics_api == 11 ? "gles3_surface" : g_signal_sync_readback ? (g_signal_srp_capture_mode ? "sync_read_pixels_srp" : "sync_read_pixels_builtin") : (g_signal_capture_graphics_api == 21 ? (g_signal_srp_capture_mode ? "vulkan_async_gpu_readback_srp" : "vulkan_async_gpu_readback_builtin") : (g_signal_capture_graphics_api == 0 ? "none" : (g_signal_srp_capture_mode ? "async_gpu_readback_srp" : "async_gpu_readback_builtin"))));
         lua_setfield(L, -2, "capture_backend");
         lua_pushboolean(L, g_signal_async_readback_pending.load(std::memory_order_acquire));
         lua_setfield(L, -2, "readback_pending");
@@ -924,6 +1077,10 @@ namespace BNM_APP_NAMESPACE {
         lua_setfield(L, -2, "submitted_input_frames");
         lua_pushinteger(L, (lua_Integer)signal_capture::dropped_input_frames());
         lua_setfield(L, -2, "dropped_input_frames");
+        lua_pushinteger(L, (lua_Integer)signal_capture::captured_frames());
+        lua_setfield(L, -2, "captured_frames");
+        lua_pushboolean(L, signal_capture::hook_installed());
+        lua_setfield(L, -2, "hook_installed");
         std::string error = signal_capture::last_error();
         lua_pushlstring(L, error.data(), error.size());
         lua_setfield(L, -2, "error");
@@ -932,14 +1089,22 @@ namespace BNM_APP_NAMESPACE {
 
     static void register_lua_signal(lua_State* L) {
         lua_newtable(L);
-        lua_pushcfunction(L, l_signal_poll);
-        lua_setfield(L, -2, "poll");
+        lua_pushcfunction(L, l_signal_keyboard);
+        lua_setfield(L, -2, "keyboard");
+        lua_pushcfunction(L, l_signal_mouse_move);
+        lua_setfield(L, -2, "mouse_move");
+        lua_pushcfunction(L, l_signal_mouse_down);
+        lua_setfield(L, -2, "mouse_down");
+        lua_pushcfunction(L, l_signal_mouse_up);
+        lua_setfield(L, -2, "mouse_up");
+        lua_pushcfunction(L, l_signal_mouse_wheel);
+        lua_setfield(L, -2, "mouse_wheel");
+        lua_pushcfunction(L, l_signal_set_view_rotation);
+        lua_setfield(L, -2, "set_view_rotation");
+        lua_pushcfunction(L, l_signal_reset_view);
+        lua_setfield(L, -2, "reset_view");
         lua_pushcfunction(L, l_signal_push_frame);
         lua_setfield(L, -2, "push_frame");
-        lua_pushcfunction(L, l_signal_pending);
-        lua_setfield(L, -2, "pending");
-        lua_pushcfunction(L, l_signal_clear);
-        lua_setfield(L, -2, "clear");
         lua_pushcfunction(L, l_signal_cameras);
         lua_setfield(L, -2, "cameras");
         lua_pushcfunction(L, l_signal_refresh_cameras);

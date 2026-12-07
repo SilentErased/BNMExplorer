@@ -30,6 +30,8 @@ int encoder_state();
 std::string last_error();
 uint64_t submitted_input_frames();
 uint64_t dropped_input_frames();
+uint64_t captured_frames();
+bool hook_installed();
 void stop();
 bool enabled();
 bool wait_next(uint64_t after, encoded_packet& packet, int timeout_ms);

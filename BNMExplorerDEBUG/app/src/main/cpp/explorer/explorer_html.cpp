@@ -301,11 +301,6 @@ select.inp{padding:0 4px;}
 .signal-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;color:#aaa;pointer-events:none;line-height:1.8;}
 .signal-hud{position:absolute;top:10px;left:10px;right:10px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px;background:rgba(12,12,12,.78);border:1px solid rgba(255,255,255,.14);z-index:3;}
 .signal-hud .signal-status{flex:1;min-width:120px;color:#bbb;font-family:var(--mono);font-size:10px;}
-.signal-crosshair{display:none;position:absolute;left:50%;top:50%;width:18px;height:18px;transform:translate(-50%,-50%);pointer-events:none;z-index:2;}
-.signal-crosshair:before,.signal-crosshair:after{content:"";position:absolute;background:rgba(255,255,255,.8);}
-.signal-crosshair:before{left:8px;top:0;width:2px;height:18px;}
-.signal-crosshair:after{left:0;top:8px;width:18px;height:2px;}
-.signal-stage.signal-locked .signal-crosshair{display:block;}
 .signal-stage.signal-locked{cursor:none;}
 .ws-dialog-msg{padding:10px 12px;line-height:1.5;color:var(--fg);}
 .ws-dialog-foot{display:flex;justify-content:flex-end;gap:5px;padding:8px 10px;border-top:1px solid var(--brd);}
@@ -648,8 +643,7 @@ select.inp{padding:0 4px;}
     <div class="panel" id="pnl-signal" style="padding:0;flex-direction:column;overflow:hidden;">
       <div class="signal-stage" id="signal-stage" tabindex="0">
         <canvas id="signal-canvas"></canvas>
-        <div class="signal-crosshair" id="signal-crosshair"></div>
-        <div class="signal-empty" id="signal-empty">Waiting for a Unity camera stream.<br>In Lua Console run <code>signal.cameras()</code>, select a camera, then call <code>signal.start_camera(960, 540, 30)</code>.</div>
+        <div class="signal-empty" id="signal-empty">Waiting for a Unity camera stream.<br>Run <code>signal_stream_ws.lua</code> from Lua Workspace, or select a camera and call <code>signal.start_camera(960, 540, 30)</code>.</div>
         <div class="signal-hud">
           <span class="signal-status" id="signal-status">Signal idle</span>
           <select class="inp" id="signal-mode" onchange="signal_set_mode(this.value)" style="width:155px;height:24px;">
@@ -2856,9 +2850,10 @@ let signal_active=false;
 let signal_frame_loop_running=false;
 let signal_frame_id=0;
 let signal_mode='locked';
-let signal_input_batch=[];
-let signal_input_timer=null;
-let signal_pressed_keys=new Set();
+let signal_input_socket=null;
+let signal_pending_mouse_move=null;
+let signal_mouse_frame=0;
+let signal_pressed_keys=new Map();
 let signal_pressed_buttons=new Set();
 let signal_frames_count=0;
 let signal_fps_started=0;
@@ -2869,21 +2864,39 @@ let signal_decoder_config=null;
 let signal_decoder_needs_keyframe=true;
 let signal_status_timer=null;
 
-function signal_queue_event(event){
+function signal_send_input(event){
   if(!signal_active)return;
-  signal_input_batch.push(event);
-  if(signal_input_batch.length>=48)signal_flush_events();
-  else if(!signal_input_timer)signal_input_timer=setTimeout(signal_flush_events,16);
+  const socket=signal_input_socket;
+  if(socket&&socket.readyState===WebSocket.OPEN){
+    try{socket.send(JSON.stringify({events:[event]}));return;}catch(e){}
+  }
+  fetch('/api/signal/input',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({events:[event]}),keepalive:true}).catch(()=>{});
 }
 
-async function signal_flush_events(){
-  if(signal_input_timer){clearTimeout(signal_input_timer);signal_input_timer=null;}
-  if(!signal_input_batch.length)return;
-  const events=signal_input_batch.splice(0,128);
-  try{
-    await fetch('/api/signal/input',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({events}),keepalive:true});
-  }catch(e){}
-  if(signal_input_batch.length&&!signal_input_timer)signal_input_timer=setTimeout(signal_flush_events,16);
+function signal_flush_mousemove(){
+  if(signal_mouse_frame){cancelAnimationFrame(signal_mouse_frame);signal_mouse_frame=0;}
+  if(!signal_pending_mouse_move)return;
+  const event=signal_pending_mouse_move;
+  signal_pending_mouse_move=null;
+  signal_send_input(event);
+}
+
+function signal_queue_event(event){
+  if(!signal_active)return;
+  if(event.type==='mouse_move'){
+    if(signal_pending_mouse_move){
+      signal_pending_mouse_move.dx+=event.dx||0;
+      signal_pending_mouse_move.dy+=event.dy||0;
+      signal_pending_mouse_move.x=event.x;
+      signal_pending_mouse_move.y=event.y;
+    }else{
+      signal_pending_mouse_move={...event};
+    }
+    if(!signal_mouse_frame)signal_mouse_frame=requestAnimationFrame(signal_flush_mousemove);
+    return;
+  }
+  signal_flush_mousemove();
+  signal_send_input(event);
 }
 
 function signal_update_status(text){
@@ -3070,14 +3083,14 @@ async function signal_ws_loop(){
         }
         drawing=false;
       };
-      socket.onopen=()=>{opened=true;ever_open=true;signal_update_status('Connected · JPEG over WebSocket');};
+      socket.onopen=()=>{opened=true;ever_open=true;signal_input_socket=socket;signal_update_status('Connected · JPEG and input over WebSocket');};
       socket.onmessage=(event)=>{
         if(performance.now()-signal_last_h264_time<=2000)return;
         pending=event.data;
         pump();
       };
       socket.onerror=()=>{};
-      socket.onclose=()=>{clearInterval(watchdog);resolve(opened?'closed':'fail');};
+      socket.onclose=()=>{clearInterval(watchdog);if(signal_input_socket===socket)signal_input_socket=null;if(opened&&signal_active)signal_release_keys();resolve(opened?'closed':'fail');};
     });
     if(outcome==='fail'&&!ever_open)return false;
     if(signal_active)await new Promise(resolve=>setTimeout(resolve,250));
@@ -3170,19 +3183,22 @@ function signal_keydown(event){
   event.preventDefault();
   event.stopPropagation();
   if(!signal_pressed_keys.has(event.code)){
-    signal_pressed_keys.add(event.code);
-    signal_queue_event({type:'key_down',key:event.code});
+    const key=event.code==='Space'?'Space':event.key&&event.key.length===1?event.key.toUpperCase():event.key;
+    signal_pressed_keys.set(event.code,key||event.code);
+    signal_queue_event({type:'key_down',key:key||event.code,code:event.code});
   }
 }
 
 function signal_keyup(event){
   if(!signal_active)return;
-  if(event.target&&event.target.closest&&event.target.closest('.signal-hud'))return;
+  const tracked=signal_pressed_keys.has(event.code);
+  if(!tracked&&event.target&&event.target.closest&&event.target.closest('.signal-hud'))return;
   event.preventDefault();
   event.stopPropagation();
-  if(signal_pressed_keys.has(event.code)){
+  if(tracked){
+    const key=signal_pressed_keys.get(event.code);
     signal_pressed_keys.delete(event.code);
-    signal_queue_event({type:'key_up',key:event.code});
+    signal_queue_event({type:'key_up',key,code:event.code});
   }
 }
 
@@ -3195,6 +3211,7 @@ function signal_mousemove(event){
 function signal_mousedown(event){
   if(!signal_active||(event.target&&event.target.closest&&event.target.closest('.signal-hud')))return;
   event.preventDefault();
+  if(signal_pressed_buttons.has(event.button))return;
   signal_pressed_buttons.add(event.button);
   const pos=signal_pointer_position(event);
   signal_queue_event({type:'mouse_down',button:event.button,x:pos.x,y:pos.y});
@@ -3202,8 +3219,10 @@ function signal_mousedown(event){
 
 function signal_mouseup(event){
   if(!signal_active)return;
-  if(event.target&&event.target.closest&&event.target.closest('.signal-hud'))return;
+  const tracked=signal_pressed_buttons.has(event.button);
+  if(!tracked&&event.target&&event.target.closest&&event.target.closest('.signal-hud'))return;
   event.preventDefault();
+  if(!tracked)return;
   signal_pressed_buttons.delete(event.button);
   const pos=signal_pointer_position(event);
   signal_queue_event({type:'mouse_up',button:event.button,x:pos.x,y:pos.y});
@@ -3212,7 +3231,7 @@ function signal_mouseup(event){
 function signal_wheel(event){
   if(!signal_active||(event.target&&event.target.closest&&event.target.closest('.signal-hud')))return;
   event.preventDefault();
-  signal_queue_event({type:'mouse_wheel',dy:event.deltaY});
+  signal_queue_event({type:'mouse_wheel',dx:event.deltaX,dy:event.deltaY});
 }
 
 function signal_contextmenu(event){
@@ -3220,11 +3239,11 @@ function signal_contextmenu(event){
 }
 
 function signal_release_keys(){
-  for(const key of signal_pressed_keys)signal_input_batch.push({type:'key_up',key});
-  for(const button of signal_pressed_buttons)signal_input_batch.push({type:'mouse_up',button});
+  signal_flush_mousemove();
+  for(const [code,key] of signal_pressed_keys)signal_send_input({type:'key_up',key,code});
+  for(const button of signal_pressed_buttons)signal_send_input({type:'mouse_up',button});
   signal_pressed_keys.clear();
   signal_pressed_buttons.clear();
-  if(signal_input_batch.length)signal_flush_events();
 }
 
 function signal_enter(){
@@ -3252,9 +3271,10 @@ function signal_enter(){
 function signal_exit(exit_fullscreen){
   if(!signal_active&&!exit_fullscreen)return;
   const was_active=signal_active;
-  signal_active=false;
   signal_release_keys();
-  if(signal_input_timer){clearTimeout(signal_input_timer);signal_input_timer=null;}
+  signal_active=false;
+  if(signal_mouse_frame){cancelAnimationFrame(signal_mouse_frame);signal_mouse_frame=0;}
+  if(signal_input_socket){const socket=signal_input_socket;signal_input_socket=null;try{socket.close();}catch(e){}}
   if(signal_status_timer){clearInterval(signal_status_timer);signal_status_timer=null;}
   if(document.pointerLockElement)document.exitPointerLock();
   if(exit_fullscreen&&document.fullscreenElement){

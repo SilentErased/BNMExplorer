@@ -14,6 +14,9 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <functional>
+#include <mutex>
+#include <cctype>
 #include <string>
 #include <thread>
 #include <vector>
@@ -23,8 +26,11 @@
 namespace signal_ws {
 
 inline std::atomic<int> client_count{0};
+inline std::atomic<int> controller_fd{-1};
 inline std::atomic<bool> started{false};
 inline constexpr int max_clients = 8;
+inline std::mutex input_handler_mutex;
+inline std::function<void(const std::string&)> input_handler;
 
 inline std::string sha1(const std::string& input) {
     uint32_t h0 = 0x67452301, h1 = 0xEFCDAB89, h2 = 0x98BADCFE, h3 = 0x10325476, h4 = 0xC3D2E1F0;
@@ -118,6 +124,21 @@ inline std::string header_value(const std::string& request, const std::string& n
     return value.substr(first, last - first + 1);
 }
 
+inline std::string hostname_from_authority(std::string authority) {
+    size_t first = authority.find_first_not_of(" \t");
+    size_t last = authority.find_last_not_of(" \t");
+    if (first == std::string::npos) return "";
+    authority = authority.substr(first, last - first + 1);
+    if (!authority.empty() && authority.front() == '[') {
+        size_t close = authority.find(']');
+        if (close != std::string::npos) return authority.substr(1, close - 1);
+    }
+    size_t colon = authority.rfind(':');
+    if (colon != std::string::npos && authority.find(':') == colon) authority.erase(colon);
+    std::transform(authority.begin(), authority.end(), authority.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+    return authority;
+}
+
 inline bool handshake(int fd) {
     std::string request;
     char buffer[1024];
@@ -127,8 +148,31 @@ inline bool handshake(int fd) {
         request.append(buffer, (size_t)n);
         if (request.size() > 16384) return false;
     }
+    size_t line_end = request.find("\r\n");
+    std::string request_line = request.substr(0, line_end);
+    size_t path_start = request_line.find(' ');
+    size_t path_end = path_start == std::string::npos ? std::string::npos : request_line.find(' ', path_start + 1);
+    std::string path = path_start == std::string::npos || path_end == std::string::npos ? "" : request_line.substr(path_start + 1, path_end - path_start - 1);
+    size_t query_pos = path.find('?');
+    if (query_pos != std::string::npos) path.erase(query_pos);
+    std::string host = header_value(request, "host");
+    std::string origin = header_value(request, "origin");
+    std::string origin_host;
+    if (!origin.empty()) {
+        size_t scheme = origin.find("://");
+        if (scheme == std::string::npos) return false;
+        size_t authority_start = scheme + 3;
+        size_t authority_end = origin.find('/', authority_start);
+        origin_host = hostname_from_authority(origin.substr(authority_start, authority_end == std::string::npos ? std::string::npos : authority_end - authority_start));
+    }
+    if (path != "/api/signal/ws" || host.empty() || (!origin.empty() && origin_host != hostname_from_authority(host))) {
+        const char* reply = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send_all(fd, reply, strlen(reply));
+        return false;
+    }
     std::string key = header_value(request, "sec-websocket-key");
-    if (key.empty()) {
+    std::string version = header_value(request, "sec-websocket-version");
+    if (key.empty() || version != "13") {
         const char* reply = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         send_all(fd, reply, strlen(reply));
         return false;
@@ -138,8 +182,8 @@ inline bool handshake(int fd) {
     return send_all(fd, reply.data(), reply.size());
 }
 
-inline bool service_incoming(int fd, std::string& rx) {
-    char buffer[2048];
+inline bool service_incoming(int fd, std::string& rx, bool allow_control, const std::function<void(const std::string&)>& handler) {
+    char buffer[4096];
     for (;;) {
         ssize_t n = recv(fd, buffer, sizeof(buffer), MSG_DONTWAIT);
         if (n == 0) return false;
@@ -149,12 +193,16 @@ inline bool service_incoming(int fd, std::string& rx) {
             return false;
         }
         rx.append(buffer, (size_t)n);
-        if (rx.size() > (1u << 20)) return false;
+        if (rx.size() > 65536) return false;
     }
     while (rx.size() >= 2) {
-        uint8_t opcode = (uint8_t)rx[0] & 0x0F;
-        bool masked = ((uint8_t)rx[1] & 0x80) != 0;
-        uint64_t length = (uint8_t)rx[1] & 0x7F;
+        uint8_t first = (uint8_t)rx[0];
+        uint8_t second = (uint8_t)rx[1];
+        uint8_t opcode = first & 0x0F;
+        bool final_frame = (first & 0x80) != 0;
+        bool masked = (second & 0x80) != 0;
+        if ((first & 0x70) != 0 || !final_frame || !masked) return false;
+        uint64_t length = second & 0x7F;
         size_t header = 2;
         if (length == 126) {
             if (rx.size() < 4) break;
@@ -166,17 +214,24 @@ inline bool service_incoming(int fd, std::string& rx) {
             for (int i = 0; i < 8; i++) length = (length << 8) | (uint8_t)rx[2 + i];
             header = 10;
         }
-        size_t mask_size = masked ? 4 : 0;
-        if (rx.size() < header + mask_size + length) break;
+        if (length > 16384) return false;
+        bool control_frame = opcode >= 8;
+        if (control_frame && (length > 125 || !final_frame)) return false;
+        size_t frame_size = header + 4 + (size_t)length;
+        if (rx.size() < frame_size) break;
+        const char* mask = rx.data() + header;
+        std::string payload(rx.data() + header + 4, (size_t)length);
+        for (size_t i = 0; i < payload.size(); i++) payload[i] ^= mask[i & 3];
+        rx.erase(0, frame_size);
         if (opcode == 8) return false;
         if (opcode == 9) {
-            std::string payload = rx.substr(header + mask_size, (size_t)length);
-            if (masked)
-                for (size_t i = 0; i < payload.size(); i++) payload[i] ^= rx[header + (i & 3)];
             std::string pong = build_frame(10, payload.data(), payload.size());
             if (!send_all(fd, pong.data(), pong.size())) return false;
+            continue;
         }
-        rx.erase(0, header + mask_size + (size_t)length);
+        if (opcode == 10) continue;
+        if (opcode != 1) return false;
+        if (allow_control && handler && !payload.empty()) handler(payload);
     }
     return true;
 }
@@ -189,17 +244,31 @@ inline void serve_client(int fd) noexcept {
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
     int buffer_size = 1 << 20;
     setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &buffer_size, sizeof(buffer_size));
+    bool is_controller = false;
     if (handshake(fd)) {
+        int expected = -1;
+        is_controller = controller_fd.compare_exchange_strong(expected, fd, std::memory_order_acq_rel);
+        std::function<void(const std::string&)> handler;
+        {
+            std::lock_guard<std::mutex> lock(input_handler_mutex);
+            handler = input_handler;
+        }
         std::string rx;
         uint64_t last_id = 0;
         std::vector<uint8_t> payload;
         for (;;) {
+            pollfd descriptor{};
+            descriptor.fd = fd;
+            descriptor.events = POLLIN;
+            int ready = poll(&descriptor, 1, 8);
+            if (ready < 0 && errno != EINTR) break;
+            if (ready > 0) {
+                if (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) break;
+                if ((descriptor.revents & POLLIN) && !service_incoming(fd, rx, is_controller, handler)) break;
+            }
             bool have_frame = false;
             {
-                std::unique_lock<std::mutex> lock(signal_frames::mtx);
-                signal_frames::cv.wait_for(lock, std::chrono::milliseconds(200), [&] {
-                    return !signal_frames::data.empty() && signal_frames::id > last_id;
-                });
+                std::lock_guard<std::mutex> lock(signal_frames::mtx);
                 if (!signal_frames::data.empty() && signal_frames::id > last_id) {
                     payload = signal_frames::data;
                     last_id = signal_frames::id;
@@ -210,8 +279,11 @@ inline void serve_client(int fd) noexcept {
                 std::string frame = build_frame(2, reinterpret_cast<const char*>(payload.data()), payload.size());
                 if (!send_all(fd, frame.data(), frame.size())) break;
             }
-            if (!service_incoming(fd, rx)) break;
         }
+    }
+    if (is_controller) {
+        int expected = fd;
+        controller_fd.compare_exchange_strong(expected, -1, std::memory_order_acq_rel);
     }
     close(fd);
     client_count.fetch_sub(1);
@@ -239,8 +311,12 @@ inline void accept_loop(int listener) noexcept {
     }
 }
 
-inline bool start(int port) {
+inline bool start(int port, std::function<void(const std::string&)> handler = {}) {
     if (started.exchange(true)) return true;
+    {
+        std::lock_guard<std::mutex> lock(input_handler_mutex);
+        input_handler = std::move(handler);
+    }
     int listener = socket(AF_INET, SOCK_STREAM, 0);
     if (listener < 0) {
         started.store(false);

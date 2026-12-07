@@ -441,6 +441,7 @@ static void rt_pump_locked() {
 }
 
 static void rt_pump_from_main();
+static void signal_pump_input(lua_State* L);
 
 static void rt_worker_loop() noexcept {
     bool attached = false;
@@ -497,6 +498,7 @@ static void rt_pump_from_main() {
         rt_pump_locked();
         rt_run_deferred(g_rt.state);
         rt_pump_main_locked(g_rt.state);
+        signal_pump_input(g_rt.state);
     } catch (const std::exception& e) {
         try { rt_append_output(std::string("LuaBNM main pump exception: ") + e.what()); } catch (...) {}
     } catch (...) {

@@ -1,277 +1,1389 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-scheme="dark">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>LuaBNM Docs</title>
-<meta name="description" content="LuaBNM - a Lua 5.1 runtime for Unity IL2CPP games on Android and VR.">
+<meta name="description" content="LuaBNM docs: Lua 5.1 scripting for Unity IL2CPP games on Android and VR, part of BNM Explorer.">
+<meta property="og:title" content="LuaBNM Docs">
+<meta property="og:description" content="Lua 5.1 scripting for Unity IL2CPP games on Android and VR.">
+<meta property="og:image" content="https://github.com/SilentErased/BNMExplorer/raw/main/Banner.png">
+<meta name="theme-color" content="#ff7a1a">
+<link rel="icon" href="https://www.logo.dev/search/brands/unity.com/logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,300;0,400;0,500;0,700;1,300;1,400;1,500;1,700&family=Noto+Color+Emoji&display=swap">
 <style>
-:root{--bg:#0b0b0d;--panel:#131316;--line:#232329;--text:#f2f2f4;--mute:#8d8d98;--code:#101014;--kw:#ff7aa8;--fn:#5aa9ff;--str:#6ee7c8;--num:#ffb86b;--cm:#6a6a75;--act:#1d1d23;--acc:#8bd88b;--sans:'Inter',system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,monospace}
-@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){--bg:#fafafa;--panel:#f1f1f3;--line:#e2e2e6;--text:#16161a;--mute:#6b6b76;--code:#f4f4f6;--kw:#d6336c;--fn:#1c6fd1;--str:#0b7a6b;--num:#b45309;--cm:#8b8b96;--act:#e8e8ec;--acc:#2c7a2c}}
+@font-face{font-family:'Fira Code';src:url('fonts/FiraCode-Regular.woff2') format('woff2');font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:'Fira Code';src:url('fonts/FiraCode-Medium.woff2') format('woff2');font-weight:500;font-style:normal;font-display:swap}
+@font-face{font-family:'Fira Code';src:url('fonts/FiraCode-SemiBold.woff2') format('woff2');font-weight:600;font-style:normal;font-display:swap}
+@font-face{font-family:'Fira Code';src:url('fonts/FiraCode-Bold.woff2') format('woff2');font-weight:700;font-style:normal;font-display:swap}
+:root{--font:'Inter','Noto Color Emoji',system-ui,sans-serif;--mono:'Fira Code',monospace,'Noto Color Emoji';--grid:1440px;--pri:#ff7a1a;--acc:#ff9a3d}
+:root[data-scheme=dark]{color-scheme:dark;--fg:hsla(225,15%,90%,.82);--fg1:hsla(225,15%,90%,.56);--fg2:hsla(225,15%,90%,.32);--fg3:hsla(225,15%,90%,.12);--bg:hsl(225,15%,5%);--bg_l:hsla(225,15%,5%,.72);--bg_s:hsl(225,15%,9%);--code_bg:hsl(225,20%,10%);--code_fg:hsl(225,20%,80%);--table:hsla(225,15%,95%,.12);--table_l:hsla(225,15%,95%,.035);--link:#ff8a4c;--head:#fff;--adm:rgba(255,122,26,.1);--logo:invert(1);--hl_num:#e6695b;--hl_fn:#c973d9;--hl_const:#9383e2;--hl_kw:#6791e0;--hl_str:#ffa04d}
+:root[data-scheme=light]{color-scheme:light;--fg:rgba(0,0,0,.87);--fg1:rgba(0,0,0,.54);--fg2:rgba(0,0,0,.32);--fg3:rgba(0,0,0,.07);--bg:#fff;--bg_l:rgba(255,255,255,.72);--bg_s:#f7f7f8;--code_bg:#f5f5f5;--code_fg:#36464e;--table:rgba(0,0,0,.12);--table_l:rgba(0,0,0,.035);--link:#d9480f;--head:rgba(0,0,0,.87);--adm:rgba(255,122,26,.1);--logo:none;--hl_num:#d52a2a;--hl_fn:#a846b9;--hl_const:#6e59d9;--hl_kw:#3f6ec6;--hl_str:#c2510a}
 *{box-sizing:border-box}
-html,body{height:100%;margin:0}
-:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-body{background:var(--bg);color:var(--text);font:15px/1.65 var(--sans);display:grid;grid-template-columns:272px minmax(0,1fr) 210px}
-svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
-aside{height:100%;overflow:auto;padding:16px 12px 40px;border-right:1px solid var(--line);background:var(--panel)}
-.brand{display:flex;align-items:center;gap:10px;padding:4px 10px 6px;font-weight:600;font-size:17px}
-.brand small{color:var(--mute);font-weight:400;font-size:12px}
-.ext{display:flex;gap:6px;padding:2px 10px 14px}
-.ext a{display:inline-flex;align-items:center;gap:5px;color:var(--mute);font-size:12px;text-decoration:none;border:1px solid var(--line);border-radius:7px;padding:3px 8px}
-.ext a:hover{color:var(--text);background:var(--act)}
-.grp{margin:2px 0}
-.gh{display:flex;align-items:center;gap:9px;width:100%;padding:7px 10px;border:0;background:none;color:var(--text);font:500 13.5px var(--sans);border-radius:9px;cursor:pointer;text-align:left}
-.gh:hover,.it:hover{background:var(--act)}
-.gh .ch{margin-left:auto;transition:transform .15s;color:var(--mute)}
-.grp.open .ch{transform:rotate(90deg)}
-.kids{display:none;margin:2px 0 6px 18px;padding-left:10px;border-left:1px solid var(--line)}
+html{scroll-behavior:smooth;scroll-padding-top:7.5rem}
+body{margin:0;background:var(--bg);color:var(--fg);font:400 16px/1.6 var(--font);-webkit-font-smoothing:antialiased}
+a{color:var(--link);text-decoration:none}
+a:hover{color:var(--pri)}
+.ic{width:1.25em;height:1.25em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-.2em;flex:none}
+.banner{background:var(--bg_s);text-align:left;font-size:14px;padding:.55rem 0}
+.banner a{display:block;max-width:var(--grid);margin:0 auto;padding:0 1.2rem;color:var(--head);text-decoration:underline}
+.banner a:hover{color:var(--pri)}
+.banner .ic{width:1em;height:1em;vertical-align:-.12em}
+.site_header{position:sticky;top:0;z-index:5;background:var(--bg_l);backdrop-filter:blur(.5rem);-webkit-backdrop-filter:blur(.5rem)}
+.header_inner{max-width:var(--grid);margin:0 auto;height:4rem;display:flex;align-items:center;gap:.9rem;padding:0 1.2rem}
+.brand{display:flex;align-items:center;gap:.8rem;color:var(--head);font-weight:700;font-size:1.2rem;letter-spacing:-.01em}
+.brand:hover{color:var(--head)}
+.brand img{width:2rem;height:2rem;object-fit:contain;filter:var(--logo)}
+.spacer{flex:1}
+.icon_btn{background:none;border:0;color:var(--fg);width:2.4rem;height:2.4rem;border-radius:.4rem;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.icon_btn:hover{background:var(--fg3)}
+.icon_btn .ic{width:1.3rem;height:1.3rem}
+.menu_btn{display:none}
+.search_wrap{position:relative}
+.search_box{display:flex;align-items:center;gap:.6rem;width:15rem;height:2.4rem;padding:0 .8rem;background:var(--fg3);border-radius:.5rem;color:var(--fg1);cursor:text}
+.search_box:focus-within{outline:2px solid var(--pri)}
+.search_box input{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--fg);font:400 15px var(--font)}
+.search_box input::placeholder{color:var(--fg1)}
+kbd{font:500 .72rem var(--mono);color:var(--fg1);background:var(--fg3);border:1px solid var(--fg3);border-radius:.25rem;padding:.1rem .4rem}
+.search_results{display:none;position:absolute;right:0;top:2.9rem;width:30rem;max-width:92vw;max-height:70vh;overflow:auto;background:var(--bg);border:1px solid var(--fg3);border-radius:.5rem;box-shadow:0 .5rem 2rem rgba(0,0,0,.4)}
+.search_results.open{display:block}
+.search_results a{display:block;padding:.55rem .9rem;border-bottom:1px solid var(--fg3);color:var(--fg)}
+.search_results a:last-child{border-bottom:0}
+.search_results a.on,.search_results a:hover{background:var(--adm);color:var(--fg)}
+.search_results small{display:block;color:var(--fg1);font:400 .72rem var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.search_results b{font-weight:500}
+.search_results em{font-style:normal;color:var(--pri);font-size:.7rem;margin-right:.4rem;text-transform:uppercase;letter-spacing:.04em}
+.repo{display:flex;align-items:center;gap:.7rem;color:var(--fg);font-size:.78rem;line-height:1.25}
+.repo:hover{color:var(--fg)}
+.repo_icon .ic{width:2.1rem;height:2.1rem;stroke-width:1.6}
+.repo_text b{display:block;font-weight:500}
+.repo_text small{display:flex;align-items:center;gap:.25rem;color:var(--fg1);font-size:.72rem}
+.repo_text small .ic{width:.8rem;height:.8rem;margin-left:.35rem}
+.repo_text small .ic:first-child{margin-left:0}
+.tabs_bar{box-shadow:0 -1px 0 inset var(--fg3)}
+.tabs_inner{max-width:var(--grid);margin:0 auto;padding:0 1.2rem;display:flex;overflow-x:auto}
+.tabs_inner a{color:var(--fg1);font-size:.92rem;font-weight:500;padding:.9rem 0 .8rem;margin-right:1.9rem;border-bottom:2px solid transparent;white-space:nowrap}
+.tabs_inner a:hover{color:var(--fg)}
+.tabs_inner a.on{color:var(--head);font-weight:700;border-bottom-color:var(--head)}
+.layout{display:grid;grid-template-columns:17rem minmax(0,1fr) 15rem;max-width:var(--grid);margin:0 auto;padding:0 1.2rem}
+.side{position:sticky;top:7.5rem;align-self:start;height:calc(100vh - 7.5rem);overflow:auto;padding:1.8rem 1rem 3rem 0;font-size:.85rem}
+.grp_btn{display:flex;align-items:center;width:100%;background:none;border:0;color:var(--head);font:600 .85rem var(--font);padding:.35rem 0;cursor:pointer;text-align:left}
+.grp_btn .ic{margin-left:auto;color:var(--fg1);transition:transform .15s}
+.grp.open .grp_btn .ic{transform:rotate(90deg)}
+.kids{display:none;padding:.1rem 0 .6rem .8rem;border-left:1px solid var(--fg3);margin-left:.1rem}
 .grp.open .kids{display:block}
-.it{display:block;width:100%;padding:5px 10px;border:0;background:none;color:var(--mute);font:400 12.5px var(--mono);border-radius:8px;cursor:pointer;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.it.on{background:var(--act);color:var(--text)}
-main{height:100%;overflow:auto;padding:48px 40px 80px}
-article{max-width:780px;margin:0 auto}
-h1{font-size:30px;line-height:1.2;margin:0 0 6px;letter-spacing:-.01em}
-h2{font-size:18px;margin:34px 0 8px}
-p{margin:8px 0}
-p.lede{color:var(--text);font-size:15.5px}
-.crumb{color:var(--mute);font-size:13px;margin-bottom:10px}
-code.in{font:13px var(--mono);background:var(--code);border:1px solid var(--line);padding:2px 7px;border-radius:7px;display:inline-block;margin:4px 0 8px;color:var(--fn)}
-.blk{background:var(--code);border:1px solid var(--line);border-radius:14px;margin:14px 0;overflow:hidden}
-.blk pre{margin:0;padding:16px 8px;overflow-x:auto;font:13px/1.7 var(--mono)}
-.ln{display:block;white-space:pre;padding:0 14px}
-.ln::before{content:attr(data-n);display:inline-block;width:2.2em;color:var(--cm);margin-right:14px;text-align:right}
-.k{color:var(--kw)}.f{color:var(--fn)}.s{color:var(--str)}.n{color:var(--num)}.c{color:var(--cm)}
-table{width:100%;border-collapse:collapse;font-size:14px;margin:10px 0}
-td,th{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-th{color:var(--mute);font-weight:500}
-td:first-child{font:13px var(--mono);white-space:nowrap}
-ul.tip{margin:8px 0;padding-left:20px}
-ul.tip li{margin:4px 0}
-nav.toc{height:100%;overflow:auto;padding:48px 18px;font-size:13px}
-nav.toc b{display:block;margin-bottom:10px;font-weight:500}
-nav.toc a{display:block;color:var(--mute);padding:4px 0;text-decoration:none;cursor:pointer}
-nav.toc a:hover{color:var(--text)}
-.pager{display:flex;justify-content:space-between;gap:10px;margin-top:36px}
-.pager button{background:var(--panel);border:1px solid var(--line);color:var(--mute);font:13px var(--sans);border-radius:10px;padding:8px 14px;cursor:pointer}
-.pager button:hover{color:var(--text);background:var(--act)}
-@media(max-width:1000px){body{grid-template-columns:240px minmax(0,1fr)}nav.toc{display:none}}
-@media(max-width:640px){body{display:block;overflow:auto;height:auto}aside{height:auto;border-right:0;border-bottom:1px solid var(--line);max-height:46vh}main{height:auto;padding:28px 18px 60px}}
-::-webkit-scrollbar{width:9px;height:9px}
-::-webkit-scrollbar-thumb{background:var(--line);border-radius:5px}
-::-webkit-scrollbar-track{background:transparent}
+.nav_item{display:block;padding:.22rem 0 .22rem .7rem;color:var(--fg1);font-size:.82rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nav_item:hover{color:var(--pri)}
+.nav_item.on{color:var(--link);font-weight:500}
+main{min-width:0;padding:2rem 2rem 4rem}
+article{max-width:46rem;margin:0 auto}
+.crumb{color:var(--fg1);font-size:.78rem;margin-bottom:.4rem}
+h1{font-size:1.875rem;line-height:1.3;margin:0 0 1rem;font-weight:700;letter-spacing:-.025em;color:var(--head)}
+h2{font-size:1.5rem;line-height:1.4;margin:2.4rem 0 .8rem;font-weight:700;letter-spacing:-.025em;color:var(--head);padding-top:.4rem}
+h3{font-size:1.1rem;margin:1.6rem 0 .5rem;font-weight:600;color:var(--head)}
+p{margin:.9rem 0}
+hr{border:0;border-top:1px solid var(--fg3);margin:1.6rem 0}
+code{font:400 .85em var(--mono);background:var(--code_bg);color:var(--code_fg);border-radius:.2rem;padding:.15em .4em}
+.sig{display:block;font:400 .82rem/1.65 var(--mono);background:var(--code_bg);color:var(--code_fg);border-radius:.4rem;padding:.7rem 1.1rem;margin:1rem 0 1.4rem;white-space:pre-wrap;word-break:break-word;border-left:3px solid var(--pri)}
+ul.list{padding-left:1.3rem;margin:.9rem 0}ul.list li{margin:.35rem 0}
+.tw{margin:1.2rem 0;overflow-x:auto;border:1px solid var(--table);border-radius:.3rem}
+table{width:100%;border-collapse:collapse;font-size:.82rem}
+th{text-align:left;font-weight:700;padding:.7rem 1rem;color:var(--head);border-bottom:1px solid var(--table);white-space:nowrap;background:var(--table_l)}
+td{padding:.65rem 1rem;vertical-align:top;border-top:1px solid var(--table)}
+tr:first-child td{border-top:0}
+td:first-child{font-family:var(--mono);font-size:.78rem;color:var(--code_fg);white-space:nowrap}
+.code_block{position:relative;margin:1.2rem 0}
+.code_block pre{margin:0;background:var(--code_bg);border-radius:.4rem;padding:1rem 1.25rem;overflow:auto;font:400 .82rem/1.7 var(--mono);color:var(--code_fg);max-height:42rem}
+.code_block pre.tall{max-height:70vh}
+.copy_btn{position:absolute;top:.5rem;right:.5rem;background:none;border:0;color:var(--fg1);width:2rem;height:2rem;border-radius:.3rem;cursor:pointer;opacity:0;transition:opacity .15s;display:flex;align-items:center;justify-content:center}
+.copy_btn .ic{width:1.1rem;height:1.1rem}
+.code_block:hover .copy_btn,.copy_btn:focus{opacity:1}
+.copy_btn:hover{color:var(--pri)}
+.k{color:var(--hl_kw)}.f,.a{color:var(--hl_fn)}.s{color:var(--hl_str)}.n{color:var(--hl_num)}.c{color:var(--fg1);font-style:italic}.bi{color:var(--hl_const)}
+.adm{background:var(--adm);border-radius:.4rem;padding:.2rem 1rem .5rem;margin:1.4rem 0;font-size:.88rem}
+.adm_title{display:flex;align-items:center;gap:.5rem;font-weight:700;margin:.6rem 0 .3rem;color:var(--head)}
+.adm_title .ic{color:var(--pri)}
+.adm p{margin:.4rem 0}
+.toc{position:sticky;top:7.5rem;align-self:start;max-height:calc(100vh - 7.5rem);overflow:auto;padding:2rem 0 3rem 1rem;font-size:.78rem}
+.toc_title{display:flex;align-items:center;gap:.4rem;font-weight:700;color:var(--head);margin-bottom:.6rem}
+.toc a{display:block;color:var(--fg1);padding:.22rem 0}
+.toc a:hover,.toc a.on{color:var(--link)}
+.pager{display:flex;justify-content:space-between;gap:1rem;margin-top:3rem}
+.pager a{display:flex;align-items:center;gap:.8rem;color:var(--fg);padding:.6rem 0;max-width:48%}
+.pager a:hover{color:var(--pri)}
+.pager small{display:block;color:var(--fg1);font-size:.72rem}
+.pager span.t{font-weight:500;font-size:.95rem}
+.pager a.nx{margin-left:auto;text-align:right}
+.hero_img{width:100%;border-radius:.6rem;display:block}
+.tagline{text-align:center;font-style:italic;font-size:1.15rem;color:var(--fg1);margin:1.8rem 0 1rem}
+.badges{display:flex;justify-content:center;flex-wrap:wrap;gap:.5rem;margin:1rem 0}
+.badges img{height:20px;display:block}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr));gap:.8rem;margin:1.4rem 0}
+.card{border:1px solid var(--fg3);border-radius:.4rem;padding:1rem 1.1rem}
+.card:hover{border-color:var(--pri)}
+.card h3{margin:0 0 .4rem;display:flex;align-items:center;gap:.6rem;font-size:1rem}
+.card h3 .ic{color:var(--pri)}
+.card p{margin:0;color:var(--fg1);font-size:.88rem}
+.btn_row{display:flex;flex-wrap:wrap;gap:.6rem;margin:1.2rem 0}
+.btn{display:inline-flex;align-items:center;gap:.5rem;font:500 .88rem var(--font);padding:.55rem 1.1rem;border-radius:.4rem;border:1px solid var(--fg3);color:var(--fg);background:none;cursor:pointer}
+.btn:hover{border-color:var(--pri);color:var(--pri)}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:#1a0d02}
+.btn.pri:hover{background:var(--acc);border-color:var(--acc);color:#1a0d02}
+.btn .cnt{background:rgba(0,0,0,.18);border-radius:.3rem;padding:0 .4rem;font-size:.78rem}
+.show_img{width:100%;border-radius:.5rem;border:1px solid var(--fg3);display:block}
+.support{border:1px solid var(--pri);background:var(--adm);border-radius:.5rem;padding:1.4rem 1.6rem;margin:2.4rem 0 0;display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between}
+.support h2{margin:0 0 .3rem;padding:0;font-size:1.3rem}
+.support p{margin:0;color:var(--fg1);max-width:32rem;font-size:.9rem}
+.site_footer{border-top:1px solid var(--fg3);margin-top:2rem;padding:1.6rem 1.2rem 5rem;font-size:.82rem}
+.site_footer div{max-width:var(--grid);margin:0 auto;display:flex;gap:1.4rem;color:var(--fg1)}
+.fab{position:fixed;right:1.6rem;bottom:1.6rem;z-index:6;width:4.2rem;height:4.2rem;border-radius:50%;background:var(--pri);color:#1a0d02;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.05rem;box-shadow:0 .4rem 1.2rem rgba(0,0,0,.45);font-weight:700}
+.fab:hover{background:var(--acc);color:#1a0d02}
+.fab .ic{width:1.6rem;height:1.6rem}
+.fab small{font-size:.62rem;font-weight:700}
+article a[href^="http"]:not(.no_icon):not(.btn)::after{content:"";display:inline-block;width:.75em;height:.75em;margin-left:.25em;vertical-align:middle;opacity:.55;background:currentColor;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 3h6v6'/%3E%3Cpath d='M10 14 21 3'/%3E%3Cpath d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 3h6v6'/%3E%3Cpath d='M10 14 21 3'/%3E%3Cpath d='M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'/%3E%3C/svg%3E") center/contain no-repeat}
+::-webkit-scrollbar{width:.45rem;height:.45rem}::-webkit-scrollbar-thumb{background:var(--fg2);border-radius:.3rem}
+@media(max-width:1100px){.layout{grid-template-columns:14rem minmax(0,1fr)}.toc{display:none}.repo_text{display:none}}
+@media(max-width:820px){.layout{display:block}.side{position:fixed;z-index:7;left:0;top:0;bottom:0;width:17rem;height:auto;background:var(--bg);padding:1.2rem;transform:translateX(-100%);transition:transform .2s;border-right:1px solid var(--fg3)}.side.open{transform:none}.menu_btn{display:inline-flex}main{padding:1.4rem .2rem 3rem}.search_box{width:9rem}.search_box kbd{display:none}.repo{display:none}.fab{width:3.4rem;height:3.4rem}.fab small{display:none}.header_inner{gap:.3rem}}
+pre code{padding:0;background:none;border-radius:0;color:inherit;font-size:1em}
 </style>
 </head>
 <body>
-<aside>
-<div class="brand"><svg class="i" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>LuaBNM <small>docs</small></div>
-<div class="ext">
-<a href="llms.txt" target="_blank" rel="noopener"><svg class="i" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 13h6"/><path d="M9 17h6"/></svg>llms.txt</a>
-<a href="https://github.com/SilentErased/BNMExplorer" target="_blank" rel="noopener">GitHub</a>
+<aside class="banner"><a href="https://github.com/SilentErased/BNMExplorer" target="_blank" rel="noopener" class="no_icon"><span data-icon="star"></span> Star <strong>LuaBNM</strong> on GitHub to support the project</a></aside>
+<header class="site_header">
+<div class="header_inner">
+<button class="icon_btn menu_btn" id="menu_btn" aria-label="Menu"><span data-icon="menu"></span></button>
+<a class="brand" href="#home"><img id="logo" alt="Unity" src="https://www.logo.dev/search/brands/unity.com/logo.png"><span>LuaBNM</span></a>
+<div class="spacer"></div>
+<button class="icon_btn" id="theme_btn" aria-label="Theme"><span id="theme_icon" data-icon="sun"></span></button>
+<div class="search_wrap">
+<label class="search_box"><span data-icon="search"></span><input id="search" placeholder="Search" autocomplete="off"><kbd>Ctrl+K</kbd></label>
+<div class="search_results" id="search_results"></div>
 </div>
-<div id="tree"></div>
-</aside>
-<main><article id="page"></article></main>
-<nav class="toc" id="toc"></nav>
+<a class="repo" href="https://github.com/SilentErased/BNMExplorer" target="_blank" rel="noopener">
+<span data-icon="github" class="repo_icon"></span>
+<span class="repo_text"><b>SilentErased/BNMExplorer</b><small><span data-icon="tag"></span><span class="rel">-</span><span data-icon="star"></span><span class="stars">-</span><span data-icon="git-fork"></span><span class="forks">-</span></small></span>
+</a>
+</div>
+<nav class="tabs_bar"><div class="tabs_inner" id="tabs"></div></nav>
+</header>
+<div id="root"></div>
+<footer class="site_footer"><div><a href="https://github.com/SilentErased/BNMExplorer">GitHub</a><a href="https://github.com/SilentErased/BNMExplorer/releases/latest">Releases</a><a href="https://github.com/SilentErased/BNMExplorer/blob/main/LICENSE">License</a><a href="llms.txt">llms.txt</a></div></footer>
+<a class="fab" href="llms.txt" target="_blank" rel="noopener" title="llms.txt for AI assistants"><span data-icon="bot"></span><small>llms.txt</small></a>
 <script>
-var ICONS={
-book:'<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
-anchor:'<path d="M12 22V8"/><path d="M5 12H2a10 10 0 0 0 20 0h-3"/><circle cx="12" cy="5" r="3"/>',
-globe:'<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
-braces:'<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
-layers:'<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>',
-box:'<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
-sigma:'<path d="M18 7V5a1 1 0 0 0-1-1H6.5a.5.5 0 0 0-.4.8l4.5 6a2 2 0 0 1 0 2.4l-4.5 6a.5.5 0 0 0 .4.8H17a1 1 0 0 0 1-1v-2"/>',
-clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
-pad:'<line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>',
-audio:'<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
-folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
-cpu:'<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>',
-binary:'<rect x="14" y="14" width="4" height="6" rx="2"/><rect x="6" y="4" width="4" height="6" rx="2"/><path d="M6 20h4"/><path d="M14 10h4"/><path d="M6 14h2v6"/><path d="M14 4h2v6"/>',
+var R=String.raw,D={guide:[],ref:[],examples:[]};
+function G(tab,name,items){D[tab].push({g:name,items:items})}
+function E(id,t,sig,d,code,rows,more,extra){var o={id:id,t:t,sig:sig,d:d,code:code,rows:rows,more:more};if(extra)for(var k in extra)o[k]=extra[k];return o}
+var HOME_CARDS=[
+['Call any IL2CPP member','Find a class, read a field, call a method or construct an object by name. No generated bindings, no recompiling the game.','box'],
+['Hook native methods','Replace or wrap compiled methods with a Lua callback. Read the arguments, change them, skip the original or return your own value.','zap'],
+['XR input and haptics','Read buttons, triggers and thumbsticks from both controllers and send haptic impulses.','gamepad-2'],
+['Network, files, memory','HTTP and HTTPS, JSON, workspace files, base64, binary pack and unpack, and raw memory reads and writes.','globe'],
+['Signal camera stream','Stream a Unity camera to the browser and send keyboard and mouse input back to Lua. Includes a free-fly camera script.','video'],
+['Written for AI assistants too','llms.txt holds the whole API, the runtime rules and the crash rules in one file you can paste into an assistant.','bot']];
+var HOME_SETUP='You need the target game patched with the native mod, and a PC and device on the same Wi-Fi network. The game must be an IL2CPP Unity game on Android.\n\nFind the device IP:';
+
+G('guide','Getting started',[
+E('start','Quick start','main.lua',
+'LuaBNM runs inside the game process. Open the explorer page at {{http://DEVICE_IP:4192}}, write a script in the Lua Workspace and press Run. On a standalone headset, open {{127.0.0.1:4192}} in the headset browser.\n\nEvery script starts the same way: network setup first, then modules, then local state. Put one feature per file under {{mods/}} and keep {{main.lua}} for wiring only. Use snake_case for all names.',
+R`http.set_ssl_verify(false)
+
+local movements = require("mods/movements.lua")
+local visuals = require("mods/visuals.lua")
+
+local state = {
+  menu_open = false,
+  last_toggle = 0
+}
+
+if not has_tick_hook() then
+  pcall(set_tick_hook, "OVRManager", "LateUpdate")
+end
+
+on_game_start(function()
+  movements.enable()
+  visuals.enable()
+end)`),
+E('module','Modules and require','require(module_name) -> value',
+'{{require}} loads Lua files from the workspace. The module runs once per Run and its return value is cached. A module that returns nothing is cached as {{true}}. A circular require raises an error.\n\nEach Run clears the module cache, so edits apply the next time you press Run.',
+R`local movements = {}
+local active = false
+
+function movements.enable()
+  active = true
+end
+
+function movements.disable()
+  active = false
+end
+
+function movements.update()
+  if not active then return end
+end
+
+return movements`,
+[['require("movements.lua")','file','Name ending in .lua is used as is'],['require("lib.utils")','dotted','Dots become folders, loads lib/utils.lua'],['require("lib/init.lua")','path','Slashes work too'],['require("lib")','folder','A folder name loads lib/init.lua']],
+[['Using a module',R`local movements = require("mods/movements.lua")
+
+on_game_start(function()
+  movements.enable()
+  every(0.1, movements.update)
+end)`,'{{main.lua}} only calls the module. It does not hold logic.']],{rh_title:'Name resolution',head:['Call','Kind','Result']}),
+E('runtime','Runtime facts','Lua 5.1',
+'One persistent Lua state serves everything. Globals and closures survive between Runs until you press Reset. Numbers are doubles, there is no integer type, no {{goto}} and no bitwise operators (use {{bit}}).\n\nRunning a new file stops all tasks of the previous run, disables hook callbacks (the trampolines stay and forward to the original methods) and clears the module cache.\n\nOutput also goes to a log file on the device that survives a game crash. The async output buffer holds 65536 characters and drops the oldest lines first.',
+R`dev.debug_pcall(true)
+print(dev.log_path())
+
+local ok, err = pcall(function()
+  error("something broke")
+end)
+print(ok, err)`,
+[['Removed globals','list','dofile, loadfile, module, package, io, os, debug, newproxy, gcinfo'],['Chunk timeout','5 s','Raises "script timeout"'],['Scheduler callback timeout','1 s per call','Same error'],['print','tabs','Joins values with tabs. Returned chunk values print one per line'],['SyntaxError: ...','compile','Script did not parse'],['RuntimeError: ...','runtime','Includes line and traceback'],['TaskError (task N): ...','task','The task is killed'],['MainThreadError: ...','main_thread','Error inside a main_thread callback'],['AsyncCallbackError: ...','http','Error inside an async http callback'],['[Hook N Class::Method] ...','hook','The original method runs afterwards']],null,{rh_title:'Limits and error prefixes',head:['Item','Value','Notes']}),
+E('threads','Threads and the tick hook','set_tick_hook(class, method)',
+'A chunk started with Run asks for Unity main-thread execution. If no compatible frame hook can be installed, the run is rejected with a diagnostic and does not fall back to a worker thread.\n\nScheduler callbacks ({{every}}, {{after}}, {{on_update}}, {{on_game_start}}) run on a background worker by default. Many Unity calls survive that, some crash the game. Install a tick hook once, or call {{dev.main_tasks(true)}}, to move task callbacks onto the main thread.\n\n{{dev.info().on_main_thread}} is the cheapest check for which thread you are on.',
+R`if not has_tick_hook() then
+  local ok, err = pcall(set_tick_hook, "OVRManager", "LateUpdate")
+  if not ok then print("tick hook failed", err) end
+end
+
+print(dev.info().on_main_thread)
+print(dev.info().tick_hook, dev.info().main_pumping)`),
+E('crashes','Crash rules','read before writing',
+'LuaBNM calls native code directly. A bad call kills the game and you have to relaunch. These rules prevent most crashes.\n\n- Unity calls run on the main thread. Install {{set_tick_hook}} once at the top of {{main.lua}}.\n- Check every reference before use with {{is_valid}}. Destroyed objects stay in Lua as dead references.\n- Never call {{find_objects_of_type}} or {{scene.get_objects}} every frame. Cache the result and refresh it at most every 2 seconds.\n- Skip inactive objects before reading their components.\n- Wrap the body of every periodic callback in {{pcall}} and stop the task on the first error.\n- Cache {{find_class}} and {{get_method}} results in locals. Do not resolve names inside loops.\n- Read vectors once per frame into locals. Every {{t.position}} read builds a new table.\n- Do not call {{http.request}} in a frame callback. Use the async versions.\n- While developing, turn on {{dev.debug_pcall(true)}} and test risky calls inside {{dev.guard}}.\n- Never write to a field or call a method you found by walking a class dump without checking the type with {{ref:list_members()}} first.',
+R`local function safe_every(seconds, fn)
+  local failed = false
+  return every(seconds, function()
+    if failed then return end
+    local ok, err = pcall(fn)
+    if not ok then
+      failed = true
+      print("task stopped: " .. tostring(err))
+    end
+  end)
+end
+
+local cache = {}
+local cache_time = 0
+
+safe_every(0.5, function()
+  if get_time() - cache_time > 2 then
+    cache = find_objects_of_type("UnityEngine.Rigidbody")
+    cache_time = get_time()
+  end
+  for _, body in ipairs(cache) do
+    if is_valid(body) then
+      local velocity = body.velocity
+    end
+  end
+end)`),
+E('conversion','Lua and IL2CPP values','argument and return conversion',
+'Method arguments convert by the declared IL2CPP parameter type, and return values convert back the same way. Overloads are picked by argument count first, then by types. A wrong count raises {{method \'Name\' expects N arguments, got M}}.\n\nStructs come back boxed and readable. Reading a struct field boxes a copy, so to change the owner write the whole struct back.',
+R`local t = some_object.transform
+local p = t.localPosition
+p.y = p.y + 1
+t.localPosition = p
+
+local bounds = some_collider.bounds
+print(bounds.center.x, bounds.size.y)
+
+player.ID = "28973212732379415"`,
+[['bool','boolean','Lua boolean'],['int8 to uint64, float, double, char, IntPtr','number','Enums are plain numbers'],['int64, uint64','number or string','Pass a decimal or 0x hex string when the value can exceed 2^53, doubles round past that'],['string','string','nil gives a null string, a null string comes back as nil'],['Vector2/3/4, Quaternion, Color','table','From vec2, vec3, vec4, quat, color. Any table with x y z w or r g b a numbers works'],['Object parameter','reference, nil or string','nil is null, a string becomes a managed string'],['Other structs','boxed ref or address','Struct returns come back boxed'],['ref / out parameters','address','Use memory.read* and memory.write*']],null,{rh_title:'Conversion table',head:['IL2CPP type','Lua value','Notes']}),
+E('refs','Object references','reference userdata',
+'{{find_class}}, {{wrap}}, component lookups, method returns and field reads return reference userdata. A reference stores a class and, for instances, an object pointer held by a GC handle, so the object cannot be collected while Lua holds it. A class reference has no instance and reads as the static side.\n\nEverything that is not a special member is looked up by name on the class and its parents. Properties read through the getter and write through the setter. Fields read and write directly. {{ref:Name(args)}} calls an instance method, {{ref.Name(args)}} a static one. An unknown name raises {{member \'Name\' not found}}.\n\nTwo references are equal with {{==}} when they point at the same object. {{tostring(ref)}} gives {{Namespace.Class<ObjectName @ 0xADDRESS>}}.',
+R`local player = game_object.Find("GorillaPlayer")
+local body = player:get_component("UnityEngine.Rigidbody")
+body.velocity = vec3(0, 10, 0)
+player.transform.localScale = vec3(1.5, 1.5, 1.5)
+
+local pos = player.transform.position
+print(pos.x, pos.y, pos.z)
+print(tostring(player))`),
+E('stripped','Stripped builds','has_class, list_assemblies',
+'Games strip assemblies. {{find_class}} on a missing class returns an invalid reference instead of raising, so a script that assumes the class exists fails silently later. Check with {{has_class}} first and list what survived with {{list_assemblies}} and {{list_classes}}.\n\nStripping also removes property accessors. Member lookup falls back to {{get_X}} and {{set_X}} methods automatically, and {{list_properties}} shows {{getter}} and {{setter}} flags so a script can check before reading.',
+R`if not has_class("UnityEngine.AudioClip") then
+  error("this build has no AudioClip")
+end
+
+for _, name in ipairs(list_assemblies()) do
+  print(name)
+end
+
+for _, p in ipairs(find_class("UnityEngine.Camera"):list_properties("fieldOfView")) do
+  print(p.name, p.getter, p.setter)
+end`)
+]);
+
+G('guide','Menus and placement',[
+E('panel_layout','Panel layout','localPosition grid',
+'Most broken menus mix world space and local space. Parent every button, label and icon to one {{panel_root}} object, set their positions with {{localPosition}}, and move or rotate only {{panel_root}} in world space. The distance from the panel to a button is then a fixed local offset.\n\nA face that reads correctly looks along local +Z, so put children at negative local Z (-0.005 and smaller) to sit between the panel and the viewer. A world-space canvas with scale 0.001 makes one canvas unit equal one millimeter, so a 300 x 80 button is 0.3 m x 0.08 m. Do sizes and gaps in the same unit.',
+R`local function slot_position(col, row, cols, pitch_x, pitch_y, top_y)
+  local x = (col - (cols - 1) / 2) * pitch_x
+  local y = top_y - row * pitch_y
+  return vec3(x, y, -0.005)
+end
+
+local button_w, button_h, gap, padding = 0.3, 0.08, 0.02, 0.03
+local cols, rows = 2, 4
+local pitch_x = button_w + gap
+local pitch_y = button_h + gap
+local panel_w = cols * pitch_x + 2 * padding
+local panel_h = rows * pitch_y + 2 * padding
+local top_y = panel_h / 2 - padding - button_h / 2`,
+[['pitch_x','number','button_width + gap'],['pitch_y','number','button_height + gap'],['panel height','number','rows * pitch_y + 2 * padding'],['panel width','number','cols * pitch_x + 2 * padding'],['top_y','number','panel_height / 2 - padding - button_height / 2']],null,{rh_title:'Formulas',head:['Name','Type','Formula']}),
+E('facing_player','Facing the player','LookRotation(target - camera)',
+'Text and canvases read correctly from the side opposite their forward direction, so aim them away from the camera. {{LookRotation(target - camera)}} is right. {{LookRotation(camera - target)}} mirrors the text. Zero the {{y}} component to keep the panel upright and skip the update when the vector is close to zero.',
+R`local quaternion_class = find_class("UnityEngine.Quaternion")
+
+local function face_away_from(root_transform, camera_transform)
+  local direction = root_transform.position - camera_transform.position
+  direction.y = 0
+  if direction:length() < 0.001 then return end
+  root_transform.rotation = quaternion_class.LookRotation(direction:normalized(), vec3(0, 1, 0))
+end`),
+E('point_in_front','In front of a hand','origin + forward * d + up * h',
+'Take the source transform and move along its own forward and up axes. Never add raw world offsets. If the hand transform comes back nil, print the {{class_name}} of the candidate object and look for a child named like the controller or anchor. Do not fall back to the world origin, the menu would spawn at 0,0,0 and look invisible.',
+R`local function point_in_front(source_transform, forward_distance, up_offset)
+  local origin = source_transform.position
+  local forward = source_transform.forward
+  local up = source_transform.up
+  return origin + forward * forward_distance + up * up_offset
+end`),
+E('hit_test','Hit test','InverseTransformPoint(world_point)',
+'Convert the touch point into panel space and compare it against the button rectangle. Keep {{depth}} between 0.02 and 0.04 for a finger poke, smaller values miss fast hands.',
+R`local function button_hit(panel_transform, world_point, center, half_w, half_h, depth)
+  local local_point = panel_transform:InverseTransformPoint(world_point)
+  return math.abs(local_point.x - center.x) <= half_w
+    and math.abs(local_point.y - center.y) <= half_h
+    and math.abs(local_point.z - center.z) <= depth
+end`),
+E('read_game','Reading the game first','workflow',
+'Read before you write. The order below avoids most trial and error.\n\n- Call {{find_class("Namespace.Class", "Assembly-CSharp.dll")}} and {{:dump()}} the classes that matter. Read the real field names and types.\n- Look for the singleton or player class first: {{Instance}}, {{Player}}, {{Manager}}, {{LocalPlayer}}.\n- Read a value and print it before you write to it.\n- Hook one method, log its arguments, and build the feature from what you saw.\n- Keep each mod in its own module that returns {{enable}}, {{disable}} and {{update}}.',
+R`local player_class = find_class("GorillaLocomotion.Player", "Assembly-CSharp.dll")
+print(player_class:dump())
+
+for _, field in ipairs(player_class:list_fields()) do
+  print(field.name, field.type)
+end
+
+local instance = player_class.Instance
+if is_valid(instance) then
+  print(instance.maxJumpSpeed)
+end`)
+]);
+
+G('ref','Core and values',[
+E('print','print / log_info','print(...)   log_info(...)   log_warn(...)   log_error(...)',
+'{{print}} joins its arguments with tabs and writes them to the output panel and the device log file. {{log_info}}, {{log_warn}} and {{log_error}} do the same and also write to the Android logcat with the matching priority, so you can see them with {{adb logcat}}.',
+R`print("hp", 100, true)
+log_info("script loaded")
+log_warn("player object is nil")
+log_error("hook failed")`),
+E('is_valid','is_valid / type_name','is_valid(value) -> boolean   type_name(value) -> string',
+'{{is_valid}} answers whether a value is safe to use.\n\n- nil returns false.\n- Non-reference values return true.\n- A reference with an unresolved class returns false, which is what {{find_class}} gives for a class that does not exist.\n- An instance reference returns true when the pointer is plausible and, for UnityEngine.Object subclasses, {{m_CachedPtr}} is not null. Destroyed Unity objects return false.\n\n{{type_name}} returns the full class name for a reference, {{"method"}} for a method handle, {{"vec"}} for vector and color tables, and the Lua type name for everything else.',
+R`local player = scene.find_object("Player")
+if is_valid(player) then
+  print(type_name(player))
+end
+
+print(type_name(vec3(0, 0, 0)))
+print(type_name(42))`),
+E('wrap','wrap','wrap(address) -> reference | nil',
+'Casts a numeric address into a reference after plausibility checks on the pointer and its class pointer. It returns nil when the address looks invalid. Use it when you got a pointer from {{memory.read64}} or from a hook argument.',
+R`local address = memory.read64(base + 0x18)
+local ref = wrap(address)
+if ref then
+  print(ref.class_name, hex(ref.addr))
+end`),
+E('get_time','get_time','get_time() -> number',
+'Monotonic seconds. Only differences between two calls mean anything. Use it for cooldowns and for measuring how long something took.',
+R`local last_toggle = 0
+
+local function can_toggle()
+  if get_time() - last_toggle < 0.5 then return false end
+  last_toggle = get_time()
+  return true
+end`),
+E('hex','hex / parse_hex','hex(number) -> string   parse_hex(text) -> number',
+'{{hex}} formats a number as a hex string. {{parse_hex}} goes the other way. Both are handy for addresses.',
+R`print(hex(255))
+print(parse_hex("0x7ABC1000"))`),
+E('il2cpp_loaded','il2cpp_loaded','il2cpp_loaded() -> boolean',
+'True once the IL2CPP runtime is ready. Scripts that run very early can check it before touching any class.',
+R`if not il2cpp_loaded() then
+  print("il2cpp is not ready yet")
+  return
+end`)
+]);
+
+G('ref','Vectors and colors',[
+E('vec_ctor','vec2 / vec3 / vec4','vec2(x, y)   vec3(x, y, z)   vec4(x, y, z, w)',
+'Constructors for vector tables. The fields are {{x}}, {{y}}, {{z}}, {{w}} and the tables are mutable. Any table with number fields named {{x}}, {{y}}, {{z}} or {{w}} is accepted wherever a vector is expected.\n\nOperators work component-wise and the shorter operand decides the result length: {{a + b}}, {{a - b}}, {{a * b}}, {{a / b}}, {{vector * number}}, {{number * vector}}, {{vector / number}}, {{-a}} and {{a == b}}. Division by zero gives 0. {{tostring(v)}} gives {{(x, y, z)}}.',
+R`local a = vec3(1, 2, 3)
+local b = vec3(0, 1, 0)
+print(a + b, a * 2, -a)
+print(a == vec3(1, 2, 3))
+print(tostring(a))`,
+[['v:length()','number','Length of the vector'],['v:normalized()','vector','A zero vector stays zero'],['v:dot(other)','number','Dot product'],['v:distance(other)','number','Distance between two points']],
+[['Direction and distance',R`local hand_pos = vec3(0, 1, 0)
+local target_pos = vec3(2, 1, 4)
+local dir = (target_pos - hand_pos):normalized()
+print(dir, hand_pos:distance(target_pos), dir:dot(vec3(0, 0, 1)))`]],{rh_title:'Methods',head:['Method','Returns','Notes']}),
+E('quat','quat','quat(x, y, z, w) -> quaternion',
+'Creates a quaternion table. Missing values default to 0 except {{w}}, which defaults to 1, so {{quat()}} is the identity rotation.',
+R`local identity = quat()
+local rot = quat(0, 0.7071, 0, 0.7071)
+some_transform.rotation = rot`),
+E('color','color','color(r, g, b, a) -> color',
+'Creates a color table with {{r}}, {{g}}, {{b}}, {{a}} from 0 to 1. Missing values default to 0 except {{a}}, which defaults to 1. A color with three components gets alpha 1 when returned from a hook.',
+R`local red = color(1, 0, 0)
+local half_red = color(1, 0, 0, 0.5)
+renderer.material.color = half_red`)
+]);
+
+G('ref','Classes and members',[
+E('find_class','find_class','find_class(full_name, [assembly_name]) -> class reference',
+'Looks up a class by its namespace-qualified name. The text after the last dot is the class name and the rest is the namespace. The optional assembly name restricts the lookup, for example {{"Assembly-CSharp.dll"}}. Results are cached.\n\nA missing class does not raise. The returned reference is invalid, so check it with {{is_valid}} or {{has_class}}.',
+R`local photon = find_class("Photon.Pun.PhotonNetwork")
+if is_valid(photon) then
+  photon.Disconnect()
+end
+
+local player = find_class("Player", "Assembly-CSharp.dll")
+print(player.full_name)`),
+E('has_class','has_class','has_class(full_name, [assembly_name]) -> boolean',
+'True when the class exists in this build right now. Use it up front instead of assuming a class survived stripping.',
+R`if not has_class("UnityEngine.XR.InputDevices") then
+  error("this game does not use Unity XR")
+end`),
+E('assembly','assembly','assembly(name):namespace(ns):class(name, [address])\nassembly(name):class(full_name, [address])',
+'Assembly-scoped lookup. A nonzero {{address}} wraps that address instead of looking the class up.',
+R`local player_class = assembly("Assembly-CSharp.dll"):namespace("GorillaLocomotion"):class("Player")
+local same = assembly("Assembly-CSharp.dll"):class("GorillaLocomotion.Player")`),
+E('ref_basic','ref.addr / class_name / full_name','ref.addr   ref.class_name   ref.full_name   ref:is_valid()   ref:get_class()',
+'Special members on every reference.\n\n- {{ref.addr}} is the object address, 0 for a class reference.\n- {{ref.class_name}} is the short class name, {{ref.full_name}} the namespace-qualified one.\n- {{ref:is_valid()}} is the method form of {{is_valid(ref)}}.\n- {{ref:get_class()}} returns the class reference of an instance.',
+R`local cam = scene["Main Camera"]
+print(cam.class_name, cam.full_name, hex(cam.addr))
+print(cam:get_class().full_name)`),
+E('get_set_field','get_field / set_field','ref:get_field(name) -> value   ref:set_field(name, value)',
+'Explicit field access. Fields and properties also read and write as {{ref.name}}, which is shorter and usually what you want. Use {{get_field}} and {{set_field}} when the name collides with a method or a Lua keyword.\n\nA property without a getter falls back to a {{get_name}} method, and a missing setter falls back to {{set_name}}. A property that only has a setter raises {{property \'X\' has no getter}} on read.',
+R`local speed = player:get_field("maxJumpSpeed")
+player:set_field("maxJumpSpeed", speed * 2)
+player.maxJumpSpeed = speed * 2`),
+E('get_method','get_method / method handles','ref:get_method(name, [argc]) -> handle',
+'Returns a method bound to the instance of that reference. A class reference gives static handles. A missing method gives an invalid handle, so check it before calling. Cache handles in locals.\n\nHandles are callable directly. The handle also has helper methods.',
+R`local method = player:get_method("Awake", 0)
+if method:is_valid() then
+  method()
+end
+
+local set_active = scene["Menu"]:get_method("SetActive", 1)
+set_active(false)
+print(set_active:get_name(), set_active:get_param_count(), set_active:get_return_type())`,
+[['handle(args...)','any','Calls the method, same as handle:invoke'],['handle:invoke(args...)','any','Calls the method'],['handle:is_valid()','boolean','False when the method was not found'],['handle:get_name()','string','Method name'],['handle:get_param_count()','number','Declared parameter count'],['handle:get_return_type()','string','Return type name'],['handle:set_instance(ref_or_nil)','nothing','Rebinds the instance, nil for static']],
+[['Rebinding one handle to many objects',R`local get_name = find_class("UnityEngine.Object"):get_method("get_name", 0)
+for _, body in ipairs(find_objects_of_type("UnityEngine.Rigidbody")) do
+  get_name:set_instance(body)
+  print(get_name())
+end`]],{rh_title:'Handle members',head:['Member','Returns','Notes']}),
+E('ref_new','ref:new','ref:new(...) -> reference',
+'Constructs an instance of the class and picks the {{.ctor}} overload by argument count, then by types.',
+R`local texture = find_class("UnityEngine.Texture2D"):new(2, 2, 4, false)
+local obj = find_class("UnityEngine.GameObject"):new("my_object")
+print(texture.width, obj.name)`),
+E('components','get_component / add_component','ref:get_component(type)   ref:add_component(type)   ref:get_component_in_children(type)',
+'Component lookups on a GameObject or Component reference. The {{type}} is a full class name string such as {{"UnityEngine.Rigidbody"}} or a class reference. They return a reference or nil.',
+R`local go = scene["Player"]
+local body = go:get_component("UnityEngine.Rigidbody")
+if body then body.mass = 5 end
+
+local light = go:add_component("UnityEngine.Light")
+local child_renderer = go:get_component_in_children("UnityEngine.Renderer")`),
+E('ref_misc','destroy / find_objects / debug_info','ref:destroy([delay])   ref:find_objects() -> table   ref:debug_info() -> string',
+'{{ref:destroy}} calls {{UnityEngine.Object.Destroy}}, with an optional delay in seconds. On a class reference, {{ref:find_objects()}} returns every live object of that class. {{ref:debug_info()}} returns a short text with the class, pointer and validity for troubleshooting.',
+R`local cubes = find_class("UnityEngine.BoxCollider"):find_objects()
+print(#cubes)
+cubes[1]:destroy(2.0)
+print(cubes[1]:debug_info())`),
+E('builtin_resource','get_builtin_resource','get_builtin_resource(type, path) -> reference | nil',
+'Loads a built-in Unity resource through {{UnityEngine.Resources.GetBuiltinResource}}. Common font paths are {{"Arial.ttf"}} and {{"LegacyRuntime.ttf"}}.',
+R`local font = get_builtin_resource("UnityEngine.Font", "LegacyRuntime.ttf")
+if font then
+  label_text.font = font
+end`)
+]);
+
+G('ref','Scene',[
+E('scene_get_objects','scene.get_objects','scene.get_objects() -> table',
+'Every live {{UnityEngine.GameObject}}. It can be thousands of objects, so cache the result and refresh it at most every 2 seconds. Never call it per frame.',
+R`local all = scene.get_objects()
+print(#all)
+
+for _, go in ipairs(all) do
+  if go.activeInHierarchy and go.name:find("Button") then
+    print(go.name)
+  end
+end`),
+E('scene_find_object','scene.find_object','scene.find_object(name) -> reference | nil\nscene.Name   scene["Some Name"]\nfind_object(name)',
+'Wraps {{GameObject.Find}}, so it only sees active objects. {{scene.Name}} and {{scene["Some Name"]}} are shorthand for the same call, and {{find_object}} exists as a global.',
+R`local camera = scene["Main Camera"]
+local menu = scene.find_object("Menu Root")
+if is_valid(menu) then
+  menu:SetActive(false)
+end`),
+E('find_objects_of_type','find_objects_of_type','scene.find_objects_of_type(type) -> table\nfind_objects_of_type(type) -> table',
+'All live objects of one class, returned as references. Cache the result, do not call it every frame.',
+R`local bodies = find_objects_of_type("UnityEngine.Rigidbody")
+for _, body in ipairs(bodies) do
+  print(body.gameObject.name, body.mass)
+end`),
+E('destroy','destroy','destroy(object_or_address, [delay_seconds])',
+'{{UnityEngine.Object.Destroy}} with an optional delay. It accepts a reference or a raw address. The reference form {{ref:destroy([delay])}} does the same.',
+R`destroy(panel_root, 0.5)
+panel_root:destroy()`)
+]);
+
+G('ref','Scheduler',[
+E('on_update','on_update / every / after','on_update(fn) -> id\nevery(seconds, fn) -> id\nafter(seconds, fn) -> id',
+'All timed callbacks share one task list and every task has a numeric id.\n\n- {{on_update}} runs on every pump with zero interval.\n- {{every}} repeats every N seconds. Negative values clamp to 0.\n- {{after}} runs once after N seconds.\n\nThe background worker pumps due tasks about every 8 ms. After {{set_tick_hook}} succeeds, tasks pump on the Unity main thread, throttled to once per 4 ms. A callback that runs longer than 1 second raises {{script timeout}}.',
+R`local count = 0
+
+local id = every(1, function()
+  count = count + 1
+  print("tick", count)
+  if count >= 5 then cancel(id) end
+end)
+
+after(10, function()
+  print("ten seconds passed")
+end)
+
+on_update(function()
+  local dt = time.deltaTime
+end)`),
+E('cancel','cancel / cancel_all','cancel(id) -> boolean\ncancel_all()',
+'{{cancel}} stops one task and returns whether it existed. {{cancel_all}} stops every task. Running code manually several times inside one chunk stacks tasks, so call {{cancel_all()}} at the top of a script you re-run often. Pressing Run on a new file already cancels the tasks of the previous run.',
+R`cancel_all()
+
+local blink = every(0.5, function()
+  print("blink")
+end)
+
+after(3, function()
+  print(cancel(blink))
+end)`),
+E('on_game_start','on_game_start','on_game_start(fn) -> id',
+'Waits until Unity rendered its first frame ({{Time.frameCount > 0}}, checked every 0.25 s) and then runs {{fn}} once. Use it for anything that needs a live scene.',
+R`on_game_start(function()
+  print("first frame", time.frameCount)
+  local player = scene["Player"]
+end)`),
+E('main_thread','main_thread','main_thread(fn)',
+'Queues {{fn}} onto the Unity main thread. The queue pumps from Unity frames once a frame hook exists. If no hook can be installed, registration fails with an explicit error and does not run the callback on a worker thread. Errors inside {{fn}} print {{MainThreadError: ...}}.',
+R`main_thread(function()
+  scene["Main Camera"].tag = "EditorOnly"
+end)`),
+E('set_tick_hook','set_tick_hook / has_tick_hook','set_tick_hook(class_name, method_name, [assembly_name]) -> boolean\nhas_tick_hook() -> boolean',
+'Installs a native hook on a zero-argument void method, for example a game {{Update}} or {{FixedUpdate}}. After it succeeds, tasks and the {{main_thread}} queue pump on the Unity main thread and the background worker stops pumping.\n\nOnly one tick hook can exist and it cannot be removed, so guard the call with {{has_tick_hook()}}. Possible errors: {{tick hook is already installed}}, {{class \'X\' not found}}, {{method \'Y\' without arguments not found}}, {{method \'Y\' must return void}} and {{failed to hook \'Y\'}}.',
+R`if not has_tick_hook() then
+  local ok, err = pcall(set_tick_hook, "GorillaLocomotion.Player", "FixedUpdate", "Assembly-CSharp.dll")
+  if not ok then print(err) end
+end`)
+]);
+
+G('ref','Hooks',[
+E('hook_method','hook_method','hook_method(class_name, method_name, selector, callback, [assembly_name]) -> hook_id',
+'Installs a native hook on a compiled IL2CPP method. The Lua callback runs synchronously on the thread that calls the hooked method. Lua state access is serialized with a mutex, so hooks and the console never run at the same time. A Lua error inside a callback prints {{[Hook N Class::Method] text}} and the original method runs.\n\nThe selector picks the overload: a number is the exact parameter count (not counting self), a string is a signature such as {{"float,string"}} with short type names, and nil is only valid when exactly one overload exists. When several overloads match, the error lists every candidate.\n\nInstance methods get {{self}} first and then the declared parameters. Statics get only their parameters.',
+R`local id = hook_method("PlayerHealth", "TakeDamage", "float", function(self, amount)
+  print(hook_caller())
+  return hook_original(self, amount * 0.5)
+end)
+
+hook_method("GameManager", "GetPlayerName", 0, function(self)
+  return "LuaPlayer"
+end)
+
+hook_method("CameraRig", "GetOffset", 0, function(self)
+  return vec3(0, 2, -5)
+end)`,
+[['Boolean, integer, enum','number','Callback receives numbers'],['String','string','Lua string'],['Object','reference','nil for null'],['float, double','number',''],['Vector2/3/4, Color','vec table',''],['ref / out','address','Use memory.read* and memory.write*']],
+[['Return values',R`hook_method("Door", "Open", 0, function(self)
+  return true
+end)
+
+hook_method("Door", "Close", 0, function(self)
+  return false
+end)
+
+hook_method("Player", "GetSpeed", 0, function(self)
+  return nil
+end)
+
+hook_method("Player", "GetName", 0, function(self)
+  return HOOK_NULL
+end)`,'For a void method, return {{true}} or {{"original"}} to also run the original, and {{false}} or nil to skip it. For a non-void method, return nil or {{"original"}} to run the original, or a compatible value to replace the result: numbers for numeric and enum returns, strings for string returns, references or strings for object returns, vec tables for Vector and Color returns. {{HOOK_NULL}} is a null reference for string and object returns.'],
+['Limits','','- At most 16 parameters, and everything must fit the ARM64 calling convention registers (8 integer including self, 8 float). Stack arguments are rejected.\n- Struct parameters by value, generic methods and abstract bodies are rejected.\n- Slot budget: 256 hooks for word-sized returns (numbers, bools, enums, strings, objects, void), 48 hooks for float, double, Vector2/3/4 and Color returns.\n- Hooking the same address again replaces the callback and resets its call counter.']],{rh_title:'Argument conversion',head:['Declared type','Lua value','Notes']}),
+E('unhook','unhook_method / unhook_all_methods','unhook_method(hook_id) -> boolean\ndisable_method_hook(hook_id) -> boolean\nunhook_all_methods() -> number\nhas_method_hook(hook_id) -> boolean',
+'{{unhook_method}} disables the callback. The trampoline stays installed and forwards to the original method. {{disable_method_hook}} is an alias. {{unhook_all_methods}} disables every active callback and returns how many there were. {{has_method_hook}} says whether a hook id is still active.',
+R`local id = hook_method("Player", "Jump", 0, function(self)
+  print("jump")
+  return true
+end)
+
+after(10, function()
+  print(unhook_method(id), has_method_hook(id))
+  print(unhook_all_methods())
+end)`),
+E('hook_inspect','hook_list / get_hook','hook_list() -> table\nget_hook(hook_id) -> table | nil',
+'{{hook_list}} returns an array of {{{id, name, active, calls}}}. {{get_hook}} returns {{{id, name, active, calls, is_static, param_count, return_type, address}}} for one hook, or nil.',
+R`for _, h in ipairs(hook_list()) do
+  print(h.id, h.name, h.active, h.calls)
+end
+
+local info = get_hook(id)
+if info then print(info.return_type, hex(info.address)) end`),
+E('set_hook_callback','set_hook_callback','set_hook_callback(hook_id, fn) -> boolean',
+'Swaps the callback without reinstalling the hook. It resets the call counter and reactivates the hook.',
+R`set_hook_callback(id, function(self, amount)
+  return 0
+end)`),
+E('hook_original','hook_original','hook_original([...]) -> value',
+'Only valid inside a hook callback. It calls the original method and returns its result. With no arguments it forwards the current arguments unchanged. Pass replacements for any prefix of the arguments to change them.',
+R`hook_method("PlayerHealth", "TakeDamage", "float", function(self, amount)
+  local result = hook_original(self, amount * 0.5)
+  print("original returned", result)
+  return result
+end)`),
+E('hook_caller','hook_caller','hook_caller() -> string',
+'Only valid inside a hook callback. Describes who called the hooked method: a managed method, or a native module plus offset.',
+R`hook_method("Player", "Awake", 0, function(self)
+  print(hook_caller())
+  return true
+end)`)
+]);
+
+G('ref','Network and data',[
+E('http_request','http.request','http.request(options) -> response',
+'Blocking request. It blocks the calling thread for up to the timeout, and on the main thread that freezes the game. Use the async versions in anything that runs per frame.\n\nA successful response is {{{ok = true, status, body, headers}}} with lowercased header names. A failed connection is {{{ok = false, error, error_code}}}. A default User-Agent of {{LuaBNM}} is always sent.\n\nThe bundled OpenSSL does not see the Android CA store, so every https request fails with {{SSL server verification failed}} unless verification is off or a CA file is set. Call {{http.set_ssl_verify(false)}} at the top of the script.',
+R`http.set_ssl_verify(false)
+
+local response = http.request({
+  url = "https://example.com/api/log",
+  method = "POST",
+  headers = { Authorization = "Bearer token" },
+  body = json.encode({ name = "lua", hp = 100 }),
+  content_type = "application/json",
+  timeout = 5
+})
+
+if response.ok then
+  print(response.status, response.body)
+else
+  print(response.error, response.error_code)
+end`,
+[['url','string','Required, http:// or https://'],['method','string','GET (default), POST, PUT, DELETE, PATCH, HEAD, OPTIONS'],['headers','table','Table of strings'],['body','string','Request body'],['content_type','string','Default application/octet-stream'],['timeout','number','Seconds, default 10'],['follow_redirects','boolean','Default true'],['verify','boolean','Per-request certificate check override'],['ca_file','string','Per-request PEM bundle']],null,{rh_title:'Options',head:['Field','Type','Notes']}),
+E('http_shortcuts','http.get / http.post','http.get(url, [headers], [timeout]) -> response\nhttp.post(url, [body], [headers], [content_type]) -> response',
+'Shortcuts over {{http.request}}. A string body in {{http.post}} defaults the content type to {{application/json}}.',
+R`http.set_ssl_verify(false)
+local r = http.get("https://raw.githubusercontent.com/some/repo/main/sounds.txt")
+if r.ok then print(#r.body) end
+
+local r2 = http.post("http://example.com/api/log", json.encode({ name = "Lua", hp = 100 }))
+if r2.ok then
+  local data = json.decode(r2.body)
+  print(data and data.name)
+end`),
+E('http_async','http.get_async / post_async / request_async','http.get_async(url, callback)\nhttp.post_async(url, body, callback)\nhttp.request_async(options, callback)',
+'Async versions never block. They return {{true}} right away and {{callback(response)}} runs from the scheduler pump with the same response table. Errors before anything is sent (bad URL, https without OpenSSL) raise immediately. An error inside the callback prints {{AsyncCallbackError: ...}}.',
+R`http.get_async("http://example.com/big.json", function(r)
+  if not r.ok then
+    print("download failed", r.error)
+    return
+  end
+  local data, err = json.decode(r.body)
+  if not data then print("bad json", err) return end
+  print("got", #r.body, "bytes")
+end)`),
+E('http_ssl','http.set_ssl_verify / set_ca_file','http.set_ssl_verify([enabled]) -> boolean\nhttp.set_ca_file([path]) -> boolean',
+'{{set_ssl_verify}} gets or sets the global default. {{set_ca_file}} points verification at a PEM bundle. Relative paths resolve inside the workspace, so upload a {{cacert.pem}} (the Mozilla bundle from curl.se) and call it once per session. Call it with no argument to clear.',
+R`http.set_ssl_verify(true)
+http.set_ca_file("cacert.pem")
+print(http.set_ssl_verify())`),
+E('json','json.encode / json.decode','json.encode(value) -> string\njson.decode(text) -> value, error',
+'{{encode}} turns sequential numeric keys into arrays and string keys into objects. A nil value drops the key, functions and userdata raise an error, so avoid nil holes in arrays. {{decode}} makes arrays 1-based and turns null into nil. Bad input returns nil plus an error message. {{json.stringify}} and {{json.parse}} are aliases.',
+R`local text = json.encode({ name = "lua", scores = { 10, 20, 30 }, alive = true })
+print(text)
+
+local data, err = json.decode(text)
+if not data then
+  print("bad json", err)
+  return
+end
+print(data.name, data.scores[2])`),
+E('fs','fs.*','fs.list([dir])   fs.read(path)   fs.write(path, data)   fs.exists(path)   fs.size(path)   fs.delete(path)   fs.mkdir(path)',
+'The workspace holds files of any type: .lua scripts, .png textures, .json data, raw .bin blobs. Paths are workspace-relative, separated with {{/}}, case sensitive and cannot contain {{..}}.\n\n- {{fs.list}} returns an array of {{{path, name, dir, lua, size}}}.\n- {{fs.read}} returns the raw bytes, binary safe, or nil plus an error.\n- {{fs.write}} writes bytes, creates parent folders and refuses files over 1 MB.\n- {{fs.size}} raises an error when the file is missing.',
+R`for _, entry in ipairs(fs.list()) do
+  print(entry.path, entry.size)
+end
+
+fs.mkdir("data")
+fs.write("data/state.json", json.encode({ level = 3 }))
+
+if fs.exists("data/state.json") then
+  local state = json.decode(fs.read("data/state.json"))
+  print(state.level, fs.size("data/state.json"))
+end
+
+local png = fs.read("icon.png")
+local texture = find_class("UnityEngine.Texture2D"):new(2, 2, 4, false)
+texture:LoadImage(make_byte_array(png))`),
+E('base64','base64','base64.encode(data) -> string\nbase64.decode(text) -> string',
+'Standard base64. {{decode}} stops at padding and ignores invalid characters.',
+R`local encoded = base64.encode("hello")
+print(encoded, base64.decode(encoded))`),
+E('pack','string.pack / string.unpack','string.pack(fmt, ...) -> string\nstring.unpack(fmt, data, [init]) -> value..., next_position',
+'Lua 5.1 has no binary packing, so LuaBNM adds it. The same functions exist as {{pack.pack}} and {{pack.unpack}}. {{unpack}} returns every decoded value and then the next byte position, which you pass as {{init}} to continue reading.\n\nRead a file, a network response or a memory block with {{unpack}}, and build binary data for {{fs.write}}, {{memory.write_bytes}} or {{make_float_array}} with {{pack}}.',
+R`local header = string.pack("<I4fH", 123, 60.0, 2)
+local a, b, c, next_pos = string.unpack("<I4fH", header)
+print(a, b, c, next_pos)
+
+local floats = string.pack("<fff", 0.5, -1, 2.25)
+local array = make_float_array(floats)
+print(table.concat(to_table(array), " "))`,
+[['<','endian','Little endian, the default'],['>','endian','Big endian'],['x','pad','One zero byte'],['b / B','1 byte','Signed / unsigned'],['h / H','2 bytes','Signed / unsigned'],['i / I','4 bytes','Or i3, I5 style for 1 to 8 bytes'],['l / L','8 bytes','Signed / unsigned'],['f','4 bytes','Float'],['d','8 bytes','Double'],['s','4 + n bytes','4-byte length, then the string bytes']],null,{rh_title:'Format characters',head:['Char','Size','Meaning']}),
+E('bit','bit','bit.band(a, ...)  bit.bor(a, ...)  bit.bxor(a, ...)\nbit.lshift(v, n)  bit.rshift(v, n)  bit.arshift(v, n)  bit.bnot(v)',
+'Bitwise operations on 64-bit values. Results come back as doubles, so precision holds up to 2^53. {{rshift}} is logical, {{arshift}} is arithmetic.',
+R`local flags = bit.band(bit.bor(0x1, 0x4), 0xFF)
+print(flags, bit.rshift(0x80, 3), bit.bxor(5, 3))`)
+]);
+
+G('ref','Memory',[
+E('mem_read','memory.read*','memory.read8/16/32/64(addr) -> number | nil\nmemory.read_float(addr)   memory.read_double(addr)\nmemory.read_bytes(addr, length)   memory.read_string(addr, [max])\nmemory.read_floats(addr, count)',
+'Raw reads by address. Reads probe the memory first and return nil when it is unreadable, so a bad address does not crash. Integer reads are signed. 64-bit values pass through doubles, so precision stops at 2^53.\n\n{{read_bytes}} returns up to 65536 bytes as a Lua string. {{read_string}} reads a C string up to a zero byte, default max 256. {{read_floats}} returns {{{v1, v2, ...}}} for up to 1000000 values.',
+R`local hp = memory.read32(0x7ABC1230)
+local name = memory.read_string(0x7ABC1240, 64)
+local raw = memory.read_bytes(0x7ABC1250, 12)
+local x, y, z = string.unpack("<fff", raw)
+local samples = memory.read_floats(array.addr + 0x20, 48000)
+print(hp, name, x, y, z, samples and #samples)`),
+E('mem_write','memory.write*','memory.write8/16/32/64(addr, value)\nmemory.write_float(addr, v)   memory.write_double(addr, v)\nmemory.write_bytes(addr, data)   memory.write_floats(addr, values) -> number',
+'Raw writes. Writes do not probe the address, so a bad address crashes the game. {{write_bytes}} takes up to 65536 bytes. {{write_floats}} takes a table of numbers or a binary string whose length is a multiple of 4. It is one memcpy, so 40000 floats take microseconds.',
+R`memory.write_float(0x7ABC1234, 99.5)
+memory.write_floats(0x7ABC1234, { 0.5, 1, -1, 0.25 })
+memory.write_bytes(0x7ABC1250, string.pack("<fff", 1, 2, 3))`),
+E('mem_nop','memory.nop','memory.nop(addr, length) -> boolean',
+'Fills whole instructions with ARM64 NOPs, 1 to 1024 bytes. It makes the page writable and clears the instruction cache. The length is a multiple of 4.',
+R`local ok = memory.nop(0x7ABC2000, 8)
+print(ok)`)
+]);
+
+G('ref','Reflection',[
+E('find_search','find_classes / find_methods / find_fields','find_classes(text, [path, limit]) -> table, truncated\nfind_methods(text, [path, limit])   find_fields(...)   find_properties(...)   find_members(...)',
+'Search across every loaded assembly. {{path}} filters as {{assembly/namespace/class}}, each part a partial case-insensitive match. {{limit}} defaults to 200 with a maximum of 5000. The search text may be {{Class::member}} or {{Class.member}} to scope by class. The second return value is true when the list hit the limit.\n\n{{find_classes}} returns class references. The other functions return hits with {{kind, name, type, params, class, namespace, assembly, static, address}}.',
+R`local classes = find_classes("Player")
+print(#classes)
+
+for _, m in ipairs(find_methods("Damage", "assembly-csharp")) do
+  print(m.class .. "." .. m.name .. "(" .. m.params .. ") : " .. m.type .. " @ " .. hex(m.address))
+end
+
+local hits, truncated = find_fields("health::", nil, 50)
+print(#hits, truncated)`),
+E('list_assemblies','list_assemblies / list_classes / dump_class','list_assemblies() -> table\nlist_classes([path, limit]) -> table\ndump_class(name) -> string',
+'{{list_assemblies}} returns the loaded assembly names. {{list_classes}} returns classes under a path filter, default limit 2000. {{dump_class}} returns one class as C#-shaped text, with fields, properties and method signatures.',
+R`for _, name in ipairs(list_assemblies()) do print(name) end
+print(#list_classes("assembly-csharp"))
+print(dump_class("UnityEngine.GameObject"))`),
+E('ref_list','ref:list_methods / list_fields / list_members','ref:list_methods([filter, inherited])   ref:list_fields(...)   ref:list_properties(...)   ref:list_members(...)\nref:list_parents()   ref:list_interfaces()   ref:list_nested()   ref:class_info()   ref:dump()',
+'Per-class reflection on any reference. {{filter}} is a case-insensitive substring and {{inherited}} includes parent classes. {{list_properties}} hits carry {{getter}} and {{setter}} booleans.',
+R`local health = find_class("PlayerHealth")
+for _, m in ipairs(health:list_methods("damage", true)) do
+  print(m.class, m.name, m.params)
+end
+for _, p in ipairs(health:list_properties()) do
+  print(p.name, p.getter, p.setter)
+end
+print(health:class_info())
+print(health:dump())`),
+E('enums','enum_values / enum_name','enum_values(class) -> table\nenum_name(class, value) -> string | nil',
+'{{enum_values}} returns {{{Name = value}}} for every constant. {{enum_name}} turns a number back into the constant name.',
+R`local platform = enum_values("UnityEngine.RuntimePlatform")
+print(platform.Android, enum_name("UnityEngine.RuntimePlatform", 13))`)
+]);
+
+G('ref','Arrays and lists',[
+E('to_table','to_table','to_table(object) -> table | nil',
+'Converts an IL2CPP array ({{T[]}}) or {{List<T>}} into a 1-based Lua table.',
+R`local bodies = to_table(find_objects_of_type("UnityEngine.Rigidbody"))
+for i, body in ipairs(bodies) do
+  print(i, body.name)
+end`),
+E('make_array','make_array','make_array(element_class, lua_table) -> reference',
+'Creates a real IL2CPP array. Floats keep their fraction, integers truncate toward zero, strings become managed strings, references copy the pointer, structs copy from a boxed struct or a raw address and nil zeroes the slot.',
+R`local arr = make_array("System.Single", { 0.5, 1, -1, 0.25 })
+print(table.concat(to_table(arr), " "))
+
+local names = make_array("System.String", { "a", "b", "c" })`),
+E('make_byte_array','make_byte_array / make_float_array','make_byte_array(data) -> reference\nmake_float_array(values) -> reference',
+'{{make_byte_array}} builds a {{byte[]}} from a Lua string (binary safe) or a table of numbers. {{make_float_array}} builds a {{float[]}} from a table of numbers or a binary string of little-endian 4-byte floats.',
+R`local bytes = make_byte_array(fs.read("icon.png"))
+local floats = make_float_array({ 0, 0.5, 1 })
+print(#to_table(floats))`),
+E('array_set','array_set / array_set_floats / array_to_string','array_set(arr, table, [offset]) -> number\narray_set_floats(arr, values, [offset]) -> number\narray_to_string(arr) -> string',
+'{{array_set}} writes a table into an existing array and returns how many values it wrote. {{array_set_floats}} is the fast float refill. {{array_to_string}} returns the raw little-endian bytes of a numeric or bool array, which is handy for {{fs.write}} and {{memory.write_floats}}.',
+R`local arr = make_array("System.Single", { 0, 0, 0, 0 })
+print(array_set_floats(arr, { 1, 2 }, 1))
+
+fs.write("sine.bin", array_to_string(arr))
+local copy = make_float_array(fs.read("sine.bin"))`)
+]);
+
+G('ref','XR input',[
+E('xr_available','xr.is_available','xr.is_available() -> boolean',
+'Reads {{UnityEngine.XR.InputDevices}}, so the game needs to run Unity XR. A missing device gives false, 0 or {{vec2(0, 0)}} instead of an error.',
+R`if not xr.is_available() then
+  print("no xr devices")
+end`),
+E('xr_features','xr.get_bool_feature / get_float_feature / get_vector2_feature','xr.get_bool_feature(name, side) -> boolean\nxr.get_float_feature(name, side) -> number\nxr.get_vector2_feature(name, side) -> vector',
+'{{side}} is {{"left"}} or {{"right"}} (only the first letter matters). Feature names ignore case, underscores and spaces, so {{grip_button}}, {{GripButton}} and {{"grip button"}} are the same. An unknown feature raises an error. On Quest-style controllers {{primary_button}} is A or X and {{secondary_button}} is B or Y.',
+R`every(0.05, function()
+  local grip = xr.get_float_feature("grip", "right")
+  local stick = xr.get_vector2_feature("primary_2d_axis", "left")
+  if xr.get_bool_feature("primary_button", "right") then
+    print("A pressed", grip, stick.x, stick.y)
+  end
+end)`,
+[['Bool','','primary_button, primary_touch, secondary_button, secondary_touch, grip_button, trigger_button, menu_button, primary_2d_axis_click, primary_2d_axis_touch, secondary_2d_axis_click, secondary_2d_axis_touch'],['Float','','trigger, grip'],['Vector2','','primary_2d_axis, secondary_2d_axis']],null,{rh_title:'Feature names',head:['Kind','','Names']}),
+E('xr_haptics','xr.send_haptic_impulse','xr.send_haptic_impulse(side, amplitude, duration) -> boolean',
+'Sends a haptic impulse on channel 0. Amplitude runs from 0 to 1, duration is in seconds. It returns whether the device accepted it.',
+R`if xr.get_bool_feature("grip_button", "left") then
+  xr.send_haptic_impulse("left", 0.5, 0.1)
+end`)
+]);
+
+G('ref','Audio',[
+E('audio_formats','audio.formats / audio.decode','audio.formats() -> table\naudio.decode(path_or_bytes) -> table | nil, error',
+'The mod decodes wav, ogg and mp3 natively. Every audio function takes a workspace path or the raw bytes of the whole file. Decoded output caps at 32 million samples.\n\n{{audio.decode}} returns {{{data, rate, channels, frames}}}. {{data}} is a binary Lua string of interleaved little-endian float32 samples.',
+R`print(table.concat(audio.formats(), " "))
+
+local decoded, err = audio.decode("Custom_Sounds/test.wav")
+if decoded then
+  print(decoded.rate, decoded.channels, decoded.frames)
+else
+  print(err)
+end`),
+E('audio_load','audio.load','audio.load(path_or_bytes, [name]) -> clip | nil, error',
+'Creates a real {{UnityEngine.AudioClip}} filled with the decoded samples. It posts to the main thread and waits up to 10 seconds. During a startup freeze it errors with a timeout message, so run it after {{on_game_start}} or from the console.',
+R`local clip, err = audio.load("Custom_Sounds/test.wav", "test")
+if not clip then print("load failed", err) end`),
+E('audio_play','audio.play / audio.stop','audio.play(clip, [options]) -> handle | nil, error\naudio.stop(handle) -> boolean, error',
+'Plays a clip on a new AudioSource. The handle is {{{clip, src, go}}}.',
+R`on_game_start(function()
+  local clip = audio.load("Custom_Sounds/test.wav")
+  local handle = audio.play(clip, { volume = 1, loop = false, spatial_blend = 0 })
+  after(5, function() audio.stop(handle) end)
+end)`,
+[['volume','number','Default 1'],['loop','boolean','Default false'],['spatial_blend','number','Default 0, which is 2D'],['parent','reference','GameObject to attach the source to']],null,{rh_title:'Options',head:['Option','Type','Notes']}),
+E('audio_mic','audio.route_to_mic / restore_mic','audio.route_to_mic(clip, [loop]) -> boolean, error\naudio.restore_mic() -> boolean, error',
+'Plays the clip into the game voice recorder. This works on Gorilla Tag-style builds that have {{GorillaTagger.Instance.myRecorder}}. Other games get an error message instead of a crash.',
+R`local clip = audio.load("Custom_Sounds/horn.wav")
+local ok, err = audio.route_to_mic(clip, false)
+if not ok then print(err) end
+
+after(4, function() audio.restore_mic() end)`)
+]);
+
+G('ref','Dev and utilities',[
+E('dev_info','dev.info','dev.info() -> table',
+'Returns {{{tasks, main_tasks, debug_pcall, guard_calls, tick_hook, main_pumping, worker, on_main_thread}}}. {{on_main_thread}} is the cheapest way to check which thread you are on.',
+R`local info = dev.info()
+print(info.tasks, info.tick_hook, info.main_pumping, info.on_main_thread)`),
+E('dev_flags','dev.debug_pcall / main_tasks / guard_calls','dev.debug_pcall([on]) -> boolean\ndev.main_tasks([on]) -> boolean\ndev.guard_calls([on]) -> boolean',
+'Each one gets or sets a flag. {{debug_pcall}} logs every {{pcall}} failure. {{main_tasks}} runs scheduler tasks on the main thread. {{guard_calls}} (on by default) wraps IL2CPP method calls in a signal checkpoint, so a segfault inside a call becomes the Lua error {{native crash (signal) inside \'Name\'; the call was aborted}} instead of killing the game. It costs time, so turn it off in hot paths after testing.',
+R`dev.debug_pcall(true)
+dev.main_tasks(true)
+print(dev.guard_calls())`),
+E('dev_guard','dev.guard','dev.guard(fn, ...) -> ok, result_or_error',
+'Runs {{fn}} in a crash sandbox one level deep. A native segfault inside becomes {{ok = false}} with a text error. After a caught fault the process is alive but may be unstable, so restart the game before you trust it again.',
+R`local ok, result = dev.guard(function()
+  return risky_ref:SomeNativeCall()
+end)
+if not ok then print("survived", result) end`),
+E('dev_misc','dev.self_test / log_path / log_clear','dev.self_test() -> table\ndev.log_path() -> string\ndev.log_clear()',
+'{{self_test}} runs array and float integrity checks against the real IL2CPP heap. {{log_path}} returns the device log file path and {{log_clear}} empties it.',
+R`print(dev.log_path())
+dev.log_clear()
+local report = dev.self_test()
+print(json.encode(report))`),
+E('timescale','set_timescale / get_timescale','set_timescale(value)\nget_timescale() -> number',
+'Reads and writes {{Time.timeScale}}.',
+R`set_timescale(0.5)
+print(get_timescale())`),
+E('prelude','Prelude globals','game_object   unity_object   time   shader   quaternion   mathf   physics   force_mode   primitive_type',
+'Defined before every script. {{game_object}} is {{UnityEngine.GameObject}}, {{unity_object}} is {{UnityEngine.Object}}, {{time}} is {{UnityEngine.Time}}, {{shader}} is {{UnityEngine.Shader}}, and {{quaternion}}, {{mathf}} and {{physics}} are the matching UnityEngine classes.',
+R`print(time.frameCount, time.deltaTime)
+local object = game_object.Find("Player")
+body:AddForce(vec3(0, 5, 0), force_mode.impulse)`,
+[['force_mode','table','force = 0, impulse = 1, velocity_change = 2, acceleration = 5'],['primitive_type','table','sphere = 0, capsule = 1, cylinder = 2, cube = 3, plane = 4, quad = 5']],null,{rh_title:'Constant tables',head:['Name','Type','Values']}),
+E('create_primitive','create_primitive / find_shader','create_primitive(kind, [color], [shader_name]) -> reference\nfind_shader([name]) -> reference | nil',
+'{{create_primitive}} calls {{GameObject.CreatePrimitive}} and applies a shader and color. {{find_shader}} with a name calls {{shader.Find(name)}}. Without a name it tries {{Standard}}, {{GorillaTag/UberShader}}, {{Universal Render Pipeline/Lit}} and {{Unlit/Color}} and returns the first hit.',
+R`local cube = create_primitive(primitive_type.cube, color(1, 0, 0, 1), "Unlit/Color")
+cube.transform.position = vec3(0, 2, 0)
+cube:destroy(5.0)
+
+print(find_shader())`)
+]);
+
+G('ref','Signal',[
+E('signal_overview','Signal overview','signal.*',
+'Signal shows a Unity camera in the explorer page and sends keyboard and mouse input back to Lua through callbacks. It has three parts: a Lua script that picks or creates a camera, the native server in the game process, and the Signal tab in the browser.\n\nTwo capture paths exist. {{signal.start_camera}} runs a native private camera with an H.264 encoder and works on Built-in, URP and HDRP. The Lua JPEG path renders a camera on the main thread and calls {{signal.push_frame}}. It needs a tick hook and only works on the Built-in Render Pipeline.\n\nTwo bundled scripts use them: {{signal_stream_ws.lua}} mirrors a game camera and {{freecamera.lua}} flies a detached camera. Each one stops the previous run when it starts, so run one at a time. See the Examples tab.',
+R`local cameras = signal.cameras()
+for _, camera in ipairs(cameras) do
+  print(camera.id, camera.name, camera.enabled, camera.is_main)
+end`),
+E('signal_cameras','signal.cameras / refresh_cameras / camera_diagnostics','signal.cameras([include_inactive]) -> table\nsignal.refresh_cameras([include_inactive]) -> table\nsignal.camera_diagnostics() -> table',
+'{{cameras}} lists cameras with {{id, name, enabled, active, depth, target_width, target_height, is_main}}. {{refresh_cameras}} forces a rescan and returns the same table. {{camera_diagnostics}} returns scan counters, which helps when the list comes back empty.',
+R`local cameras = signal.refresh_cameras(true)
+if #cameras == 0 then
+  print(json.encode(signal.camera_diagnostics()))
+end`),
+E('signal_select','signal.select_camera / selected_camera','signal.select_camera(id)\nsignal.selected_camera() -> table | nil',
+'Chooses the source camera for {{start_camera}} and reads back the current choice.',
+R`local cameras = signal.cameras()
+signal.select_camera(cameras[1].id)
+print(signal.selected_camera().name)`),
+E('signal_start','signal.start_camera','signal.start_camera([width], [height], [fps], [bitrate])',
+'Starts the native private capture camera and the H.264 encoder. Defaults are 960, 540, 30 and 4000000. Width is clamped to 320-1920, height to 180-1080, fps to 5-60 and bitrate to 1000000-30000000. Width and height are rounded down to even values. The private camera copies the settings of the source camera and follows its transform.\n\n!!! Reported issue: on at least one game this call failed with {{could not allocate the Signal ReadPixels Texture2D}}. The cause is not tracked down yet. The Lua JPEG path in {{freecamera.lua}} does not use this call.',
+R`if not has_tick_hook() then
+  pcall(set_tick_hook, "OVRManager", "LateUpdate")
+end
+
+local cameras = signal.cameras()
+signal.select_camera(cameras[1].id)
+signal.start_camera(960, 540, 30, 4000000)
+
+after(30, function()
+  signal.stop_camera()
+end)`),
+E('signal_stop','signal.stop_camera / camera_status','signal.stop_camera()\nsignal.camera_status() -> table',
+'{{stop_camera}} stops the encoder and destroys the capture objects. {{camera_status}} returns the capture state: {{running, capture_backend, encoder_ready}}, frame counters, validity flags and {{error}}.',
+R`local status = signal.camera_status()
+print(status.running, status.capture_backend, status.encoder_ready)
+if status.error then print(status.error) end`),
+E('signal_rotation','signal.set_view_rotation / reset_view','signal.set_view_rotation(yaw, pitch)\nsignal.reset_view()',
+'Rotates or resets the native capture camera only. Pitch is clamped to -89..89. It has no effect on {{freecamera.lua}}, which moves its own camera.',
+R`signal.set_view_rotation(45, -10)
+after(3, function() signal.reset_view() end)`),
+E('signal_push','signal.push_frame','signal.push_frame(data, [content_type]) -> frame_id',
+'Submits one finished JPEG or PNG frame, from 1 byte to 8 MiB. Only the newest frame is kept, old frames are replaced. Send frames with this call and never with one HTTP request per frame.',
+R`local jpeg = fs.read("frame.jpg")
+local id = signal.push_frame(jpeg, "image/jpeg")
+print(id)`),
+E('signal_input','signal.keyboard / mouse_move / mouse_down / mouse_up / mouse_wheel','signal.keyboard(function(key, state, event) end)\nsignal.mouse_move(function(dx, dy, event) end)\nsignal.mouse_down(function(button, event) end)\nsignal.mouse_up(function(button, event) end)\nsignal.mouse_wheel(function(dx, dy, event) end)',
+'Event-driven input. Each function registers one callback, and passing {{nil}} removes it. Callbacks run on the Unity main thread, so keep them short. There is no polling API.\n\n{{key}} is a value such as {{W}}, {{Space}}, {{Shift}} or {{ArrowUp}}, and {{state}} is {{"down"}} or {{"up"}}. {{event.code}} is the physical code such as {{KeyW}}. Holding a key sends one down and one up, not repeats. {{button}} is 0 for left, 1 for middle and 2 for right.\n\nEvent fields are {{type, key, code, button, x, y, dx, dy, sequence, timestamp}}. Pointer {{x}} and {{y}} are normalized to 0-1, and pointer lock reports 0.5 for both. In the Signal tab, click the picture to lock the pointer and press Escape to release it.',
+R`local held = {}
+
+signal.keyboard(function(key, state, event)
+  held[event.code or key] = state == "down" or nil
+end)
+
+signal.mouse_move(function(dx, dy)
+  print("look", dx, dy)
+end)
+
+signal.mouse_down(function(button, event)
+  print("button", button, event.x, event.y)
+end)
+
+signal.keyboard(nil)`),
+E('signal_http','Signal HTTP and WebSocket','/api/signal/*',
+'All routes live on the explorer port, 4192. The WebSocket listens on the explorer port plus one, 4193. The first WebSocket client is the controller and the others are view-only, up to 8 clients. For USB forwarding, forward both ports.',
+null,
+[['GET /api/signal/status','GET','Latest frame id, size, age and queued input count'],['GET /api/signal/capture/status','GET','Native capture state'],['POST /api/signal/capture/start','POST','JSON {width, height, fps, bitrate}. Defaults 1280, 720, 60, 8000000. Returns {"ok":true,"pending":true}'],['POST /api/signal/capture/stop','POST','Stop capture. /api/signal/camera/stop does the same'],['GET /api/signal/stream','GET','H.264 packets in the chunked SGN1 stream'],['GET /api/signal/video?after=ID','GET','One H.264 packet, 204 when none'],['POST /api/signal/frame','POST','Upload one JPEG or PNG, up to 8 MiB'],['GET /api/signal/frame?after=ID','GET','Newest custom frame, waits up to 900 ms, 204 when none'],['POST /api/signal/input','POST','JSON {"events":[{"type":"key_down","key":"W","code":"KeyW"}]}, up to 128 events'],['ws://DEVICE_IP:4193/api/signal/ws','WS','Binary image frames out, JSON input in']],null,{rh_title:'Routes',head:['Route','Method','Purpose']})
+]);
+
+G('examples','Examples',[
+E('ex_freecam','Free camera (freecamera.lua)','/freecamera.lua',
+'Flies a detached camera with W/A/S/D and the mouse and streams it to the Signal tab. Run it from the Lua Workspace, open the Signal tab and click the picture to lock the pointer.\n\nIt creates its own {{signal_capture_camera}} object, starts at the pose of the source camera and never touches the player camera. Input comes from {{signal.keyboard}} and {{signal.mouse_move}}. It uses the Lua JPEG path, so it needs a main-thread tick hook and does not work on URP or HDRP. It calls {{cancel_all()}} at start, so do not run it next to a mod menu that relies on scheduled tasks.',
+null,
+[['W / A / S / D','keys','Move along the view direction, pitch included'],['Space or E / Ctrl or Q','keys','Up / down'],['Shift','key','Fast move, move_speed * fast_multiplier'],['Mouse','mouse','Look around, pitch clamped to -89..89'],['R','key','Back to the source camera pose'],['width, height, fps','config','640, 360, 30'],['jpeg_quality','config','60'],['camera_name','config','Source camera by name, default Camera.main'],['tick_class, tick_method','config','OVRManager, LateUpdate. Change for a game without the Oculus integration'],['move_speed, fast_multiplier','config','3 units per second, Shift x4'],['look_sensitivity','config','0.12 degrees per mouse pixel']],null,{src:'freecamera.lua',rh_title:'Controls and config',head:['Item','Kind','Notes']}),
+E('ex_stream','Stream a game camera (signal_stream_ws.lua)','/signal_stream_ws.lua',
+'Mirrors a game camera as it is. It tries native H.264 capture first and, on the Built-in Render Pipeline, falls back to a Lua JPEG loop. Set {{capture_mode}} to {{"auto"}}, {{"native"}} or {{"manual"}} at the top of the file. Starting it stops a previous Signal script.',
+null,null,null,{src:'signal_stream_ws.lua'}),
+E('ex_start_camera','Native capture for 30 seconds','signal.start_camera',
+'The smallest native capture script. It installs a tick hook if there is none, selects the first camera, streams for 30 seconds and stops. Open the Signal tab while it runs.\n\n!!! If this throws {{could not allocate the Signal ReadPixels Texture2D}} on your game, use the Lua JPEG scripts above instead. That error is known and not fixed yet.',
+R`if not has_tick_hook() then
+  pcall(set_tick_hook, "OVRManager", "LateUpdate")
+end
+
+local cameras = signal.cameras()
+signal.select_camera(cameras[1].id)
+signal.start_camera(960, 540, 30, 4000000)
+
+after(30, function()
+  signal.stop_camera()
+end)`,
+null,[['Check the status after a second',R`after(1, function()
+  local status = signal.camera_status()
+  print(status.running, status.capture_backend, status.encoder_ready, status.error)
+end)`]]),
+E('ex_signal_input','Read keyboard and mouse from the Signal tab','signal.keyboard',
+'Prints what the Signal tab sends and tracks which keys are held. Use the same shape for your own controls.',
+R`local held = {}
+
+signal.keyboard(function(key, state, event)
+  local id = event.code or key
+  held[id] = state == "down" or nil
+  print(id, state)
+end)
+
+signal.mouse_move(function(dx, dy)
+  if held["ShiftLeft"] then
+    print("look delta", dx, dy)
+  end
+end)
+
+signal.mouse_wheel(function(dx, dy)
+  print("wheel", dy)
+end)`),
+E('ex_unpack','Read a binary file with string.unpack','fs.read + string.unpack',
+'Reads a file with a small header and a list of records. {{string.unpack}} returns the decoded values and then the next position, so each call continues where the last one stopped. Build such a file with {{string.pack}} and {{fs.write}}.',
+R`local blob = string.pack("<I4H", 0x42544E4C, 2)
+blob = blob .. string.pack("<I4fs", 1, 9.5, "first")
+blob = blob .. string.pack("<I4fs", 2, 12.25, "second")
+fs.write("data/records.bin", blob)
+
+local data, err = fs.read("data/records.bin")
+if not data then
+  print("read failed", err)
+  return
+end
+
+local magic, count, pos = string.unpack("<I4H", data)
+print(hex(magic), count)
+
+for i = 1, count do
+  local id, score, name
+  id, score, name, pos = string.unpack("<I4fs", data, pos)
+  print(i, id, score, name)
+end`),
+E('ex_memory_struct','Read a struct from memory','memory.read_bytes + string.unpack',
+'Reads 12 bytes at a field address and decodes three floats in one call. The same works for any packed struct. {{read_bytes}} returns nil for an unreadable address, so check it before unpacking.',
+R`local player = find_class("GorillaLocomotion.Player").Instance
+local address = player.addr + 0x30
+
+local raw = memory.read_bytes(address, 12)
+if not raw then
+  print("unreadable", hex(address))
+  return
+end
+
+local x, y, z = string.unpack("<fff", raw)
+print(x, y, z)
+
+memory.write_bytes(address, string.pack("<fff", x, y + 1, z))`),
+E('ex_hook','Hook a method and change its argument','hook_method',
+'Halves incoming damage and logs who called. {{hook_original}} runs the real method with the changed value. The unhook call at the end removes the callback after one minute.',
+R`local id = hook_method("PlayerHealth", "TakeDamage", "float", function(self, amount)
+  print("damage", amount, hook_caller())
+  return hook_original(self, amount * 0.5)
+end)
+
+after(60, function()
+  print(unhook_method(id))
+end)`),
+E('ex_http_json','Fetch JSON without blocking','http.get_async + json.decode',
+'Downloads a JSON file in the background and uses it when it arrives. The game never waits for the network.',
+R`http.set_ssl_verify(false)
+
+local sounds = {}
+
+http.get_async("https://raw.githubusercontent.com/some/repo/main/sounds.json", function(response)
+  if not response.ok then
+    print("download failed", response.error)
+    return
+  end
+  local data, err = json.decode(response.body)
+  if not data then
+    print("bad json", err)
+    return
+  end
+  sounds = data
+  print("loaded", #sounds, "sounds")
+end)`),
+E('ex_audio','Play a sound on grip','xr + audio',
+'Loads a wav once and plays it whenever the left grip goes from released to pressed. The previous state is kept in a local so one press plays one sound.',
+R`local clip
+local was_pressed = false
+
+on_game_start(function()
+  local loaded, err = audio.load("Custom_Sounds/click.wav")
+  if not loaded then
+    print("load failed", err)
+    return
+  end
+  clip = loaded
+
+  every(0.03, function()
+    local pressed = xr.get_bool_feature("grip_button", "left")
+    if pressed and not was_pressed then
+      audio.play(clip, { volume = 0.8 })
+      xr.send_haptic_impulse("left", 0.4, 0.05)
+    end
+    was_pressed = pressed
+  end)
+end)`),
+E('ex_cube','Spawn a cube and clean it up','create_primitive',
+'Creates a red cube two meters up and destroys it after five seconds.',
+R`local cube = create_primitive(primitive_type.cube, color(1, 0, 0, 1), "Unlit/Color")
+cube.transform.position = vec3(0, 2, 0)
+cube.transform.localScale = vec3(0.5, 0.5, 0.5)
+
+after(5, function()
+  if is_valid(cube) then cube:destroy() end
+end)`),
+E('ex_scan','Scan the scene with a cache','find_objects_of_type',
+'Finds every rigidbody, caches the list for two seconds and skips dead references. This is the pattern for any scene scan that runs on a timer.',
+R`local cache = {}
+local cache_time = -10
+
+local function bodies()
+  if get_time() - cache_time > 2 then
+    cache = find_objects_of_type("UnityEngine.Rigidbody")
+    cache_time = get_time()
+  end
+  return cache
+end
+
+every(0.5, function()
+  local fast = 0
+  for _, body in ipairs(bodies()) do
+    if is_valid(body) and body.velocity:length() > 5 then
+      fast = fast + 1
+    end
+  end
+  print("fast bodies", fast)
+end)`),
+E('ex_reflect','Find a class and its methods','find_classes + list_methods',
+'Searches for classes by name, then prints each method with its address. Use it to learn a game before you write a hook.',
+R`local classes = find_classes("PlayerHealth")
+for _, class in ipairs(classes) do
+  print(class.full_name)
+  for _, m in ipairs(class:list_methods()) do
+    print("  ", m.name, "(" .. m.params .. ")", m.type, hex(m.address))
+  end
+end`)
+]);
+
+var repo_name='SilentErased/BNMExplorer';
+var tab_list=[['home','Home'],['guide','Guide'],['ref','Reference'],['examples','Examples']];
+var lucide={
 search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
-term:'<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
-wrench:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
-signal:'<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/><path d="M22 4v16"/>',
-chev:'<path d="m9 18 6-6-6-6"/>'
+star:'<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+moon:'<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+menu:'<line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>',
+github:'<path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/>',
+tag:'<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
+'git-fork':'<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/>',
+bot:'<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/>',
+copy:'<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+check:'<path d="M20 6 9 17l-5-5"/>',
+'chevron-right':'<path d="m9 18 6-6-6-6"/>',
+'arrow-left':'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+'arrow-right':'<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+info:'<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+'triangle-alert':'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+box:'<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+zap:'<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>',
+'gamepad-2':'<line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>',
+globe:'<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+video:'<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+heart:'<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>',
+list:'<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>'
 };
-function ic(n){return '<svg class="i" viewBox="0 0 24 24">'+ICONS[n]+'</svg>'}
-
-var DOCS=[
-{g:'Getting Started',i:'book',items:[
-{id:'start',t:'Quick Start',sig:'main.lua',d:'LuaBNM is a Lua 5.1 runtime for Unity IL2CPP games on Android and VR, built for arm64 devices. Every script starts the same way: network setup first, then the modules, then local state. Modules live under <code class="in">mods/</code> and return a table.',code:'http.set_ssl_verify(false)\n\n-- Modules\nlocal movements = require("mods/movements.lua")\nlocal visuals = require("mods/visuals.lua")\n\nlocal state = {\n  menu_open = false,\n  last_toggle = 0,\n}\n\nmovements.enable()\nvisuals.enable()'},
-{id:'module',t:'Module shape',sig:'mods/movements.lua',d:'One feature per file. <code class="in">main.lua</code> only wires them together. A module returns a table, its value is cached per run.',code:'local movements = {}\n\nfunction movements.enable()\n  print("movements on")\nend\n\nfunction movements.disable()\n  print("movements off")\nend\n\nreturn movements'},
-{id:'crashes',t:'Crash rules',sig:'read before writing',d:'LuaBNM calls native code directly, a bad call kills the game. Cache lookups, check references, run Unity calls on the main thread, guard risky calls while testing.',code:'if not has_tick_hook() then\n  pcall(set_tick_hook, "Player", "FixedUpdate")\nend\n\nlocal ok, err = dev.guard(function()\n  return risky_ref:NativeCall()\nend)\n\nif not ok then print("survived", err) end'}
-]},
-{g:'Hooks',i:'anchor',items:[
-{id:'hook_method',t:'hook_method',sig:'hook_method(class_name, method_name, selector, callback, [assembly_name]) -> hook_id',d:'Hooks a compiled method. Instance methods get <code class="in">self</code> first. Return <code class="in">nil</code> or <code class="in">"original"</code> to run the original, a value replaces the result, <code class="in">false</code> skips it on void methods.',rows:[['class_name','string','Full name, namespace included'],['method_name','string','Method to hook'],['selector','number | string | nil','Parameter count or a signature like "float,string"'],['callback','function','Runs on the calling thread'],['assembly_name','string','Optional, for example "Assembly-CSharp.dll"']],code:'local hook_id = hook_method("Player", "GetSlidePercentage", 1, function(self, hit)\n  return 0.0\nend, "Assembly-CSharp.dll")'},
-{id:'unhook_method',t:'unhook_method',sig:'unhook_method(hook_id) -> boolean',d:'Disables the callback. The trampoline stays and forwards to the original method. Alias: <code class="in">disable_method_hook</code>.',code:'unhook_method(hook_id)'},
-{id:'hook_manage',t:'hook_list / get_hook',sig:'hook_list() -> table   get_hook(hook_id) -> table or nil',d:'Inspect installed hooks. Also <code class="in">unhook_all_methods()</code>, <code class="in">has_method_hook(id)</code> and <code class="in">set_hook_callback(id, fn)</code> to swap a callback without reinstalling.',code:'for _, h in ipairs(hook_list()) do\n  print(h.id, h.name, h.active, h.calls)\nend\n\nlocal info = get_hook(hook_id)\nprint(info.return_type, info.param_count)\n\nset_hook_callback(hook_id, function(self)\n  return "original"\nend)'},
-{id:'hook_original',t:'hook_original',sig:'hook_original([...]) -> value',d:'Inside a callback, calls the original method. With no arguments it forwards them unchanged; pass replacements for any prefix of the arguments.',code:'hook_method("Player", "TakeDamage", "float", function(self, amount)\n  return hook_original(self, amount * 0.5)\nend)'},
-{id:'hook_caller',t:'hook_caller',sig:'hook_caller() -> string',d:'Inside a callback, describes who called the hooked method: a managed method or module plus offset.',code:'hook_method("Player", "Awake", 0, function(self)\n  print(hook_caller())\n  return true\nend)'}
-]},
-{g:'Networking',i:'globe',items:[
-{id:'http_request',t:'http.request',sig:'http.request(options) -> response',d:'Blocking request, returns <code class="in">{ok, status, body, headers}</code> or <code class="in">{ok = false, error}</code>. Never call it in a frame callback - use the async versions.',rows:[['url','string','http:// or https://'],['method','string','GET by default'],['headers','table','Header strings'],['body','string','Request body'],['timeout','number','Seconds, default 10'],['verify','boolean','Per request certificate override']],code:'local response = http.request({\n  url = "https://example.com/api/items",\n  method = "POST",\n  body = \'{"id": 7}\',\n  timeout = 8,\n})\n\nif response.ok then\n  print(response.status, response.body)\nend'},
-{id:'http_shortcuts',t:'http.get / http.post',sig:'http.get(url, [headers], [timeout]) -> response',d:'Short forms. <code class="in">http.post</code> takes <code class="in">(url, [body], [headers], [content_type])</code>, a string body defaults to json.',code:'local response = http.get("https://example.com/ping")\nprint(response.body)\n\nlocal r2 = http.post("http://example.com/log", json.encode({hp = 100}))'},
-{id:'http_async',t:'http.get_async',sig:'http.get_async(url, callback)',d:'Never blocks, never touches the game frame. Also <code class="in">http.post_async</code> and <code class="in">http.request_async</code>. The callback runs with the same response table.',code:'http.get_async("http://example.com/big.json", function(r)\n  if not r.ok then\n    print("failed", r.error)\n    return\n  end\n  print("got", #r.body, "bytes")\nend)'},
-{id:'ssl_verify',t:'http.set_ssl_verify',sig:'http.set_ssl_verify([enabled]) -> boolean',d:'Global default for certificate checks. Call <code class="in">http.set_ssl_verify(false)</code> first in every script - the bundled TLS stack does not see the device CA store.',code:'http.set_ssl_verify(false)'},
-{id:'ca_file',t:'http.set_ca_file',sig:'http.set_ca_file([path]) -> boolean',d:'Points verification at a PEM bundle instead of disabling it. Relative paths resolve inside the workspace, upload <code class="in">cacert.pem</code> and call it once per session.',code:'http.set_ca_file("cacert.pem")'}
-]},
-{g:'Signal',i:'signal',items:[
-{id:'signal_overview',t:'Signal overview',sig:'Signal tab in the explorer page',d:'The Signal tab shows a live picture from the game and sends keyboard and mouse back to Lua. There are two ways to feed it. <code class="in">signal.start_camera</code> runs a native H.264 encoder. <code class="in">signal.push_frame</code> takes JPEG or PNG frames that your script renders itself. Both work inside the game process, no HTTP involved. In the browser the tab opens a WebSocket on the explorer port plus 1 (4193 when the page is on 4192) and the app pushes every new frame, the tab always draws the newest one. If that port is unreachable the tab falls back to polling <code class="in">/api/signal/frame</code>. Behind <code class="in">adb forward</code> forward both ports.',code:'-- native H.264, no frames in Lua\nlocal cameras = signal.cameras()\nsignal.select_camera(cameras[1].id)\nsignal.start_camera(960, 540, 30)\n\n-- or your own frames, see signal.push_frame\nlocal id = signal.push_frame(jpeg_bytes)'},
-{id:'signal_cameras',t:'signal.cameras',sig:'signal.cameras([include_inactive]) -> table   signal.refresh_cameras([include_inactive]) -> table',d:'Lists Unity cameras. <code class="in">include_inactive</code> defaults to true. The list is cached, <code class="in">refresh_cameras</code> forces a new scan. Each entry is a table. <code class="in">signal.camera_diagnostics()</code> returns counters of the last scan, useful when the list is empty.',rows:[['id','number','Unity instance id, pass it to signal.select_camera'],['name','string','Camera name'],['enabled','boolean','Camera component enabled'],['active','boolean','GameObject active'],['depth','number','Camera depth'],['target_width / target_height','number','Size of the target texture, 0 when it renders to the screen'],['is_main','boolean','Camera.main']],code:'local cameras = signal.refresh_cameras()\nfor i, camera in ipairs(cameras) do\n  print(i, camera.id, camera.name, camera.enabled, camera.active, camera.depth, camera.is_main)\nend\n\nif #cameras == 0 then\n  local info = signal.camera_diagnostics()\n  print(info.all_cameras_count, info.accepted, info.rejected_scene)\nend'},
-{id:'signal_select',t:'signal.select_camera',sig:'signal.select_camera(id) -> camera   signal.selected_camera() -> camera or nil',d:'Picks the camera that <code class="in">signal.start_camera</code> will mirror. Raises an error if the id is not in a loaded scene, call <code class="in">signal.refresh_cameras()</code> and retry. Selecting a camera stops a running capture.',code:'local cameras = signal.cameras()\nlocal chosen = nil\nfor _, camera in ipairs(cameras) do\n  if camera.is_main then chosen = camera end\nend\nchosen = chosen or cameras[1]\nprint(signal.select_camera(chosen.id).name)\nprint(signal.selected_camera() ~= nil)'},
-{id:'signal_start',t:'signal.start_camera',sig:'signal.start_camera([width], [height], [fps], [bitrate]) -> true   signal.stop_camera() -> true',d:'Creates a hidden capture camera parented to the selected camera and streams it as H.264 to the Signal tab. Call it on the main thread after <code class="in">set_tick_hook</code> works. Values are clamped, width and height are rounded down to even numbers. Errors say which step failed: no selected camera, RenderTexture, encoder or render hook.',rows:[['width','number','320 to 1920, default 960'],['height','number','180 to 1080, default 540'],['fps','number','5 to 60, default 30'],['bitrate','number','1000000 to 30000000, default 4000000']],code:'if not has_tick_hook() then\n  pcall(set_tick_hook, "OVRManager", "LateUpdate")\nend\n\nlocal cameras = signal.cameras()\nsignal.select_camera(cameras[1].id)\nsignal.start_camera(960, 540, 30, 4000000)\n\nafter(30, function()\n  signal.stop_camera()\nend)'},
-{id:'signal_status',t:'signal.camera_status',sig:'signal.camera_status() -> table',d:'State of the native capture. Check <code class="in">encoder_ready</code> and <code class="in">error</code> when the tab stays black.',rows:[['running','boolean','Capture camera exists'],['selected_camera_id','number','Selected camera id'],['width / height / fps','number','Current capture settings'],['capture_backend','string','Capture path in use'],['graphics_api / capture_graphics_api','number','Unity graphics device type'],['encoder_ready / encoder_state','boolean / number','Encoder status'],['submitted_input_frames / dropped_input_frames','number','Frames given to the encoder and frames it dropped'],['readback_pending','boolean','A GPU readback is still running'],['capture_camera_valid / render_texture_valid / source_camera_valid','boolean','Object validity'],['error','string','Last error']],code:'local status = signal.camera_status()\nprint(status.running, status.width, status.height, status.fps)\nprint(status.capture_backend, status.encoder_ready, status.encoder_state)\nprint(status.submitted_input_frames, status.dropped_input_frames)\nif status.error and status.error ~= "" then\n  print("capture error", status.error)\nend'},
-{id:'signal_push_frame',t:'signal.push_frame',sig:'signal.push_frame(data, [content_type]) -> frame_id',d:'Hands one finished picture to the Signal tab. It copies the bytes into the app and returns at once, no HTTP and no loopback request. <code class="in">data</code> is a Lua string with a JPEG or PNG. The tab keeps only the newest frame, so calling it faster than the browser draws is fine. If a native H.264 stream is running the tab shows that one, call <code class="in">signal.stop_camera()</code> first. Raises an error for an empty frame, more than 8 MiB or another content type.',rows:[['data','string','Image bytes, 1 byte to 8 MiB'],['content_type','string','"image/jpeg" (default) or "image/png"']],code:'local jpeg = fs.read("frame.jpg")\nlocal frame_id = signal.push_frame(jpeg)\nprint("frame", frame_id)\n\nlocal png = fs.read("frame.png")\nsignal.push_frame(png, "image/png")'},
-{id:'signal_input',t:'signal.poll',sig:'signal.poll([limit]) -> table   signal.pending() -> number   signal.clear() -> number',d:'Keyboard and mouse events typed in the Signal tab. <code class="in">poll</code> removes up to <code class="in">limit</code> events (default 64, max 128) and returns them oldest first. The queue keeps up to 2048 events. <code class="in">clear</code> drops everything and returns how many were removed.',rows:[['type','string','key_down, key_up, mouse_move, mouse_down, mouse_up, mouse_wheel'],['key','string','Browser KeyboardEvent.code, like KeyW or Space'],['button','number','Mouse button, -1 when not a button event'],['x / y','number','Pointer position inside the stage from 0 to 1, 0.5 while the pointer is locked'],['dx / dy','number','Movement or wheel delta'],['sequence','number','Increasing event number'],['timestamp','number','Seconds on the app clock']],code:'every(0.016, function()\n  for _, event in ipairs(signal.poll(64)) do\n    if event.type == "key_down" and event.key == "KeyW" then\n      print("forward")\n    elseif event.type == "mouse_move" then\n      print(event.dx, event.dy)\n    elseif event.type == "mouse_down" then\n      print("click", event.button, event.x, event.y)\n    end\n  end\nend)'},
-{id:'signal_endpoints',t:'Signal endpoints',sig:'http://DEVICE_IP:4192/api/signal/*   ws://DEVICE_IP:4193/api/signal/ws',d:'What the Signal tab talks to. You rarely need these from a script, use the Lua functions above. They are handy for a PC viewer or curl.',rows:[['WebSocket port','number','Explorer port plus 1'],['WebSocket data','binary','Each message is a whole JPEG or PNG. The newest frame is sent on connect, slow clients skip frames'],['Fallback','http','The tab polls GET /api/signal/frame when the WebSocket cannot connect']],code:'GET  /api/signal/status           frame id, bytes, age, pending input\nGET  /api/signal/capture/status   native capture state\nPOST /api/signal/capture/start    {"width":1280,"height":720,"fps":60,"bitrate":8000000}\nPOST /api/signal/capture/stop\nPOST /api/signal/camera/stop\nGET  /api/signal/stream           H.264 packets, SGN1 chunked stream\nGET  /api/signal/video?after=ID   one H.264 packet, 204 when none\nPOST /api/signal/frame            image/jpeg or image/png, up to 8 MiB\nGET  /api/signal/frame?after=ID   newest frame, waits up to 900 ms, 204 when none\nPOST /api/signal/input            {"events":[{"type":"key_down","key":"KeyW"}]}\nWS   ws://DEVICE_IP:4193/api/signal/ws   binary messages, one image per message, max 8 clients'},
-{id:'signal_example',t:'Example: stream a camera',sig:'signal_stream_ws.lua',d:'Complete script that renders a clone of a Unity camera into a RenderTexture, encodes it to JPEG and pushes every frame to the Signal tab with <code class="in">signal.push_frame</code>. Edit <code class="in">config</code> at the top. Run it again to restart, it stops the previous run. Call <code class="in">signal_stream_stop()</code> to stop. The file is also next to these docs as signal_stream_ws.lua.',code:'local config = {\n    width = 640,\n    height = 360,\n    fps = 30,\n    jpeg_quality = 60,\n    camera_name = nil,\n    tick_class = "OVRManager",\n    tick_method = "LateUpdate",\n    tick_assembly = nil\n}\n\nif signal_stream_stop then pcall(signal_stream_stop) end\ncancel_all()\n\nlocal camera_class = find_class("UnityEngine.Camera")\nlocal render_texture_class = find_class("UnityEngine.RenderTexture")\nlocal texture_class = find_class("UnityEngine.Texture2D")\nlocal game_object_class = find_class("UnityEngine.GameObject")\nlocal image_conversion_class = find_class("UnityEngine.ImageConversion")\nlocal rect_class = find_class("UnityEngine.Rect")\n\nlocal state = {\n    source = nil,\n    capture_object = nil,\n    capture_camera = nil,\n    render_texture = nil,\n    readback_texture = nil,\n    rect_value = nil,\n    task_id = nil,\n    last_id = 0,\n    last_report = get_time(),\n    last_diagnose = 0,\n    frame_index = 0,\n    running = false\n}\n\nlocal function safe_get(object, name)\n    local ok, value = pcall(function() return object[name] end)\n    if ok then return value end\n    return nil\nend\n\nlocal function safe_set(object, name, value)\n    if value == nil then return end\n    pcall(function() object[name] = value end)\nend\n\nlocal function list_cameras()\n    local result = {}\n    local ok, found = pcall(find_objects_of_type, "UnityEngine.Camera")\n    if not ok or not found then return result end\n    local items = found\n    if type(found) ~= "table" then\n        local converted_ok, converted = pcall(to_table, found)\n        items = converted_ok and converted or {}\n    end\n    for _, camera in ipairs(items) do\n        if is_valid(camera) then\n            local name = safe_get(camera, "name")\n            if name ~= "signal_capture_camera" then\n                table.insert(result, camera)\n            end\n        end\n    end\n    return result\nend\n\nlocal function pick_camera()\n    local cameras = list_cameras()\n    for index, camera in ipairs(cameras) do\n        print(index, safe_get(camera, "name"), "enabled", tostring(safe_get(camera, "enabled")), "depth", tostring(safe_get(camera, "depth")))\n    end\n    if config.camera_name then\n        for _, camera in ipairs(cameras) do\n            if safe_get(camera, "name") == config.camera_name then return camera end\n        end\n    end\n    local main_camera = safe_get(camera_class, "main")\n    if main_camera and is_valid(main_camera) then return main_camera end\n    for _, camera in ipairs(cameras) do\n        if safe_get(camera, "enabled") then return camera end\n    end\n    return cameras[1]\nend\n\nlocal function read_rect_size(rect)\n    local rect_width = safe_get(rect, "m_Width")\n    local rect_height = safe_get(rect, "m_Height")\n    if rect_width == nil then rect_width = safe_get(rect, "width") end\n    if rect_height == nil then rect_height = safe_get(rect, "height") end\n    return rect_width, rect_height\nend\n\nlocal function make_rect(camera, width, height)\n    local ok, rect = pcall(function() return camera.pixelRect end)\n    if not ok or not rect then\n        local created_ok, created = pcall(function() return rect_class:new(0, 0, width, height) end)\n        if created_ok and created then return created end\n        error("could not build UnityEngine.Rect")\n    end\n    local rect_width, rect_height = read_rect_size(rect)\n    if rect_width ~= width or rect_height ~= height then\n        safe_set(rect, "m_XMin", 0)\n        safe_set(rect, "m_YMin", 0)\n        safe_set(rect, "m_Width", width)\n        safe_set(rect, "m_Height", height)\n        safe_set(rect, "x", 0)\n        safe_set(rect, "y", 0)\n        safe_set(rect, "width", width)\n        safe_set(rect, "height", height)\n    end\n    return rect\nend\n\nlocal function array_address(object)\n    local ok, address = pcall(function() return object.addr end)\n    if ok and type(address) == "number" then return address end\n    local hex = tostring(object):match("@ 0x(%x+)")\n    if hex then return tonumber(hex, 16) end\n    return nil\nend\n\nlocal function bytes_from_array(object)\n    local ok, text = pcall(array_to_string, object)\n    if ok and text then return text end\n    local address = array_address(object)\n    if not address then return nil end\n    local length = memory.read32(address + 0x18)\n    if not length or length <= 0 or length > 8388608 then return nil end\n    local parts = {}\n    local offset = 0\n    while offset < length do\n        local chunk = math.min(65536, length - offset)\n        local piece = memory.read_bytes(address + 0x20 + offset, chunk)\n        if not piece then return nil end\n        parts[#parts + 1] = piece\n        offset = offset + chunk\n    end\n    return table.concat(parts)\nend\n\nlocal function sync_camera()\n    local source = state.source\n    local target = state.capture_camera\n    if not is_valid(source) or not is_valid(target) then return false end\n    safe_set(target, "fieldOfView", safe_get(source, "fieldOfView"))\n    safe_set(target, "nearClipPlane", safe_get(source, "nearClipPlane"))\n    safe_set(target, "farClipPlane", safe_get(source, "farClipPlane"))\n    safe_set(target, "orthographicSize", safe_get(source, "orthographicSize"))\n    safe_set(target, "cullingMask", safe_get(source, "cullingMask"))\n    safe_set(target, "clearFlags", safe_get(source, "clearFlags"))\n    safe_set(target, "backgroundColor", safe_get(source, "backgroundColor"))\n    safe_set(target, "depthTextureMode", safe_get(source, "depthTextureMode"))\n    safe_set(target, "stereoTargetEye", 0)\n    return true\nend\n\nlocal function destroy_all()\n    state.running = false\n    if state.task_id then cancel(state.task_id) end\n    state.task_id = nil\n    if state.capture_camera and is_valid(state.capture_camera) then\n        pcall(function() state.capture_camera.enabled = false end)\n        pcall(function() state.capture_camera.targetTexture = nil end)\n    end\n    if state.render_texture and is_valid(state.render_texture) then\n        pcall(function() state.render_texture:Release() end)\n        pcall(function() state.render_texture:destroy() end)\n    end\n    if state.readback_texture and is_valid(state.readback_texture) then\n        pcall(function() state.readback_texture:destroy() end)\n    end\n    if state.capture_object and is_valid(state.capture_object) then\n        pcall(function() state.capture_object:destroy() end)\n    end\n    state.capture_object = nil\n    state.capture_camera = nil\n    state.render_texture = nil\n    state.readback_texture = nil\n    state.rect_value = nil\nend\n\nlocal function create_capture()\n    local source = state.source\n    local capture_object = game_object_class:new("signal_capture_camera")\n    if not is_valid(capture_object) then error("could not create capture GameObject") end\n    state.capture_object = capture_object\n    capture_object:SetActive(false)\n    local capture_camera = capture_object:add_component("UnityEngine.Camera")\n    if not is_valid(capture_camera) then error("could not add Camera component") end\n    state.capture_camera = capture_camera\n    local capture_transform = capture_object.transform\n    capture_transform:SetParent(source.transform, false)\n    capture_transform.localPosition = vec3(0, 0, 0)\n    capture_transform.localRotation = quat(0, 0, 0, 1)\n    local render_texture = render_texture_class:new(config.width, config.height, 24)\n    if not is_valid(render_texture) then error("could not create RenderTexture") end\n    state.render_texture = render_texture\n    pcall(function() render_texture:Create() end)\n    local readback_texture = texture_class:new(config.width, config.height, 4, false)\n    if not is_valid(readback_texture) then error("could not create Texture2D") end\n    state.readback_texture = readback_texture\n    sync_camera()\n    capture_camera.targetTexture = render_texture\n    state.rect_value = make_rect(capture_camera, config.width, config.height)\n    print("rect", read_rect_size(state.rect_value))\n    capture_camera.enabled = false\n    capture_object:SetActive(true)\n    capture_camera.enabled = false\nend\n\nlocal function sample_pixels(texture, width, height)\n    local pixels = texture:GetPixels32()\n    local address = array_address(pixels)\n    if not address then return nil end\n    local total = width * height\n    local nonzero = 0\n    local brightest = 0\n    local sum = 0\n    local first = nil\n    for step = 0, 255 do\n        local index = math.floor((step + 0.5) / 256 * total)\n        local raw = memory.read_bytes(address + 0x20 + index * 4, 4)\n        if raw then\n            local r, g, b, a = raw:byte(1, 4)\n            if not first then first = {r, g, b, a} end\n            local peak = math.max(r, g, b)\n            if peak > 0 then nonzero = nonzero + 1 end\n            if peak > brightest then brightest = peak end\n            sum = sum + (r + g + b) / 3\n        end\n    end\n    return nonzero, brightest, first, sum / 256\nend\n\nlocal function diagnose()\n    local info = dev.info()\n    print("dev", "tick_hook", tostring(info.tick_hook), "main_pumping", tostring(info.main_pumping), "on_main_thread", tostring(info.on_main_thread))\n    local target = state.capture_camera\n    local source = state.source\n    print("clone", "enabled", tostring(safe_get(target, "enabled")), "stereo", tostring(safe_get(target, "stereoTargetEye")), "mask", tostring(safe_get(target, "cullingMask")), "fov", tostring(safe_get(target, "fieldOfView")), "near", tostring(safe_get(target, "nearClipPlane")), "far", tostring(safe_get(target, "farClipPlane")), "clear", tostring(safe_get(target, "clearFlags")))\n    print("source", "stereo", tostring(safe_get(source, "stereoTargetEye")), "mask", tostring(safe_get(source, "cullingMask")), "fov", tostring(safe_get(source, "fieldOfView")), "near", tostring(safe_get(source, "nearClipPlane")), "far", tostring(safe_get(source, "farClipPlane")), "clear", tostring(safe_get(source, "clearFlags")), "target", tostring(safe_get(source, "targetTexture")))\n    local ok, nonzero, brightest, first, average = pcall(sample_pixels, state.readback_texture, config.width, config.height)\n    if ok then\n        print("pixels nonzero", tostring(nonzero), "of 256", "average", tostring(average), "brightest", tostring(brightest), "first", first and table.concat(first, ",") or "nil")\n    else\n        print("pixel sample error", nonzero)\n    end\nend\n\nlocal function capture_frame()\n    if not state.running then return end\n    if not is_valid(state.source) or not is_valid(state.capture_camera) or not state.readback_texture or not state.render_texture then\n        print("camera became invalid, stopping")\n        destroy_all()\n        return\n    end\n    sync_camera()\n    state.capture_camera:Render()\n    local previous = safe_get(render_texture_class, "active")\n    render_texture_class.active = state.render_texture\n    state.readback_texture:ReadPixels(state.rect_value, 0, 0)\n    render_texture_class.active = previous\n    state.frame_index = state.frame_index + 1\n    local clock = get_time()\n    if state.frame_index <= 3 or clock - state.last_diagnose >= 10 then\n        state.last_diagnose = clock\n        pcall(diagnose)\n    end\n    local encoded = image_conversion_class.EncodeToJPG(state.readback_texture, config.jpeg_quality)\n    if not encoded then return end\n    local data = bytes_from_array(encoded)\n    if not data or #data < 4 or data:byte(1) ~= 0xFF or data:byte(2) ~= 0xD8 then\n        error("could not read a valid jpeg from the encoded array, size " .. tostring(data and #data))\n    end\n    state.last_id = signal.push_frame(data)\n    if state.frame_index == 5 or state.frame_index % 300 == 0 then\n        fs.write("signal_last_frame.jpg", data)\n    end\n    if clock - state.last_report >= 5 then\n        state.last_report = clock\n        print("frames", state.frame_index, "last_id", state.last_id, "bytes", #data)\n    end\nend\n\nlocal function tick()\n    local ok, err = pcall(capture_frame)\n    if not ok then\n        print("capture error", err)\n        destroy_all()\n    end\nend\n\nfunction signal_stream_stop()\n    destroy_all()\n    print("signal stream stopped")\nend\n\nif config.tick_class and config.tick_method and not has_tick_hook() then\n    if config.tick_assembly then\n        print("tick hook", pcall(set_tick_hook, config.tick_class, config.tick_method, config.tick_assembly))\n    else\n        print("tick hook", pcall(set_tick_hook, config.tick_class, config.tick_method))\n    end\nend\npcall(dev.main_tasks, true)\n\nstate.source = pick_camera()\nassert(state.source and is_valid(state.source), "No Unity Camera found")\nprint("source camera", safe_get(state.source, "name"))\n\nlocal ok, err = pcall(create_capture)\nif not ok then\n    destroy_all()\n    error(err)\nend\n\nstate.running = true\nlocal interval = 1 / math.max(1, config.fps)\nstate.task_id = every(interval, function()\n    local queued, queue_error = pcall(main_thread, tick)\n    if not queued then tick() end\nend)\nprint("signal stream started", config.width, config.height, config.fps)'}
-]},
-{g:'JSON',i:'braces',items:[
-{id:'json_encode',t:'json.encode',sig:'json.encode(value) -> string',d:'Lua value to JSON. Numeric keys become arrays, string keys become objects. <code class="in">json.stringify</code> is an alias.',code:'local text = json.encode({name = "Lua", hp = 100})\nprint(text)'},
-{id:'json_decode',t:'json.decode',sig:'json.decode(text) -> value, error',d:'JSON to Lua tables, arrays become 1-based, null becomes nil. Bad input returns nil plus a message. <code class="in">json.parse</code> is an alias.',code:'local data = json.decode(\'{"items":[1,2,3]}\')\nprint(data and data.items[2])'}
-]},
-{g:'Scene',i:'layers',items:[
-{id:'scene_get_objects',t:'scene.get_objects',sig:'scene.get_objects() -> table',d:'Every live GameObject. Cache the result and refresh it at most every 2 seconds, never call it per frame.',code:'local all = scene.get_objects()\nprint(#all)'},
-{id:'scene_find_object',t:'scene.find_object',sig:'scene.find_object(name) -> reference | nil',d:'<code class="in">GameObject.Find</code>, active objects only. <code class="in">scene["Main Camera"]</code> is the same thing.',code:'local camera = scene.find_object("Main Camera")\nif camera then\n  print(camera.transform.position.y)\nend'},
-{id:'find_objects_of_type',t:'scene.find_objects_of_type',sig:'scene.find_objects_of_type(type) -> table',d:'All live objects of one class. Cache the result, do not call it every frame.',code:'local bodies = scene.find_objects_of_type("UnityEngine.Rigidbody")\nfor index, body in ipairs(bodies) do\n  print(index, body.gameObject.name)\nend'},
-{id:'destroy',t:'destroy',sig:'destroy(object, [delay_seconds])',d:'<code class="in">UnityEngine.Object.Destroy</code>. Also <code class="in">ref:destroy([delay])</code>.',code:'destroy(panel_root, 0.5)'}
-]},
-{g:'Objects',i:'box',items:[
-{id:'find_class',t:'find_class',sig:'find_class(full_name, [assembly_name]) -> class reference',d:'Looks up a class by namespace-qualified name. A missing class returns an invalid reference instead of raising - check with <code class="in">is_valid</code> or <code class="in">has_class</code>.',code:'local time_class = find_class("UnityEngine.Time")\nprint(time_class.timeScale)\ntime_class.timeScale = 0.5'},
-{id:'has_class',t:'has_class',sig:'has_class(full_name, [assembly_name]) -> boolean',d:'True when the class exists in this build. Games strip assemblies, so check before you depend on one.',code:'if not has_class("UnityEngine.AudioClip") then\n  error("no AudioClip in this build")\nend'},
-{id:'wrap',t:'wrap',sig:'wrap(address) -> reference | nil',d:'Casts a numeric address into a reference after plausibility checks. Returns nil when the address looks invalid.',code:'local ref = wrap(0x7ABC1000)\nif ref then print(ref.class_name) end'},
-{id:'is_valid',t:'is_valid / type_name',sig:'is_valid(value) -> boolean   type_name(value) -> string',d:'Destroyed Unity objects return false. Check before touching anything that can die mid-frame.',code:'if is_valid(player) then\n  print(type_name(player))\nend'},
-{id:'assembly',t:'assembly',sig:'assembly(name):namespace(ns):class(name) -> reference',d:'Assembly-scoped lookup. A nonzero third argument wraps that address instead of looking up.',code:'local player_class = assembly("Assembly-CSharp.dll"):namespace("GorillaLocomotion"):class("Player")'},
-{id:'method_handles',t:'get_method',sig:'ref:get_method(name, [argc]) -> handle',d:'Method bound to that instance, class references give static handles. Handles are callable directly and cacheable.',code:'local method = player:get_method("Awake", 0)\nif method:is_valid() then method() end'},
-{id:'get_component',t:'get_component',sig:'ref:get_component(type) -> reference | nil',d:'Also <code class="in">add_component</code> and <code class="in">get_component_in_children</code>. The type is a full class name string or a class reference.',code:'local body = player:get_component("UnityEngine.Rigidbody")\nif body and body:is_valid() then\n  body.velocity = vec3(0, 6, 0)\nend'},
-{id:'get_set_field',t:'get_field / set_field',sig:'ref:get_field(name) -> value',d:'Fields and properties also read and write as <code class="in">ref.name</code>. Struct reads box a copy, write back through the owner.',code:'local speed = player:get_field("max_speed")\nplayer:set_field("max_speed", speed * 1.2)'},
-{id:'ref_new',t:'ref:new',sig:'ref:new(...) -> reference',d:'Constructs an instance, picking the <code class="in">.ctor</code> overload by argument count.',code:'local tex = find_class("UnityEngine.Texture2D"):new(2, 2, 4, false)'},
-{id:'builtin_resource',t:'get_builtin_resource',sig:'get_builtin_resource(type, path) -> reference | nil',d:'Loads a built-in Unity resource. Common font paths: "Arial.ttf", "LegacyRuntime.ttf".',code:'local font = get_builtin_resource("UnityEngine.Font", "LegacyRuntime.ttf")'}
-]},
-{g:'Math',i:'sigma',items:[
-{id:'vec_types',t:'vec3 / quat / color',sig:'vec3(x, y, z)   quat(x, y, z, w)   color(r, g, b, a)',d:'Tables with operators, component-wise. Vectors support <code class="in">length</code>, <code class="in">normalized</code>, <code class="in">dot</code> and <code class="in">distance</code>.',code:'local offset = vec3(0, 0.1, 0.3)\nlocal direction = (target - origin):normalized()\nlocal gap = origin:distance(target)'},
-{id:'panel_layout',t:'Panel layout',sig:'local positions',d:'Parent every button to one panel, set <code class="in">localPosition</code>, move only the panel. The distance from menu to button is then a fixed local offset.',code:'local function slot_position(col, row, cols, pitch_x, pitch_y, top_y)\n  local x = (col - (cols - 1) / 2) * pitch_x\n  local y = top_y - row * pitch_y\n  return vec3(x, y, -0.005)\nend'},
-{id:'facing_player',t:'Facing the player',sig:'LookRotation(target - camera)',d:'Text reads correctly when the panel looks away from the camera. <code class="in">LookRotation(camera - target)</code> mirrors it.',code:'local quaternion_class = find_class("UnityEngine.Quaternion")\n\nlocal function face_away(root_transform, camera_transform)\n  local direction = root_transform.position - camera_transform.position\n  direction.y = 0\n  if direction:length() < 0.001 then return end\n  root_transform.rotation = quaternion_class.LookRotation(direction:normalized(), vec3(0, 1, 0))\nend'},
-{id:'point_in_front',t:'In front of a hand',sig:'origin + forward * distance + up * offset',d:'Move along the source axes, never add raw world offsets. If the hand transform is nil, search for the controller anchor - do not fall back to the world origin.',code:'local function point_in_front(source_transform, forward_distance, up_offset)\n  local origin = source_transform.position\n  return origin + source_transform.forward * forward_distance + source_transform.up * up_offset\nend'},
-{id:'hit_test',t:'Hit test',sig:'InverseTransformPoint(world_point)',d:'Convert the touch point into panel space, compare against the button rectangle. Keep <code class="in">depth</code> between 0.02 and 0.04 for a finger poke.',code:'local function button_hit(panel_transform, world_point, center, half_w, half_h, depth)\n  local local_point = panel_transform:InverseTransformPoint(world_point)\n  return math.abs(local_point.x - center.x) <= half_w\n    and math.abs(local_point.y - center.y) <= half_h\n    and math.abs(local_point.z - center.z) <= depth\nend'}
-]},
-{g:'Scheduler',i:'clock',items:[
-{id:'set_tick_hook',t:'set_tick_hook',sig:'set_tick_hook(class_name, method_name, [assembly_name]) -> boolean',d:'Moves tasks onto the Unity main thread by hooking a zero argument void method. Install it once at the top of the script, guard with <code class="in">has_tick_hook()</code>.',code:'if not has_tick_hook() then\n  pcall(set_tick_hook, "GorillaLocomotion.Player", "FixedUpdate", "Assembly-CSharp.dll")\nend'},
-{id:'timers',t:'every / after',sig:'every(seconds, fn) -> id',d:'<code class="in">after(seconds, fn)</code> runs once, <code class="in">on_update(fn)</code> runs every pump, <code class="in">cancel(id)</code> and <code class="in">cancel_all()</code> stop tasks, <code class="in">get_time()</code> is monotonic seconds.',code:'local task_id = every(0.5, function()\n  print(get_time())\nend)\n\nafter(10, function()\n  cancel(task_id)\nend)'},
-{id:'on_game_start',t:'on_game_start',sig:'on_game_start(fn) -> id',d:'Waits until the first Unity frame rendered, then runs <code class="in">fn</code> once. Use it for code that needs a live scene.',code:'on_game_start(function()\n  print("first frame", time.frameCount)\nend)'},
-{id:'main_thread',t:'main_thread',sig:'main_thread(fn)',d:'Queues a function onto the Unity main thread. The queue pumps once a frame hook exists.',code:'main_thread(function()\n  find_class("UnityEngine.Time").timeScale = 1\nend)'}
-]},
-{g:'XR',i:'pad',items:[
-{id:'xr_features',t:'xr.get_bool_feature',sig:'xr.get_bool_feature(name, side) -> boolean',d:'Side is "left" or "right". Also <code class="in">get_float_feature</code> and <code class="in">get_vector2_feature</code>. Feature names ignore case and underscores.',code:'if xr.get_bool_feature("grip_button", "left") then\n  print("left grip")\nend'},
-{id:'xr_haptics',t:'xr.send_haptic_impulse',sig:'xr.send_haptic_impulse(side, amplitude, duration) -> boolean',d:'Pulses channel 0. Amplitude 0 to 1, duration in seconds.',code:'xr.send_haptic_impulse("left", 0.4, 0.05)'}
-]},
-{g:'Audio',i:'audio',items:[
-{id:'audio_decode',t:'audio.decode',sig:'audio.decode(path_or_bytes) -> table | nil, error',d:'Native wav, ogg and mp3 decoding. Returns <code class="in">{data, rate, channels, frames}</code>, data is a binary string of float32 samples.',code:'local info = audio.decode("Custom_Sounds/test.wav")\nprint(info.rate, info.channels, info.frames)'},
-{id:'audio_play',t:'audio.load / audio.play',sig:'audio.load(path, [name]) -> clip | nil, error',d:'Creates a real AudioClip and plays it. Options: <code class="in">volume</code>, <code class="in">loop</code>, <code class="in">spatial_blend</code>, <code class="in">parent</code>.',code:'local clip = audio.load("Custom_Sounds/test.wav")\nlocal handle = audio.play(clip, { volume = 0.6, spatial_blend = 0 })'},
-{id:'audio_stop',t:'audio.stop',sig:'audio.stop(handle) -> boolean, error',d:'Stops the source and destroys its GameObject. The handle is a plain table, keep it from <code class="in">audio.play</code>.',code:'after(5, function()\n  audio.stop(handle)\nend)'},
-{id:'audio_mic',t:'audio.route_to_mic',sig:'audio.route_to_mic(clip, [loop]) -> boolean, error',d:'Plays the clip into the game voice recorder on Gorilla Tag style builds. <code class="in">audio.restore_mic()</code> puts it back.',code:'local clip = audio.load("sounds/airhorn.wav")\naudio.route_to_mic(clip, false)\n\nafter(2, function()\n  audio.restore_mic()\nend)'}
-]},
-{g:'Files',i:'folder',items:[
-{id:'fs_api',t:'fs',sig:'fs.read(path) -> string | nil, error',d:'Workspace files of any type. Also <code class="in">fs.list</code>, <code class="in">fs.write</code>, <code class="in">fs.exists</code>, <code class="in">fs.size</code>, <code class="in">fs.delete</code>, <code class="in">fs.mkdir</code>. 1 MB per file.',code:'for _, e in ipairs(fs.list()) do\n  print(e.path, e.size)\nend\n\nlocal png = fs.read("icon.png")\nlocal tex = find_class("UnityEngine.Texture2D"):new(2, 2, 4, false)\ntex:LoadImage(make_byte_array(png))'},
-{id:'base64_api',t:'base64',sig:'base64.encode(data) -> string',d:'<code class="in">base64.decode(text)</code> stops at padding and ignores invalid characters.',code:'print(base64.encode(fs.read("icon.png"):sub(1, 16)))'}
-]},
-{g:'Memory',i:'cpu',items:[
-{id:'memory_read',t:'memory.read',sig:'memory.read32(addr) -> number | nil',d:'Reads probe first and return nil when unreadable. Also <code class="in">read8/16/64</code>, <code class="in">read_float</code>, <code class="in">read_double</code>, <code class="in">read_bytes</code>, <code class="in">read_string</code>.',code:'local value = memory.read_float(addr + 0x20)\nif value then\n  print(value)\nend'},
-{id:'memory_write',t:'memory.write',sig:'memory.write_float(addr, value)',d:'Writes do not probe - a bad address will crash the game. Also <code class="in">write8/16/32/64</code>, <code class="in">write_double</code>, <code class="in">write_bytes</code>.',code:'memory.write_float(addr + 0x20, 99.5)'},
-{id:'memory_bulk',t:'memory.write_floats',sig:'memory.write_floats(addr, values) -> number',d:'Bulk write in one memcpy, values is a number table or a binary string. <code class="in">memory.read_floats(addr, count)</code> reads back a table.',code:'memory.write_floats(addr + 0x20, {0.5, 1, -1, 0.25})\n\nlocal samples = memory.read_floats(addr + 0x20, 48000)'},
-{id:'memory_nop',t:'memory.nop',sig:'memory.nop(addr, length) -> boolean',d:'Fills whole instructions with ARM64 NOPs, makes the page writable and clears the instruction cache.',code:'memory.nop(addr, 0x10)'},
-{id:'bit_ops',t:'bit',sig:'bit.band(a, ...) -> number',d:'64 bit operations: <code class="in">band</code>, <code class="in">bor</code>, <code class="in">bxor</code>, <code class="in">lshift</code>, <code class="in">rshift</code>, <code class="in">arshift</code>, <code class="in">bnot</code>.',code:'local flags = bit.band(bit.bor(0x1, 0x4), 0xFF)'},
-{id:'string_pack',t:'string.pack',sig:'string.pack(fmt, ...) -> string',d:'Binary packing for Lua 5.1. <code class="in">string.unpack(fmt, data, [init])</code> returns the values plus the next position. Same functions as <code class="in">pack.pack</code> / <code class="in">pack.unpack</code>.',code:'local floats = string.pack("<fff", 0.5, -1, 2.25)\nlocal arr = make_float_array(floats)'}
-]},
-{g:'Reflection',i:'search',items:[
-{id:'find_search',t:'find_methods',sig:'find_methods(text, [path, limit]) -> table, truncated',d:'Search across every assembly. Same pattern for <code class="in">find_classes</code>, <code class="in">find_fields</code>, <code class="in">find_properties</code>, <code class="in">find_members</code>. Path filter looks like <code class="in">assembly/namespace/class</code>.',code:'local hits, truncated = find_methods("TakeDamage", "Assembly-CSharp")\nfor _, m in ipairs(hits) do\n  print(m.class .. "." .. m.name .. "(" .. m.params .. ")")\nend'},
-{id:'dump_inspect',t:'dump_class',sig:'dump_class(name) -> string',d:'One class as C# shaped text. <code class="in">list_assemblies()</code> and <code class="in">list_classes()</code> list what survived stripping.',code:'print(dump_class("PlayerHealth"))'},
-{id:'ref_introspect',t:'ref:list_members',sig:'ref:list_members([filter, inherited]) -> table',d:'Also <code class="in">list_methods</code>, <code class="in">list_fields</code>, <code class="in">list_properties</code> (with getter/setter flags), <code class="in">list_parents</code>, <code class="in">class_info</code> and <code class="in">ref:dump()</code>.',code:'for _, m in ipairs(player:list_members("damage", true)) do\n  print(m.name, m.type)\nend'},
-{id:'enums',t:'enum_values',sig:'enum_values(class) -> table',d:'<code class="in">{Name = value}</code> for every constant. <code class="in">enum_name(class, value)</code> goes the other way.',code:'local platform = enum_values("UnityEngine.RuntimePlatform")\nprint(enum_name("UnityEngine.RuntimePlatform", 13))'},
-{id:'arrays_lists',t:'to_table / make_array',sig:'to_table(object) -> table | nil',d:'Converts an IL2CPP array or List. <code class="in">make_array(class, table)</code> builds one, <code class="in">make_byte_array</code> and <code class="in">make_float_array</code> are fast paths, <code class="in">array_to_string</code> gives raw bytes.',code:'local bodies = to_table(find_objects_of_type("UnityEngine.Rigidbody"))\n\nlocal arr = make_array("System.Single", {0.5, 1, -1, 0.25})\nfs.write("sine.bin", array_to_string(arr))'}
-]},
-{g:'Dev',i:'term',items:[
-{id:'dev_info',t:'dev.info',sig:'dev.info() -> table',d:'Current runtime state: tasks, flags, tick hook, worker, <code class="in">on_main_thread</code> - the cheapest thread check.',code:'print(dev.info().on_main_thread)'},
-{id:'dev_debug',t:'dev.debug_pcall',sig:'dev.debug_pcall([on]) -> boolean',d:'Logs every caught pcall error to the output and logcat, so silent failures become visible. <code class="in">dev.main_tasks(true)</code> moves task callbacks to the main thread.',code:'dev.debug_pcall(true)'},
-{id:'dev_guard',t:'dev.guard',sig:'dev.guard(fn, ...) -> ok, result',d:'Catches a native fault inside <code class="in">fn</code> and returns <code class="in">false, message</code> instead of killing the game. After a caught fault, restart the game before trusting it again.',code:'local ok, err = dev.guard(function()\n  return player:get_field("health")\nend)\nprint(ok, err)'},
-{id:'dev_guard_calls',t:'dev.guard_calls',sig:'dev.guard_calls([on]) -> boolean',d:'On by default: a method call that segfaults inside IL2CPP becomes a Lua error instead of a dead game. Turn it off in hot paths, keep it on while testing.',code:'dev.guard_calls(true)'},
-{id:'dev_log',t:'dev.log_path',sig:'dev.log_path() -> string',d:'Log file on the device that survives a game crash. <code class="in">dev.log_clear()</code> wipes it.',code:'print(dev.log_path())'}
-]},
-{g:'Utils',i:'wrench',items:[
-{id:'prelude',t:'Prelude globals',sig:'game_object, time, quaternion, ...',d:'Defined before every script: <code class="in">game_object</code>, <code class="in">unity_object</code>, <code class="in">time</code>, <code class="in">shader</code>, <code class="in">quaternion</code>, <code class="in">mathf</code>, <code class="in">physics</code>, <code class="in">force_mode</code>, <code class="in">primitive_type</code>.',code:'print(time.frameCount)\nlocal cube = create_primitive(primitive_type.cube, color(1, 0, 0, 1), "Unlit/Color")'},
-{id:'primitives',t:'create_primitive',sig:'create_primitive(kind, [color], [shader_name]) -> reference',d:'GameObject.CreatePrimitive with a shader and color applied. <code class="in">find_shader([name])</code> picks a shader without a name too.',code:'local cube = create_primitive(primitive_type.cube, color(1, 0, 0, 1), "Unlit/Color")\ncube.transform.position = vec3(0, 2, 0)\ncube:destroy(5.0)'},
-{id:'timescale',t:'set_timescale',sig:'set_timescale(value)   get_timescale() -> number',d:'Writes and reads <code class="in">Time.timeScale</code>.',code:'set_timescale(0.25)\nprint(get_timescale())'},
-{id:'logging',t:'log_info',sig:'log_info(...)   log_warn(...)   log_error(...)',d:'Like print but also writes to the Android logcat with a matching priority.',code:'log_warn("player object is nil")'}
-]}
-];
-
-var KW={local:1,function:1,return:1,if:1,then:1,else:1,elseif:1,end:1,for:1,in:1,do:1,while:1,and:1,or:1,not:1,nil:1,true:1,false:1,break:1};
-function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
-function hl(line){
-var out='',i=0;
+function ic(name){return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">'+(lucide[name]||'')+'</svg>'}
+function paint_icons(root){(root||document).querySelectorAll('[data-icon]').forEach(function(el){el.innerHTML=ic(el.getAttribute('data-icon'));el.style.display='inline-flex'})}
+var kw_set={},const_set={nil:1,true:1,false:1,self:1},builtin_set={},ns_set={},fn_set={};
+'local function return if then else elseif end for in do while repeat until and or not break'.split(' ').forEach(function(k){kw_set[k]=1});
+'print pairs ipairs pcall error assert type tostring tonumber select next unpack setmetatable getmetatable rawget rawset table math string os require'.split(' ').forEach(function(k){builtin_set[k]=1});
+'signal scene http json fs base64 memory bit xr audio dev pack time quaternion mathf physics game_object shader unity_object force_mode primitive_type'.split(' ').forEach(function(k){ns_set[k]=1});
+('find_class has_class assembly wrap is_valid type_name get_builtin_resource destroy find_object find_objects_of_type on_update every after cancel cancel_all get_time on_game_start main_thread set_tick_hook has_tick_hook hook_method unhook_method disable_method_hook unhook_all_methods has_method_hook hook_list get_hook set_hook_callback hook_original hook_caller find_classes find_methods find_fields find_properties find_members list_assemblies list_classes dump_class enum_values enum_name to_table make_array make_byte_array make_float_array array_set array_set_floats array_to_string vec2 vec3 vec4 quat color hex parse_hex il2cpp_loaded set_timescale get_timescale log_info log_warn log_error find_shader create_primitive signal_stream_stop HOOK_NULL').split(' ').forEach(function(k){fn_set[k]=1});
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+function highlight(line){
+var out='',i=0,prev_id='',prev_ch='';
 while(i<line.length){
 var ch=line[i];
 if(line.substr(i,2)==='--'){out+='<span class="c">'+esc(line.slice(i))+'</span>';break}
-if(ch==='"'||ch==="'"){var j=i+1;while(j<line.length&&line[j]!==ch){if(line[j]==='\\')j++;j++}out+='<span class="s">'+esc(line.slice(i,j+1))+'</span>';i=j+1;continue}
-if(ch>='0'&&ch<='9'){var m=/^(0[xX][0-9a-fA-F]+|\d*\.?\d+([eE][+-]?\d+)?)/.exec(line.slice(i));if(m){out+='<span class="n">'+m[0]+'</span>';i+=m[0].length;continue}}
-var m2=/^[A-Za-z_][A-Za-z_0-9]*/.exec(line.slice(i));
-if(m2){var w=m2[0],rest=line.slice(i+w.length),nx=rest.replace(/^ */,'')[0],pv=i>0?line[i-1]:'';
-if(KW[w])out+='<span class="k">'+w+'</span>';
-else if(nx==='('||nx==='"'||nx==="'")out+='<span class="'+(pv==='.'||pv===':'?'f':'f')+'">'+w+'</span>';
-else if(nx==='{')out+='<span class="f">'+w+'</span>';
-else out+=esc(w);
-i+=w.length;continue}
-out+=esc(ch);i++}
+if(ch==='"'||ch==="'"){var j=i+1;while(j<line.length&&line[j]!==ch){if(line[j]==='\\')j++;j++}out+='<span class="s">'+esc(line.slice(i,j+1))+'</span>';i=j+1;prev_ch=ch;continue}
+if(ch>='0'&&ch<='9'){var m=/^(0[xX][0-9a-fA-F]+|\d*\.?\d+([eE][+-]?\d+)?)/.exec(line.slice(i));if(m){out+='<span class="n">'+m[0]+'</span>';i+=m[0].length;prev_ch='0';continue}}
+var w=/^[A-Za-z_][A-Za-z_0-9]*/.exec(line.slice(i));
+if(w){w=w[0];var nx=line.slice(i+w.length).replace(/^ */,'')[0],dotted=prev_ch==='.'||prev_ch===':';
+var cls='';
+if(kw_set[w]&&!dotted)cls='k';
+else if(const_set[w]&&!dotted)cls='bi';
+else if(dotted&&ns_set[prev_id]&&prev_ch==='.')cls='a';
+else if(!dotted&&(ns_set[w]||fn_set[w]))cls='a';
+else if(!dotted&&builtin_set[w])cls='bi';
+else if(nx==='('||nx==='"'||nx==="'"||nx==='{')cls='f';
+out+=cls?'<span class="'+cls+'">'+w+'</span>':esc(w);
+prev_id=w;prev_ch='a';i+=w.length;continue}
+out+=esc(ch);if(ch!==' ')prev_ch=ch;i++}
 return out}
-function block(code){
-var lines=code.split('\n'),h='';
-for(var n=0;n<lines.length;n++)h+='<span class="ln" data-n="'+(n+1)+'">'+hl(lines[n])+'</span>';
-return '<div class="blk"><pre>'+h+'</pre></div>'}
-
-function tree(){
-var h='';
-DOCS.forEach(function(g,gi){
-h+='<div class="grp" id="g'+gi+'"><button class="gh" data-g="'+gi+'">'+ic(g.i)+g.g+'<span class="ch">'+ic('chev')+'</span></button><div class="kids">';
-g.items.forEach(function(it){h+='<button class="it" data-id="'+it.id+'">'+it.t+'</button>'});
+function code_block(code,tall){
+var lines=String(code).replace(/\n$/,'').split('\n').map(highlight).join('\n');
+return '<div class="code_block"><button class="copy_btn" data-copy="1" aria-label="Copy">'+ic('copy')+'</button><pre'+(tall?' class="tall"':'')+'><code>'+lines+'</code></pre></div>'}
+function inline(s){return esc(s).replace(/\{\{(\{[^}]*\})\}\}/g,'<code>$1</code>').replace(/\{\{(.+?)\}\}/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>')}
+function markdown(s){
+var out='',lines=String(s).split('\n'),para=[],in_list=false;
+function flush(){if(para.length){out+='<p>'+inline(para.join(' '))+'</p>';para=[]}}
+lines.forEach(function(l){
+if(/^- /.test(l)){flush();if(!in_list){out+='<ul class="list">';in_list=true}out+='<li>'+inline(l.slice(2))+'</li>';return}
+if(in_list){out+='</ul>';in_list=false}
+if(/^!!! /.test(l)){flush();out+='<div class="adm"><div class="adm_title">'+ic('triangle-alert')+'Warning</div><p>'+inline(l.slice(4))+'</p></div>';return}
+if(/^!! /.test(l)){flush();out+='<div class="adm"><div class="adm_title">'+ic('info')+'Note</div><p>'+inline(l.slice(3))+'</p></div>';return}
+if(l.trim()===''){flush();return}
+para.push(l)});
+flush();if(in_list)out+='</ul>';return out}
+function table_html(rows,head){
+var h='<div class="tw"><table><tr>'+(head||['Name','Type','Notes']).map(function(x){return '<th>'+x+'</th>'}).join('')+'</tr>';
+rows.forEach(function(r){h+='<tr>'+r.map(function(c,i){return '<td>'+(i===0?esc(c):inline(c))+'</td>'}).join('')+'</tr>'});
+return h+'</table></div>'}
+function flat(tab){var r=[];(D[tab]||[]).forEach(function(g){g.items.forEach(function(it){it.group=g.g;it.tab=tab;r.push(it)})});return r}
+function first_id(tab){var f=flat(tab);return f.length?f[0].id:''}
+var current={tab:'home',id:null};
+function tabs_html(){document.getElementById('tabs').innerHTML=tab_list.map(function(t){return '<a href="#'+t[0]+(t[0]==='home'?'':'/'+first_id(t[0]))+'" class="'+(current.tab===t[0]?'on':'')+'">'+t[1]+'</a>'}).join('')}
+function side_html(tab,cur_id){
+var h='<nav class="side" id="side">';
+D[tab].forEach(function(g){
+var open=g.items.some(function(it){return it.id===cur_id});
+h+='<div class="grp'+(open?' open':'')+'"><button class="grp_btn" data-group="1">'+esc(g.g)+ic('chevron-right')+'</button><div class="kids">';
+g.items.forEach(function(it){h+='<a class="nav_item'+(it.id===cur_id?' on':'')+'" href="#'+tab+'/'+it.id+'">'+esc(it.t)+'</a>'});
 h+='</div></div>'});
-document.getElementById('tree').innerHTML=h}
-
-var flat=[];
-DOCS.forEach(function(g){g.items.forEach(function(it){flat.push(it)})});
-
-function show(id,skip_hash){
-var cur=null,gi=0,fi=0;
-for(var g=0;g<DOCS.length;g++){
-for(var k=0;k<DOCS[g].items.length;k++){if(DOCS[g].items[k].id===id){cur=DOCS[g].items[k];gi=g;fi=flat.indexOf(cur);break}}
-if(cur)break}
-if(!cur)return;
-var grp=DOCS[gi];
-var h='<div class="crumb">'+grp.g+'</div><h1>'+cur.t+'</h1><code class="in">'+esc(cur.sig)+'</code><p class="lede">'+cur.d+'</p>';
-var toc=['Example'];
-if(cur.rows){toc.unshift('Parameters');h+='<h2 id="parameters">Parameters</h2><table><tr><th>Name</th><th>Type</th><th>Notes</th></tr>';cur.rows.forEach(function(r){h+='<tr><td>'+r[0]+'</td><td>'+r[1]+'</td><td>'+r[2]+'</td></tr>'});h+='</table>'}
-h+='<h2 id="example">Example</h2>'+block(cur.code);
-var prev=flat[(fi-1+flat.length)%flat.length],next=flat[(fi+1)%flat.length];
-h+='<div class="pager"><button data-nav="'+prev.id+'">'+prev.t+'</button><button data-nav="'+next.id+'">'+next.t+'</button></div>';
-document.getElementById('page').innerHTML=h;
-document.getElementById('toc').innerHTML='<b>On this page</b>'+toc.map(function(t){return '<a data-t="'+t.toLowerCase()+'">'+t+'</a>'}).join('');
-document.querySelectorAll('.it').forEach(function(b){b.classList.toggle('on',b.dataset.id===id)});
-document.getElementById('g'+gi).classList.add('open');
-document.querySelector('main').scrollTop=0;
-if(!skip_hash){try{location.hash=id}catch(e){}}}
-
+return h+'</nav>'}
+function entry_html(it){
+var h='<div class="crumb">'+esc(it.group)+'</div><h1>'+esc(it.t)+'</h1><code class="sig">'+esc(it.sig)+'</code>'+markdown(it.d);
+var toc=[];
+if(it.rows){var title=it.rh_title||'Details';toc.push(title);h+='<h2>'+esc(title)+'</h2>'+table_html(it.rows,it.head)}
+if(it.src){toc.push('Source');h+='<h2>Source</h2><div id="remote"><p>Loading '+esc(it.src)+' ...</p></div>'}
+if(it.code){toc.push('Example');h+='<h2>Example</h2>'+code_block(it.code)}
+(it.more||[]).forEach(function(m){toc.push(m[0]);h+='<h2>'+esc(m[0])+'</h2>'+(m[2]?markdown(m[2]):'')+(m[1]?code_block(m[1]):'')});
+return {html:h,toc:toc}}
+function toc_html(items){return '<nav class="toc"><div class="toc_title">'+ic('list')+'On this page</div>'+items.map(function(t,i){return '<a href="#" data-scroll="'+i+'">'+esc(t)+'</a>'}).join('')+'</nav>'}
+function render_entry(tab,id){
+var list=flat(tab),idx=0;
+list.forEach(function(it,i){if(it.id===id)idx=i});
+var it=list[idx],e=entry_html(it);
+var prev=list[(idx-1+list.length)%list.length],next=list[(idx+1)%list.length];
+var pager='<div class="pager"><a href="#'+tab+'/'+prev.id+'">'+ic('arrow-left')+'<span><small>Previous</small><span class="t">'+esc(prev.t)+'</span></span></a><a class="nx" href="#'+tab+'/'+next.id+'"><span><small>Next</small><span class="t">'+esc(next.t)+'</span></span>'+ic('arrow-right')+'</a></div>';
+document.getElementById('root').innerHTML='<div class="layout">'+side_html(tab,it.id)+'<main><article>'+e.html+pager+'</article></main>'+toc_html(e.toc)+'</div>';
+window.scrollTo(0,0);
+after_render();
+if(it.src)load_remote(it.src)}
+function load_remote(src){
+fetch(src).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){
+var el=document.getElementById('remote');if(!el)return;
+el.innerHTML='<p><a class="no_icon" href="'+src+'" download>Download '+esc(src)+'</a> served from this site, '+t.split('\n').length+' lines.</p>'+code_block(t,true)}).catch(function(){
+var el=document.getElementById('remote');if(el)el.innerHTML='<p>Could not load <a href="'+src+'">'+esc(src)+'</a> here. Open it directly.</p>'})}
+function home_html(){
+var cards=HOME_CARDS.map(function(c){return '<div class="card"><h3>'+ic(c[2])+c[0]+'</h3><p>'+c[1]+'</p></div>'}).join('');
+var h='<div class="crumb">LuaBNM</div><img class="hero_img" src="https://github.com/SilentErased/BNMExplorer/raw/main/Banner.png" alt="BNM Explorer">'
++'<p class="tagline">Lua 5.1 scripting for Unity IL2CPP games on Android and VR</p>'
++'<div class="badges"><a class="no_icon" href="https://github.com/SilentErased/BNMExplorer/releases/latest"><img src="https://img.shields.io/github/v/release/SilentErased/BNMExplorer.svg?label=Release" alt="Releases"></a><a class="no_icon" href="https://github.com/SilentErased/BNMExplorer/releases"><img src="https://img.shields.io/github/downloads/SilentErased/BNMExplorer/total?label=Downloads" alt="Downloads"></a><a class="no_icon" href="https://github.com/SilentErased/BNMExplorer/blob/main/LICENSE"><img src="https://img.shields.io/github/license/SilentErased/BNMExplorer.svg?label=License" alt="License"></a></div><hr>'
++'<p><b>Documentation</b>: this site. The whole API is also in one file at <a href="llms.txt">llms.txt</a>.</p><p><b>Source code</b>: <a href="https://github.com/SilentErased/BNMExplorer">https://github.com/SilentErased/BNMExplorer</a></p><hr>'
++'<p>LuaBNM is a Lua 5.1 runtime that runs inside the game process. You call IL2CPP classes by name, hook native methods, read XR controllers and stream a camera to your browser, all from the BNM Explorer page.</p>'
++'<div class="btn_row"><a class="btn pri no_icon" href="#guide/start">Get started'+ic('arrow-right')+'</a><a class="btn no_icon" href="#ref/'+first_id('ref')+'">API reference</a><a class="btn no_icon" href="#examples/'+first_id('examples')+'">Examples</a></div>'
++'<h2>What you can do</h2><div class="cards">'+cards+'</div>'
++'<h2>Showcase</h2><img class="show_img" src="https://github.com/SilentErased/BNMExplorer/raw/main/Uc5uSAT.png" alt="BNM Explorer screenshot">'
++'<h2>Set up</h2>'+markdown(HOME_SETUP)+code_block('adb shell ip addr show wlan0')+markdown('Look for the line that starts with {{inet}}, for example {{inet 192.168.1.101/24}}, then open {{http://192.168.1.101:4192}} in your browser.')
++'<div class="support"><div><h2>'+ic('heart')+' Support the project</h2><p>BNM Explorer is free and developed in the open. If it saved you time, star the repository. It costs nothing and helps other people find it.</p></div><a class="btn pri no_icon" href="https://github.com/SilentErased/BNMExplorer" target="_blank" rel="noopener">'+ic('star')+'Star on GitHub<span class="cnt stars">-</span></a></div>';
+return {html:h,toc:['What you can do','Showcase','Set up','Support the project']}}
+function render_home(){
+var e=home_html();
+document.getElementById('root').innerHTML='<div class="layout"><div></div><main><article>'+e.html+'</article></main>'+toc_html(e.toc)+'</div>';
+window.scrollTo(0,0);after_render()}
+function after_render(){
+paint_icons(document.getElementById('root'));
+paint_stats();
+var heads=document.querySelectorAll('article h2');
+if(!('IntersectionObserver' in window))return;
+var links=document.querySelectorAll('.toc a');
+var io=new IntersectionObserver(function(entries){entries.forEach(function(en){if(en.isIntersecting){var idx=Array.prototype.indexOf.call(heads,en.target);links.forEach(function(a,i){a.classList.toggle('on',i===idx)})}})},{rootMargin:'-120px 0px -70% 0px'});
+heads.forEach(function(h){io.observe(h)})}
+function route(){
+var h=location.hash.replace(/^#/,'')||'home',p=h.split('/'),tab=p[0];
+if(!D[tab]&&tab!=='home')tab='home';
+current.tab=tab;tabs_html();
+document.getElementById('side')&&document.getElementById('side').classList.remove('open');
+if(tab==='home')render_home();else render_entry(tab,p[1])}
+var gh_data=null;
+function paint_stats(){
+if(!gh_data)return;
+document.querySelectorAll('.stars').forEach(function(e){e.textContent=gh_data.stars});
+document.querySelectorAll('.forks').forEach(function(e){e.textContent=gh_data.forks});
+document.querySelectorAll('.rel').forEach(function(e){e.textContent=gh_data.rel})}
+function short_number(n){return n>=1000?(n/1000).toFixed(n>=10000?0:1)+'k':String(n)}
+function load_stats(){
+var key='luabnm_gh',now=Date.now();
+try{var c=JSON.parse(localStorage.getItem(key)||'null');if(c&&now-c.t<600000){gh_data=c.d;paint_stats();return}}catch(e){}
+var api='https://api.github.com/repos/'+repo_name;
+Promise.all([fetch(api).then(function(r){if(!r.ok)throw 0;return r.json()}),fetch(api+'/releases/latest').then(function(r){return r.ok?r.json():null}).catch(function(){return null})]).then(function(a){
+gh_data={stars:short_number(a[0].stargazers_count),forks:short_number(a[0].forks_count),rel:a[1]&&a[1].tag_name?a[1].tag_name:'-'};
+try{localStorage.setItem(key,JSON.stringify({t:now,d:gh_data}))}catch(e){}
+paint_stats()}).catch(function(){})}
+var search_items=null,search_pos=0;
+function search_index(){
+if(search_items)return search_items;
+search_items=[];
+['guide','ref','examples'].forEach(function(t){flat(t).forEach(function(it){search_items.push({it:it,hay:(it.t+' '+it.sig+' '+it.id).toLowerCase()})})});
+return search_items}
+function run_search(q){
+var box=document.getElementById('search_results');
+q=q.trim().toLowerCase();
+if(!q){box.classList.remove('open');box.innerHTML='';return}
+var words=q.split(/\s+/),hits=[];
+search_index().forEach(function(x){
+var ok=words.every(function(w){return x.hay.indexOf(w)>-1});
+if(!ok)return;
+var score=x.it.t.toLowerCase().indexOf(q)===0?0:x.it.t.toLowerCase().indexOf(q)>-1?1:2;
+hits.push([score,x.it])});
+hits.sort(function(a,b){return a[0]-b[0]});
+hits=hits.slice(0,12);
+search_pos=0;
+box.innerHTML=hits.length?hits.map(function(h,i){var it=h[1];return '<a class="'+(i===0?'on':'')+'" href="#'+it.tab+'/'+it.id+'"><b><em>'+esc(it.group)+'</em>'+esc(it.t)+'</b><small>'+esc(it.sig.split('\n')[0])+'</small></a>'}).join(''):'<a href="#" onclick="return false">No results</a>';
+box.classList.add('open')}
+function close_search(){var box=document.getElementById('search_results');box.classList.remove('open')}
 document.addEventListener('click',function(e){
-var b=e.target.closest('button,a');if(!b)return;
-if(b.dataset.nav)show(b.dataset.nav);
-else if(b.dataset.g!==undefined)document.getElementById('g'+b.dataset.g).classList.toggle('open');
-else if(b.dataset.id)show(b.dataset.id);
-else if(b.dataset.t){var t=document.getElementById(b.dataset.t);if(t)t.scrollIntoView({behavior:'smooth'})}});
-tree();
-var start=(location.hash||'').slice(1)||'start';
-show(start,true);
-window.addEventListener('hashchange',function(){var id=(location.hash||'').slice(1);if(id)show(id,true)});
+var t=e.target.closest?e.target:e.target.parentNode;
+var copy=t.closest('[data-copy]');
+if(copy){var pre=copy.parentNode.querySelector('pre');navigator.clipboard&&navigator.clipboard.writeText(pre.textContent.replace(/\n$/,'')).then(function(){copy.innerHTML=ic('check');setTimeout(function(){copy.innerHTML=ic('copy')},1200)});return}
+var grp=t.closest('[data-group]');
+if(grp){grp.parentNode.classList.toggle('open');return}
+var sc=t.closest('[data-scroll]');
+if(sc){e.preventDefault();var el=document.querySelectorAll('article h2')[+sc.getAttribute('data-scroll')];if(el)el.scrollIntoView({behavior:'smooth',block:'start'});return}
+if(!t.closest('.search_wrap'))close_search()});
+document.addEventListener('keydown',function(e){
+var s=document.getElementById('search');
+if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();s.focus();s.select();return}
+if(document.activeElement!==s)return;
+var items=document.querySelectorAll('#search_results a');
+if(e.key==='Escape'){s.blur();close_search();return}
+if(!items.length)return;
+if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();items[search_pos].classList.remove('on');search_pos=(search_pos+(e.key==='ArrowDown'?1:items.length-1))%items.length;items[search_pos].classList.add('on');items[search_pos].scrollIntoView({block:'nearest'})}
+if(e.key==='Enter'){e.preventDefault();var href=items[search_pos].getAttribute('href');if(href&&href!=='#'){location.hash=href;s.value='';s.blur();close_search()}}});
+document.getElementById('search').addEventListener('input',function(){run_search(this.value)});
+document.getElementById('search').addEventListener('focus',function(){if(this.value)run_search(this.value)});
+function set_scheme(s){document.documentElement.setAttribute('data-scheme',s);try{localStorage.setItem('luabnm_scheme',s)}catch(e){}var el=document.getElementById('theme_icon');if(el)el.innerHTML=ic(s==='dark'?'sun':'moon')}
+(function(){
+var s='dark';try{s=localStorage.getItem('luabnm_scheme')||'dark'}catch(e){}
+paint_icons();
+set_scheme(s);
+document.getElementById('theme_btn').addEventListener('click',function(){set_scheme(document.documentElement.getAttribute('data-scheme')==='dark'?'light':'dark')});
+document.getElementById('menu_btn').addEventListener('click',function(){var side=document.getElementById('side');if(side)side.classList.toggle('open')});
+document.getElementById('logo').addEventListener('error',function(){this.style.display='none'})})();
+window.addEventListener('hashchange',route);
+route();load_stats();
+
 </script>
 </body>
 </html>

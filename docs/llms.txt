@@ -4,12 +4,13 @@
 /unityllm.txt - how to position objects in unity (read this!)
 /auth-research.txt - how to research game backend (you probably wont need that) 
 /S1lentsClientTemplate.zip - working mod menu for vr games (you can use this if user requested mod menu)
-/signal_stream_ws.lua - complete example that streams a Unity camera to the Signal tab
+/signal_stream_ws.lua - native camera capture with a Built-in Render Pipeline JPEG fallback
+/freecamera.lua - free-fly Signal camera: WASD + mouse look, detached from the player camera, Lua JPEG capture (Built-in Render Pipeline only)
 
 
 # LuaBNM
 
-> LuaBNM is an embedded Lua 5.1 runtime for Unity IL2CPP games on Android and VR (arm64). Scripts call any IL2CPP class, field, property and method by name, hook native methods with Lua callbacks, read XR controller input, send HTTP and HTTPS requests, parse JSON, read and write workspace files and raw memory. Docs: https://silenterased.github.io/BNMExplorer/ - the running mod serves this exact file at http://DEVICE_IP:8080/llms.txt
+> LuaBNM is an embedded Lua 5.1 runtime for Unity IL2CPP games on Android and VR (arm64). Scripts call any IL2CPP class, field, property and method by name, hook native methods with Lua callbacks, read XR controller input, send HTTP and HTTPS requests, parse JSON, read and write workspace files and raw memory. Docs: https://silenterased.github.io/BNMExplorer/ - http://DEVICE_IP:4192/llms.txt on the running mod redirects to this file
 
 This file documents every LuaBNM function, the runtime rules, the limits and the errors. Everything is written against the actual C++ source, so names and behavior match what runs inside the game.
 
@@ -735,396 +736,151 @@ cube:destroy(5.0)
 
 ## Signal - live picture and input in the explorer page
 
-The explorer page has a Signal tab. It shows a live picture from the game and sends keyboard and mouse events back to Lua. Everything below runs inside the game process. Never post frames to `http://127.0.0.1` from a script: the explorer already is that server, and a request per frame creates a thread and a TCP connection each time, which is slow and drops frames.
+The explorer page has a Signal tab. It displays a live game camera and forwards keyboard and mouse input to Lua. The recommended capture path is `signal.start_camera`, which owns the private capture camera, RenderTexture, render callbacks, GPU readback, and H.264 encoder. The bundled `signal_stream_ws.lua` script tries native capture first. On the Built-in Render Pipeline only, it can fall back to a main-thread Lua capture loop that calls `Camera.Render`, `ReadPixels`, `EncodeToJPG`, and `signal.push_frame`. The Lua fallback is not supported by URP or HDRP.
 
-There are two ways to feed the tab:
+Two bundled scripts feed the Signal tab. `signal_stream_ws.lua` mirrors a game camera as it is (native H.264 first, Lua JPEG fallback). `freecamera.lua` renders a detached camera you fly with W/A/S/D and the mouse (Lua JPEG only, Built-in Render Pipeline only). They replace each other: starting one stops the other.
 
-- Native H.264: `signal.select_camera(id)` then `signal.start_camera(width, height, fps, bitrate)`. The app mirrors the camera and encodes it. Lua never touches frames.
-- Your own frames: render and encode in Lua, then call `signal.push_frame(jpeg_bytes)` for every frame. This is what the example below does.
+### Camera capture
 
-How the picture reaches the browser: the tab opens a WebSocket to the explorer port plus 1 (4193 when the page is on 4192) and the app pushes each new frame as one binary message. The tab always draws the newest frame and skips older ones. If the WebSocket cannot connect the tab falls back to polling `GET /api/signal/frame`. When the page is reached through `adb forward`, forward both ports. If a native H.264 stream is running the tab shows that stream and ignores JPEG frames, so call `signal.stop_camera()` before pushing your own.
+- `signal.cameras([include_inactive]) -> table` - Unity cameras, `include_inactive` defaults to true. Each entry contains `id`, `name`, `enabled`, `active`, `depth`, `target_width`, `target_height`, and `is_main`
+- `signal.refresh_cameras([include_inactive]) -> table` - force a camera rescan
+- `signal.camera_diagnostics() -> table` - scan counters for troubleshooting an empty camera list
+- `signal.select_camera(id) -> camera` - select a camera instance id returned by `signal.cameras()` or `signal.refresh_cameras()`
+- `signal.selected_camera() -> camera or nil` - return the selected source camera
+- `signal.start_camera([width], [height], [fps], [bitrate]) -> true` - create a private capture camera and stream H.264. Defaults are 960, 540, 30, and 4000000. Width is clamped to 320-1920, height to 180-1080, fps to 5-60, and bitrate to 1000000-30000000. Width and height are rounded down to even values
+- `signal.stop_camera() -> true` - stop the encoder and destroy the private capture objects
+- `signal.camera_status() -> table` - inspect the selected camera, capture camera, RenderTexture, graphics API, backend, encoder, readback state, submitted frames, dropped frames, captured frames, EGL hook state, and last error
+- `signal.push_frame(data, [content_type]) -> frame_id` - submit a custom JPEG or PNG frame, 1 byte to 8 MiB. Use this only when a script already owns its own finished image
 
-- `signal.cameras([include_inactive]) -> table` - Unity cameras, `include_inactive` defaults to true. Cached. Each entry is `{id, name, enabled, active, depth, target_width, target_height, is_main}`
-- `signal.refresh_cameras([include_inactive]) -> table` - same table after a forced rescan
-- `signal.camera_diagnostics() -> table` - counters of the last scan: `camera_class_valid`, `main_camera_id`, `all_cameras_count`, `accepted`, `rejected_invalid`, `rejected_game_object`, `rejected_scene`, `rejected_instance_id` and the `*_array_valid` / `*_array_count` pairs. Use it when `signal.cameras()` is empty
-- `signal.select_camera(id) -> camera` - choose the source camera by instance id. Raises an error when the id is not in a loaded scene, call `signal.refresh_cameras()` and retry. Stops a running capture
-- `signal.selected_camera() -> camera or nil`
-- `signal.start_camera([width], [height], [fps], [bitrate]) -> true` - creates a hidden capture camera under the selected one and streams H.264. Defaults 960, 540, 30, 4000000. Clamped to width 320-1920, height 180-1080 (both rounded down to even), fps 5-60, bitrate 1000000-30000000. Needs a selected camera and a working frame hook, call it on the main thread. Raises an error naming the failed step
-- `signal.stop_camera() -> true` - destroys the capture camera and stops the encoder
-- `signal.camera_status() -> table` - `running`, `selected_camera_id`, `width`, `height`, `fps`, `capture_backend`, `graphics_api`, `capture_graphics_api`, `readback_pending`, `capture_enabled`, `encoder_ready`, `encoder_state`, `submitted_input_frames`, `dropped_input_frames`, `capture_camera_valid`, `render_texture_valid`, `source_camera_valid`, `error`
-- `signal.push_frame(data, [content_type]) -> frame_id` - `data` is a Lua string with a JPEG (default) or PNG (`"image/png"`), 1 byte to 8 MiB. Copied into the app and returns at once. Raises an error for an empty frame, a frame over 8 MiB or another content type. Safe to call from any thread
-- `signal.poll([limit]) -> table` - removes and returns input events, oldest first, default 64, max 128. The queue holds up to 2048 events
-- `signal.pending() -> number` - events waiting
-- `signal.clear() -> number` - drops all waiting events, returns how many
+The native capture camera is a private child of the selected camera. It copies the source camera settings and inherits its transform, but it does not replace, enable, or switch the original source camera. `signal.set_view_rotation(yaw, pitch)` changes only the private capture camera local rotation; yaw and pitch are degrees, and pitch is clamped to -89 through 89. This rotates around the capture camera position, not around an orbit pivot. `signal.reset_view()` restores its local rotation.
 
-Input event fields: `type` (`key_down`, `key_up`, `mouse_move`, `mouse_down`, `mouse_up`, `mouse_wheel`), `key` (browser `KeyboardEvent.code`, like `KeyW`), `button` (-1 when not a button event), `x`, `y` (pointer position in the stage from 0 to 1, 0.5 while the pointer is locked), `dx`, `dy` (movement or wheel delta), `sequence`, `timestamp`.
+Built-in Render Pipeline capture uses `Camera.Render`. Scriptable Render Pipeline capture keeps the private camera enabled so it is included in the SRP render and reads its completed render from `RenderPipelineManager.endCameraRendering`. The SRP path also uses synchronous readback when Unity asynchronous GPU readback is unavailable. OpenGL ES uses the encoder surface path.
 
-Signal HTTP and WebSocket endpoints, for a PC viewer or curl:
+The bundled `signal_stream_ws.lua` script supports `capture_mode = "auto"`, `"native"`, or `"manual"`. `auto` tries native H.264 capture first, monitors whether frames actually arrive, and switches to the Lua JPEG path if native capture fails or produces no frames and the game uses the Built-in Render Pipeline. `native` disables the Lua fallback. `manual` forces the Lua JPEG path and requires a valid main-thread tick hook. Edit the configuration at the top of the file. The script does not call `cancel_all()` and only cancels its own task. It is also available at `/signal_stream_ws.lua` beside this file.
 
-- `GET /api/signal/status` - frame id, bytes, age, pending input
+### Event-driven input callbacks
+
+Input is delivered through callbacks. There is no Lua input polling API. Register a callback once; the native runtime dispatches queued events from the Unity main-thread pump.
+
+- `signal.keyboard(function(key, state, event) ... end)` - receive keyboard transitions. `key` is a readable key value such as `W`, `Space`, `Shift`, or `ArrowUp`; `state` is `down` or `up`. `event.code` contains the physical browser code such as `KeyW`
+- `signal.mouse_move(function(dx, dy, event) ... end)` - receive aggregated mouse movement deltas
+- `signal.mouse_down(function(button, event) ... end)` and `signal.mouse_up(function(button, event) ... end)` - receive mouse button transitions (`0` left, `1` middle, `2` right)
+- `signal.mouse_wheel(function(dx, dy, event) ... end)` - receive wheel deltas
+- Pass `nil` to any callback setter to unregister that callback
+
+The browser sends one event when a key or button changes state. Holding a key does not generate repeated network messages. Releases are sent when the Signal page loses focus or exits. Mouse movement is accumulated and sent at most once per browser animation frame. Callbacks run on the Unity main thread; they should remain short and avoid long blocking work.
+
+The third callback argument is an event table with `type`, `key`, `code`, `button`, `x`, `y`, `dx`, `dy`, `sequence`, and `timestamp`. Pointer `x` and `y` are normalized to 0-1; pointer lock reports 0.5 for both axes. `sequence` is an increasing event number and `timestamp` is seconds on the app clock.
+
+Keyboard example:
+
+```lua
+signal.keyboard(function(key, state, event)
+    if key == "W" then
+        if state == "down" then
+            print("forward pressed")
+        elseif state == "up" then
+            print("forward released")
+        end
+    end
+end)
+
+signal.mouse_move(function(dx, dy, event)
+    print("mouse", dx, dy)
+end)
+```
+
+Capture camera rotation example:
+
+```lua
+local yaw = 0
+local pitch = 0
+local sensitivity = 0.12
+
+signal.mouse_move(function(dx, dy)
+    yaw = yaw + dx * sensitivity
+    pitch = math.max(-89, math.min(89, pitch - dy * sensitivity))
+    signal.set_view_rotation(yaw, pitch)
+end)
+
+local function reset_view()
+    yaw = 0
+    pitch = 0
+    signal.reset_view()
+end
+```
+
+This rotates the native private capture camera. It does not rotate the player camera. Register the callback after native capture starts.
+
+Mouse button example:
+
+```lua
+signal.mouse_down(function(button, event)
+    print("mouse down", button, event.x, event.y)
+end)
+
+signal.mouse_up(function(button, event)
+    print("mouse up", button)
+end)
+```
+
+### Free camera (freecamera.lua)
+
+`/freecamera.lua` is a ready script that turns the Signal tab into a free-fly camera. Run it from the Lua Workspace like any other script, then open the Signal tab and click the picture so the browser grabs the pointer.
+
+How it works:
+
+- It creates a private `signal_capture_camera` GameObject and does not parent it to the game camera. The camera starts at the position and rotation of the picked source camera and then moves on its own. The player camera is never touched.
+- The source camera is picked like in `signal_stream_ws.lua`: `config.camera_name` if set, then `Camera.main`, then the first enabled camera. Every frame it copies `fieldOfView`, clip planes, `cullingMask`, `clearFlags`, `backgroundColor` and `depthTextureMode` from the source and forces `stereoTargetEye = 0`, so a VR source camera renders as a flat picture.
+- Input comes from `signal.keyboard` and `signal.mouse_move`. Key state is kept in a table keyed by both the key value (`W`) and the physical code (`KeyW`), so layouts and Shift do not break movement. Movement is computed from yaw and pitch in Lua and applied with `transform.position` and `transform.eulerAngles`.
+- Each tick runs on the main thread: `sync_camera`, move, `Camera.Render`, `ReadPixels`, `EncodeToJPG`, `signal.push_frame`. This is the Lua JPEG path, so it needs a main-thread tick hook and does not work on URP or HDRP. It does not use `signal.start_camera`, so `signal.set_view_rotation` has no effect on it.
+- At start it calls `signal_stream_stop` if a previous stream script defined it, then `cancel_all()`. `cancel_all()` cancels every scheduled task, so do not run it next to a mod menu that depends on `every` or `on_update` tasks.
+- Stopping: run `signal_stream_stop()` or start `signal_stream_ws.lua`. Both unregister the keyboard and mouse callbacks and destroy the capture objects.
+
+Controls:
+
+| Input | Action |
+|---|---|
+| W / A / S / D | Move forward, left, back, right along the view direction, pitch included |
+| Space or E | Move up |
+| Ctrl or Q | Move down |
+| Shift | Fast move, `move_speed * fast_multiplier` |
+| Mouse | Look around, yaw and pitch, pitch clamped to -89..89 |
+| R | Jump back to the position and rotation of the source camera |
+
+Diagonal movement is normalized, so it is not faster than straight movement. Speed is in Unity units per second and uses the real time between frames, clamped to 0.25 s.
+
+Config at the top of the file:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `width`, `height` | 640, 360 | RenderTexture and JPEG size. Keep it small, every frame is read back on the CPU |
+| `fps` | 30 | Capture task rate, `every(1 / fps)` |
+| `jpeg_quality` | 60 | `EncodeToJPG` quality, lower is faster and smaller |
+| `camera_name` | nil | Pick the source camera by name instead of `Camera.main` |
+| `tick_class`, `tick_method`, `tick_assembly` | `OVRManager`, `LateUpdate`, nil | Zero-argument void method used by `set_tick_hook`. Change it for a game that is not built on the Oculus integration |
+| `move_speed` | 3 | Units per second |
+| `fast_multiplier` | 4 | Shift multiplier |
+| `look_sensitivity` | 0.12 | Degrees per mouse pixel. Flip the sign of `dx` or `dy` in `register_input` to invert an axis |
+
+Check these before blaming the script when the picture is black or frozen: `dev.info()` must report `tick_hook` and `main_pumping` as true, the printed `pixels nonzero` line should not stay at 0, and `signal_last_frame.jpg` is written to the workspace on frame 5 and then every 300 frames. A game on URP or HDRP needs `signal.start_camera` instead, and a free camera is not available there.
+
+### Signal transport endpoints
+
+The Signal tab keeps one WebSocket connection on the explorer port plus 1 (4193 when the page is served on 4192) for JSON input events and JPEG/PNG custom frames. Native H.264 capture is delivered separately through the HTTP chunked `/api/signal/stream` endpoint. The first connected WebSocket client is the control client; additional clients are view-only. A same-host Origin check is applied when the browser supplies an Origin header.
+
+- `GET /api/signal/status` - latest frame id, size, age, and queued input count
 - `GET /api/signal/capture/status` - native capture state
-- `POST /api/signal/capture/start` - JSON `{width, height, fps, bitrate}`, defaults 1280, 720, 60, 8000000
-- `POST /api/signal/capture/stop`, `POST /api/signal/camera/stop`
-- `GET /api/signal/stream` - H.264 packets in a chunked SGN1 stream
-- `GET /api/signal/video?after=ID` - one H.264 packet, 204 when none
-- `POST /api/signal/frame` - one `image/jpeg` or `image/png`, up to 8 MiB. Prefer `signal.push_frame` inside a script
-- `GET /api/signal/frame?after=ID` - newest frame, waits up to 900 ms, 204 when none
-- `POST /api/signal/input` - JSON `{"events":[{"type":"key_down","key":"KeyW"}]}`
-- `ws://DEVICE_IP:PORT+1/api/signal/ws` - binary messages, one whole image each, the newest frame is sent on connect, up to 8 clients
+- `POST /api/signal/capture/start` - JSON `{width, height, fps, bitrate}` for direct capture control. Missing fields default to 1280, 720, 60 and 8000000, which differs from `signal.start_camera` (960, 540, 30, 4000000). Returns `{"ok":true,"pending":true}`, then poll `/api/signal/capture/status`
+- `POST /api/signal/capture/stop` and `POST /api/signal/camera/stop` - stop capture
+- `GET /api/signal/stream` - H.264 packets in the SGN1 chunked stream
+- `GET /api/signal/video?after=ID` - one H.264 packet, 204 when none is available
+- `POST /api/signal/frame` - submit one JPEG or PNG frame, up to 8 MiB
+- `GET /api/signal/frame?after=ID` - fetch the newest custom frame, waits up to 900 ms, 204 when none is available
+- `POST /api/signal/input` - HTTP fallback accepting JSON `{"events":[{"type":"key_down","key":"W","code":"KeyW"}]}`
+- `ws://DEVICE_IP:PORT+1/api/signal/ws` - binary image frames from server and JSON input messages from the browser; maximum 8 view clients and one controller
 
-Native H.264 in four lines:
-
-```lua
-local cameras = signal.cameras()
-signal.select_camera(cameras[1].id)
-signal.start_camera(960, 540, 30)
-after(30, signal.stop_camera)
-```
-
-Reading the Signal tab input:
-
-```lua
-every(0.016, function()
-  for _, event in ipairs(signal.poll(64)) do
-    if event.type == "key_down" and event.key == "KeyW" then
-      print("forward")
-    elseif event.type == "mouse_move" then
-      print(event.dx, event.dy)
-    end
-  end
-end)
-```
-
-### Example: stream a camera with signal.push_frame
-
-Complete script, also available as `signal_stream_ws.lua` next to this file. It clones a Unity camera into a RenderTexture, reads the pixels, encodes JPEG and calls `signal.push_frame` on every tick. Running it again stops the previous run, `signal_stream_stop()` stops it. Edit `config` at the top, `tick_class` and `tick_method` must be a method the game calls every frame. This example shows the capture pattern, adapt it instead of pasting it into unrelated scripts.
-
-```lua
-local config = {
-    width = 640,
-    height = 360,
-    fps = 30,
-    jpeg_quality = 60,
-    camera_name = nil,
-    tick_class = "OVRManager",
-    tick_method = "LateUpdate",
-    tick_assembly = nil
-}
-
-if signal_stream_stop then pcall(signal_stream_stop) end
-cancel_all()
-
-local camera_class = find_class("UnityEngine.Camera")
-local render_texture_class = find_class("UnityEngine.RenderTexture")
-local texture_class = find_class("UnityEngine.Texture2D")
-local game_object_class = find_class("UnityEngine.GameObject")
-local image_conversion_class = find_class("UnityEngine.ImageConversion")
-local rect_class = find_class("UnityEngine.Rect")
-
-local state = {
-    source = nil,
-    capture_object = nil,
-    capture_camera = nil,
-    render_texture = nil,
-    readback_texture = nil,
-    rect_value = nil,
-    task_id = nil,
-    last_id = 0,
-    last_report = get_time(),
-    last_diagnose = 0,
-    frame_index = 0,
-    running = false
-}
-
-local function safe_get(object, name)
-    local ok, value = pcall(function() return object[name] end)
-    if ok then return value end
-    return nil
-end
-
-local function safe_set(object, name, value)
-    if value == nil then return end
-    pcall(function() object[name] = value end)
-end
-
-local function list_cameras()
-    local result = {}
-    local ok, found = pcall(find_objects_of_type, "UnityEngine.Camera")
-    if not ok or not found then return result end
-    local items = found
-    if type(found) ~= "table" then
-        local converted_ok, converted = pcall(to_table, found)
-        items = converted_ok and converted or {}
-    end
-    for _, camera in ipairs(items) do
-        if is_valid(camera) then
-            local name = safe_get(camera, "name")
-            if name ~= "signal_capture_camera" then
-                table.insert(result, camera)
-            end
-        end
-    end
-    return result
-end
-
-local function pick_camera()
-    local cameras = list_cameras()
-    for index, camera in ipairs(cameras) do
-        print(index, safe_get(camera, "name"), "enabled", tostring(safe_get(camera, "enabled")), "depth", tostring(safe_get(camera, "depth")))
-    end
-    if config.camera_name then
-        for _, camera in ipairs(cameras) do
-            if safe_get(camera, "name") == config.camera_name then return camera end
-        end
-    end
-    local main_camera = safe_get(camera_class, "main")
-    if main_camera and is_valid(main_camera) then return main_camera end
-    for _, camera in ipairs(cameras) do
-        if safe_get(camera, "enabled") then return camera end
-    end
-    return cameras[1]
-end
-
-local function read_rect_size(rect)
-    local rect_width = safe_get(rect, "m_Width")
-    local rect_height = safe_get(rect, "m_Height")
-    if rect_width == nil then rect_width = safe_get(rect, "width") end
-    if rect_height == nil then rect_height = safe_get(rect, "height") end
-    return rect_width, rect_height
-end
-
-local function make_rect(camera, width, height)
-    local ok, rect = pcall(function() return camera.pixelRect end)
-    if not ok or not rect then
-        local created_ok, created = pcall(function() return rect_class:new(0, 0, width, height) end)
-        if created_ok and created then return created end
-        error("could not build UnityEngine.Rect")
-    end
-    local rect_width, rect_height = read_rect_size(rect)
-    if rect_width ~= width or rect_height ~= height then
-        safe_set(rect, "m_XMin", 0)
-        safe_set(rect, "m_YMin", 0)
-        safe_set(rect, "m_Width", width)
-        safe_set(rect, "m_Height", height)
-        safe_set(rect, "x", 0)
-        safe_set(rect, "y", 0)
-        safe_set(rect, "width", width)
-        safe_set(rect, "height", height)
-    end
-    return rect
-end
-
-local function array_address(object)
-    local ok, address = pcall(function() return object.addr end)
-    if ok and type(address) == "number" then return address end
-    local hex = tostring(object):match("@ 0x(%x+)")
-    if hex then return tonumber(hex, 16) end
-    return nil
-end
-
-local function bytes_from_array(object)
-    local ok, text = pcall(array_to_string, object)
-    if ok and text then return text end
-    local address = array_address(object)
-    if not address then return nil end
-    local length = memory.read32(address + 0x18)
-    if not length or length <= 0 or length > 8388608 then return nil end
-    local parts = {}
-    local offset = 0
-    while offset < length do
-        local chunk = math.min(65536, length - offset)
-        local piece = memory.read_bytes(address + 0x20 + offset, chunk)
-        if not piece then return nil end
-        parts[#parts + 1] = piece
-        offset = offset + chunk
-    end
-    return table.concat(parts)
-end
-
-local function sync_camera()
-    local source = state.source
-    local target = state.capture_camera
-    if not is_valid(source) or not is_valid(target) then return false end
-    safe_set(target, "fieldOfView", safe_get(source, "fieldOfView"))
-    safe_set(target, "nearClipPlane", safe_get(source, "nearClipPlane"))
-    safe_set(target, "farClipPlane", safe_get(source, "farClipPlane"))
-    safe_set(target, "orthographicSize", safe_get(source, "orthographicSize"))
-    safe_set(target, "cullingMask", safe_get(source, "cullingMask"))
-    safe_set(target, "clearFlags", safe_get(source, "clearFlags"))
-    safe_set(target, "backgroundColor", safe_get(source, "backgroundColor"))
-    safe_set(target, "depthTextureMode", safe_get(source, "depthTextureMode"))
-    safe_set(target, "stereoTargetEye", 0)
-    return true
-end
-
-local function destroy_all()
-    state.running = false
-    if state.task_id then cancel(state.task_id) end
-    state.task_id = nil
-    if state.capture_camera and is_valid(state.capture_camera) then
-        pcall(function() state.capture_camera.enabled = false end)
-        pcall(function() state.capture_camera.targetTexture = nil end)
-    end
-    if state.render_texture and is_valid(state.render_texture) then
-        pcall(function() state.render_texture:Release() end)
-        pcall(function() state.render_texture:destroy() end)
-    end
-    if state.readback_texture and is_valid(state.readback_texture) then
-        pcall(function() state.readback_texture:destroy() end)
-    end
-    if state.capture_object and is_valid(state.capture_object) then
-        pcall(function() state.capture_object:destroy() end)
-    end
-    state.capture_object = nil
-    state.capture_camera = nil
-    state.render_texture = nil
-    state.readback_texture = nil
-    state.rect_value = nil
-end
-
-local function create_capture()
-    local source = state.source
-    local capture_object = game_object_class:new("signal_capture_camera")
-    if not is_valid(capture_object) then error("could not create capture GameObject") end
-    state.capture_object = capture_object
-    capture_object:SetActive(false)
-    local capture_camera = capture_object:add_component("UnityEngine.Camera")
-    if not is_valid(capture_camera) then error("could not add Camera component") end
-    state.capture_camera = capture_camera
-    local capture_transform = capture_object.transform
-    capture_transform:SetParent(source.transform, false)
-    capture_transform.localPosition = vec3(0, 0, 0)
-    capture_transform.localRotation = quat(0, 0, 0, 1)
-    local render_texture = render_texture_class:new(config.width, config.height, 24)
-    if not is_valid(render_texture) then error("could not create RenderTexture") end
-    state.render_texture = render_texture
-    pcall(function() render_texture:Create() end)
-    local readback_texture = texture_class:new(config.width, config.height, 4, false)
-    if not is_valid(readback_texture) then error("could not create Texture2D") end
-    state.readback_texture = readback_texture
-    sync_camera()
-    capture_camera.targetTexture = render_texture
-    state.rect_value = make_rect(capture_camera, config.width, config.height)
-    print("rect", read_rect_size(state.rect_value))
-    capture_camera.enabled = false
-    capture_object:SetActive(true)
-    capture_camera.enabled = false
-end
-
-local function sample_pixels(texture, width, height)
-    local pixels = texture:GetPixels32()
-    local address = array_address(pixels)
-    if not address then return nil end
-    local total = width * height
-    local nonzero = 0
-    local brightest = 0
-    local sum = 0
-    local first = nil
-    for step = 0, 255 do
-        local index = math.floor((step + 0.5) / 256 * total)
-        local raw = memory.read_bytes(address + 0x20 + index * 4, 4)
-        if raw then
-            local r, g, b, a = raw:byte(1, 4)
-            if not first then first = {r, g, b, a} end
-            local peak = math.max(r, g, b)
-            if peak > 0 then nonzero = nonzero + 1 end
-            if peak > brightest then brightest = peak end
-            sum = sum + (r + g + b) / 3
-        end
-    end
-    return nonzero, brightest, first, sum / 256
-end
-
-local function diagnose()
-    local info = dev.info()
-    print("dev", "tick_hook", tostring(info.tick_hook), "main_pumping", tostring(info.main_pumping), "on_main_thread", tostring(info.on_main_thread))
-    local target = state.capture_camera
-    local source = state.source
-    print("clone", "enabled", tostring(safe_get(target, "enabled")), "stereo", tostring(safe_get(target, "stereoTargetEye")), "mask", tostring(safe_get(target, "cullingMask")), "fov", tostring(safe_get(target, "fieldOfView")), "near", tostring(safe_get(target, "nearClipPlane")), "far", tostring(safe_get(target, "farClipPlane")), "clear", tostring(safe_get(target, "clearFlags")))
-    print("source", "stereo", tostring(safe_get(source, "stereoTargetEye")), "mask", tostring(safe_get(source, "cullingMask")), "fov", tostring(safe_get(source, "fieldOfView")), "near", tostring(safe_get(source, "nearClipPlane")), "far", tostring(safe_get(source, "farClipPlane")), "clear", tostring(safe_get(source, "clearFlags")), "target", tostring(safe_get(source, "targetTexture")))
-    local ok, nonzero, brightest, first, average = pcall(sample_pixels, state.readback_texture, config.width, config.height)
-    if ok then
-        print("pixels nonzero", tostring(nonzero), "of 256", "average", tostring(average), "brightest", tostring(brightest), "first", first and table.concat(first, ",") or "nil")
-    else
-        print("pixel sample error", nonzero)
-    end
-end
-
-local function capture_frame()
-    if not state.running then return end
-    if not is_valid(state.source) or not is_valid(state.capture_camera) or not state.readback_texture or not state.render_texture then
-        print("camera became invalid, stopping")
-        destroy_all()
-        return
-    end
-    sync_camera()
-    state.capture_camera:Render()
-    local previous = safe_get(render_texture_class, "active")
-    render_texture_class.active = state.render_texture
-    state.readback_texture:ReadPixels(state.rect_value, 0, 0)
-    render_texture_class.active = previous
-    state.frame_index = state.frame_index + 1
-    local clock = get_time()
-    if state.frame_index <= 3 or clock - state.last_diagnose >= 10 then
-        state.last_diagnose = clock
-        pcall(diagnose)
-    end
-    local encoded = image_conversion_class.EncodeToJPG(state.readback_texture, config.jpeg_quality)
-    if not encoded then return end
-    local data = bytes_from_array(encoded)
-    if not data or #data < 4 or data:byte(1) ~= 0xFF or data:byte(2) ~= 0xD8 then
-        error("could not read a valid jpeg from the encoded array, size " .. tostring(data and #data))
-    end
-    state.last_id = signal.push_frame(data)
-    if state.frame_index == 5 or state.frame_index % 300 == 0 then
-        fs.write("signal_last_frame.jpg", data)
-    end
-    if clock - state.last_report >= 5 then
-        state.last_report = clock
-        print("frames", state.frame_index, "last_id", state.last_id, "bytes", #data)
-    end
-end
-
-local function tick()
-    local ok, err = pcall(capture_frame)
-    if not ok then
-        print("capture error", err)
-        destroy_all()
-    end
-end
-
-function signal_stream_stop()
-    destroy_all()
-    print("signal stream stopped")
-end
-
-if config.tick_class and config.tick_method and not has_tick_hook() then
-    if config.tick_assembly then
-        print("tick hook", pcall(set_tick_hook, config.tick_class, config.tick_method, config.tick_assembly))
-    else
-        print("tick hook", pcall(set_tick_hook, config.tick_class, config.tick_method))
-    end
-end
-pcall(dev.main_tasks, true)
-
-state.source = pick_camera()
-assert(state.source and is_valid(state.source), "No Unity Camera found")
-print("source camera", safe_get(state.source, "name"))
-
-local ok, err = pcall(create_capture)
-if not ok then
-    destroy_all()
-    error(err)
-end
-
-state.running = true
-local interval = 1 / math.max(1, config.fps)
-state.task_id = every(interval, function()
-    local queued, queue_error = pcall(main_thread, tick)
-    if not queued then tick() end
-end)
-print("signal stream started", config.width, config.height, config.fps)
-```
+For USB forwarding, forward both the explorer HTTP port and the WebSocket port. For example, forward 4192 and 4193. Prefer `signal.start_camera()` for a Unity camera; use `signal.push_frame()` for custom images. Do not send one HTTP request per frame from Lua.
 
 ## API quick list
 
@@ -1234,11 +990,12 @@ dev:
 
 Signal:
 
+- `signal.keyboard(fn_or_nil)`, `signal.mouse_move(fn_or_nil)`, `signal.mouse_down(fn_or_nil)`, `signal.mouse_up(fn_or_nil)`, `signal.mouse_wheel(fn_or_nil)`
 - `signal.cameras([include_inactive])`, `signal.refresh_cameras([include_inactive])`, `signal.camera_diagnostics()`
 - `signal.select_camera(id) -> camera`, `signal.selected_camera() -> camera or nil`
 - `signal.start_camera([width], [height], [fps], [bitrate]) -> true`, `signal.stop_camera() -> true`, `signal.camera_status() -> table`
+- `signal.set_view_rotation(yaw, pitch) -> true`, `signal.reset_view() -> true` - rotate or reset the private capture camera; angles are degrees
 - `signal.push_frame(data, [content_type]) -> frame_id`
-- `signal.poll([limit]) -> table`, `signal.pending() -> number`, `signal.clear() -> number`
 
 Utility:
 
@@ -1427,7 +1184,8 @@ end)
 
 - Docs site: https://silenterased.github.io/BNMExplorer/
 - This file on GitHub Pages: https://silenterased.github.io/BNMExplorer/llms.txt
-- The mod serves the same file at http://DEVICE_IP:8080/llms.txt
+- The mod redirects http://DEVICE_IP:4192/llms.txt to the GitHub Pages copy
+- Free camera script: https://silenterased.github.io/BNMExplorer/freecamera.lua
 - Source repository: https://github.com/SilentErased/BNMExplorer
 
 ---
