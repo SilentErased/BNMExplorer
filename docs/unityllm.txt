@@ -1,6 +1,6 @@
 # Unity Spatial UI and Transform Rules
 
-> Read this before creating or moving VR menus, world-space canvases, text, pointers, or hitboxes. Do not guess coordinate spaces. Trace the complete Transform hierarchy and calculate world/local conversions explicitly.
+> Read this before creating or moving VR menus, world-space canvases, text, pointers, or hitboxes. Do not guess coordinate spaces. Trace the complete Transform hierarchy and calculate world/local conversions explicitly. Before calling a layout finished: build it from one shared rect model (section 12), run it through the overlap checker (section 13), and apply the spacing rules in section 14. Do not eyeball positions, and do not claim a panel is collision-free without actually running the checker.
 
 ## 1. Coordinate spaces
 
@@ -121,6 +121,11 @@ Do not recreate the Canvas or all Text objects every frame. Create them when the
 
 For a World Space Canvas, set `renderMode` intentionally. `worldCamera` is used as the event camera for a World Space Canvas and for sizing in Screen Space Camera mode. It is not a substitute for correct Transform placement.
 
+Two depth pitfalls specific to Canvas children, both of which look like "objects covering other objects" but have nothing to do with the hierarchy math above:
+
+- Unity's UI renderer batches sibling elements that share the same material into one draw call when they are coplanar (same local Z). Giving one child a non-zero Z offset, even a small one meant only to win a depth fight against a 3D object, marks it non-coplanar and forces it later in the draw order, and interleaving Z-offset children with Z = 0 children splits the whole run into extra batches. Keep every Text and Image under one panel at the same local Z. If one icon needs to render in front of another sibling inside the same Canvas, reorder it in the hierarchy instead (`transform:SetSiblingIndex(index)`); sibling order, not Z, is the correct in-plane depth key for Canvas children.
+- When two or more separate world-space Canvases can be visible at once (a menu panel and an unrelated notification panel, for instance), Unity sorts them against each other by the distance from the camera to each canvas's own bounding-box center, not by the nearest visible surface. A panel that is logically "in front" can still render behind a wider or deeper panel whose center happens to be closer. Either keep panels that might overlap on screen far apart in depth, or merge them into one Canvas and control their order with sibling index instead of relying on separate-Canvas depth sorting.
+
 ## 7. Text orientation
 
 `Transform.rotation` is world rotation.
@@ -156,6 +161,8 @@ Keep a Collider only when the implementation actually uses Unity physics queries
 
 A Text object does not need a Collider for manual hit testing. A `GraphicRaycaster` is for Unity UI event/raycast handling; it does not replace a 3D physics Collider.
 
+A manual hitbox's half-extents should be smaller than the button's visual half-extents, not equal to them — see the hitbox padding rule in section 14. A hitbox sized to exactly match its visuals gives two visually-adjacent buttons hit volumes that touch, or tie, at the shared edge.
+
 ## 9. Hitbox edge detection
 
 Do not trigger a button on every frame that a pointer remains inside its hitbox.
@@ -170,6 +177,8 @@ Track the currently hovered hitbox:
 - A cooldown can still be used to protect against jitter at hitbox edges.
 
 The hit test should be performed in the menu's local space. The pointer position should be converted with `InverseTransformPoint`.
+
+This logic assumes hitboxes themselves do not overlap each other. If two hitboxes overlap, "the currently hovered hitbox" is ambiguous and the wrong button can fire. Verify hitboxes are collision-free with the checker in section 13 before relying on single-hitbox hover logic.
 
 ## 10. VR pointer origin
 
@@ -201,7 +210,153 @@ Do not infer that `FixedUpdate` exists merely because the class exists. Query th
 
 Keep input polling, physics changes, pointer placement, and UI-follow updates in a deliberate phase. Do not install multiple fallback hooks after one hook has already been accepted.
 
-## 12. Required verification before claiming a spatial fix
+## 12. Build every layout from one shared rect model, not eyeballed offsets
+
+The most common way an AI-generated menu ends up with objects covering other objects is structural, not numerical: a button gets an offset picked by feel, then a label gets its own offset picked by feel, then a background gets its own offset picked by feel. Nothing connects the three choices, so nothing guarantees they don't collide, and the gaps between elements differ from one panel to the next even though they are meant to look uniform.
+
+Fix this by writing down the complete layout as one explicit list before creating a single Unity object. Every entry needs, in the same local coordinate space (sections 1–5 cover how to get that right):
+
+- `id` — a unique name.
+- `parent_id` — which object it will be parented to. Two entries are only comparable to each other directly if they share a `parent_id`; comparing across parents needs a conversion first (see the caveat in section 13).
+- `group` — what kind of thing it is: `panel`, `button`, `label`, `icon`, `decorative`. Only elements in the same interactive group usually need to avoid each other; a decorative background is expected to sit behind the buttons it hosts.
+- `local center` — `(x, y[, z])`.
+- `half-extents` — half width, half height, and, for a 3D hit volume, half depth.
+- for interactive elements, a separate `hitbox half-extents`, smaller than the visual half-extents (section 14).
+
+Derive every position from one formula, never by typing independent numbers for each slot. The grid/pitch pattern below works whether the local space is LuaBNM's meter-based `localPosition` or a Canvas RectTransform's pixel space:
+
+```lua
+local function slot_position(col, row, cols, pitch_x, pitch_y, top_y)
+  local x = (col - (cols - 1) / 2) * pitch_x
+  local y = top_y - row * pitch_y
+  return x, y
+end
+```
+
+- `pitch_x = element_width + gap`, `pitch_y = element_height + gap`.
+- Compute the panel size *from* the grid: `panel_width = cols * pitch_x + 2 * padding`, `panel_height = rows * pitch_y + 2 * padding`. Never pick a panel size first and then fit a grid inside it by eye — that is exactly how a last row ends up overflowing the panel's visible edge.
+- `top_y = panel_height / 2 - padding - element_height / 2`.
+
+Once the rect list exists, everything downstream reads from it: the overlap checker in section 13 consumes it directly, and the final Unity/Lua code that actually creates the objects should set every position and size from the same numbers, not from a second, independently-typed set of coordinates.
+
+If you need to change a gap or a button size, change the formula in one place and every position updates consistently, instead of nudging ten numbers and hoping nothing now overlaps.
+
+## 13. Verify the rect model with a Python checker before writing engine code
+
+Lua 5.1 inside LuaBNM has no layout solver, and checking geometry by reading source code is unreliable once a layout has more than a handful of elements. Before translating the rect list from section 12 into Unity/Lua calls, run it through a short, disposable Python script as a design-time pre-flight check. This script never ships with the mod — it has nothing to do with the game or with `os`/`io`, which LuaBNM strips anyway — it is a tool you, the assistant, run in your own sandbox against the abstract numbers, the same numbers that will become `localPosition` and size values a moment later.
+
+The check assumes every level between two compared elements and their shared parent contributes no rotation and no non-uniform scale, which holds for the `panel_root` → buttons local-position pattern used throughout this file, and for a RectTransform's children. If an element sits under a rotated or independently scaled sub-group, convert both elements to a common space first (`TransformPoint`, or a RectTransform's world corners) and feed those numbers to the checker instead of raw `localPosition` values.
+
+```python
+from dataclasses import dataclass
+from itertools import combinations
+
+
+@dataclass
+class Rect:
+    id: str
+    parent_id: str
+    group: str
+    cx: float
+    cy: float
+    hx: float
+    hy: float
+    hitbox_hx: float = None
+    hitbox_hy: float = None
+
+
+def axis_overlap(center_a, half_a, center_b, half_b):
+    return abs(center_a - center_b) < (half_a + half_b)
+
+
+def rects_overlap(a, b, use_hitbox=False):
+    hx_a = a.hitbox_hx if use_hitbox and a.hitbox_hx is not None else a.hx
+    hy_a = a.hitbox_hy if use_hitbox and a.hitbox_hy is not None else a.hy
+    hx_b = b.hitbox_hx if use_hitbox and b.hitbox_hx is not None else b.hx
+    hy_b = b.hitbox_hy if use_hitbox and b.hitbox_hy is not None else b.hy
+    return axis_overlap(a.cx, hx_a, b.cx, hx_b) and axis_overlap(a.cy, hy_a, b.cy, hy_b)
+
+
+def find_overlaps(rects, use_hitbox=False):
+    problems = []
+    for a, b in combinations(rects, 2):
+        if a.parent_id != b.parent_id or a.group != b.group:
+            continue
+        if rects_overlap(a, b, use_hitbox=use_hitbox):
+            problems.append((a.id, b.id))
+    return problems
+
+
+def find_hitbox_padding_violations(rects, min_margin):
+    problems = []
+    for r in rects:
+        if r.hitbox_hx is None:
+            continue
+        margin_x = r.hx - r.hitbox_hx
+        margin_y = r.hy - r.hitbox_hy
+        if margin_x < min_margin or margin_y < min_margin:
+            problems.append((r.id, margin_x, margin_y))
+    return problems
+
+
+def find_grid_gaps(rects_sorted_by_axis, axis, expected_pitch, tolerance):
+    problems = []
+    centers = [getattr(r, axis) for r in rects_sorted_by_axis]
+    for i in range(1, len(centers)):
+        gap = abs(centers[i] - centers[i - 1])
+        if abs(gap - expected_pitch) > tolerance:
+            problems.append((rects_sorted_by_axis[i - 1].id, rects_sorted_by_axis[i].id, gap))
+    return problems
+
+
+def find_overflow(parent, children):
+    problems = []
+    for c in children:
+        if c.parent_id != parent.id:
+            continue
+        if abs(c.cx - parent.cx) + c.hx > parent.hx:
+            problems.append((c.id, "x"))
+        if abs(c.cy - parent.cy) + c.hy > parent.hy:
+            problems.append((c.id, "y"))
+    return problems
+
+
+if __name__ == "__main__":
+    panel = Rect("panel", None, "panel", 0, 0, 0.14, 0.09)
+    buttons = [
+        Rect("btn_0_0", "panel", "buttons", -0.08, 0.04, 0.035, 0.025, 0.030, 0.020),
+        Rect("btn_0_1", "panel", "buttons", 0.00, 0.04, 0.035, 0.025, 0.030, 0.020),
+        Rect("btn_0_2", "panel", "buttons", 0.08, 0.04, 0.035, 0.025, 0.030, 0.020),
+        Rect("btn_1_0", "panel", "buttons", -0.08, -0.02, 0.035, 0.025, 0.030, 0.020),
+        Rect("btn_1_1", "panel", "buttons", 0.04, -0.02, 0.035, 0.025, 0.035, 0.025),
+    ]
+
+    print("overlaps (visual):", find_overlaps(buttons))
+    print("overlaps (hitbox):", find_overlaps(buttons, use_hitbox=True))
+    print("padding violations:", find_hitbox_padding_violations(buttons, min_margin=0.003))
+    print(
+        "bottom row gaps:",
+        find_grid_gaps(sorted(buttons[3:], key=lambda r: r.cx), "cx", expected_pitch=0.08, tolerance=0.0005),
+    )
+    print("overflow:", find_overflow(panel, buttons))
+```
+
+Running this reports no bounding-box collisions at all for the sample layout — proof that "no overlap" alone is not the same thing as "correct." It still flags two real problems: `btn_1_1` has zero hitbox padding (its hitbox exactly matches its visual bounds), and the bottom row's gap between `btn_1_0` and `btn_1_1` is 0.12 instead of the 0.08 pitch every other gap uses, meaning that button drifted off the shared grid in section 12 even though it doesn't visually collide with anything. Both are exactly the kind of defect that reading the Lua source will not catch, and both are the kind of thing that makes a generated panel look generated rather than designed.
+
+Treat a layout as unfinished until `find_overlaps` returns empty for both the visual and hitbox passes, `find_hitbox_padding_violations` returns empty, `find_grid_gaps` returns empty for every row and column that is supposed to share a pitch, and `find_overflow` returns empty for every parent panel. Only then translate the rect list into the Unity/Lua calls that actually build the menu.
+
+## 14. Alignment and spacing rules for a result that reads as designed, not generated
+
+A layout with zero collisions can still look sloppy. These rules are what the checker in section 13 cannot verify by itself — they are choices, not geometry facts — but they are what separates a panel that reads as deliberately designed from one that merely doesn't overlap.
+
+- Pick one base spacing unit for the whole menu (for example, `0.005` in a meter-based local space, or `4px`/`8px` in a pixel-based RectTransform) and make every gap, padding, and margin a whole multiple of it. Round every computed center and extent to that unit before it goes into section 12's rect list or into the final code — floating point drift otherwise makes neighboring elements "off by a hair" in a way that is invisible in the Inspector but reads as misaligned at a glance.
+- Keep padding around text inside a button consistent across every button in the menu, not tuned per-button to make each label fit.
+- Shrink every interactive hitbox's half-extents below its visual half-extents by at least one base unit of margin (the `min_margin` argument to `find_hitbox_padding_violations` in section 13). Two buttons whose decorative edges touch should still have a small dead zone between their hit volumes, so a pointer near the shared edge resolves to exactly one button, not a tie.
+- Give every element in the same row the same center on the cross axis (same `y` for a horizontal row, same `x` for a vertical column). Do not nudge one element a few units off that shared line to "fit" — change the grid formula in section 12 instead, so the whole row moves together.
+- Keep corner treatment, outline thickness, icon size, and button height consistent within one menu unless a difference is deliberately communicating a hierarchy (a primary action versus a secondary one, for instance). Mixing sizes without a reason reads as accidental, not intentional.
+- Favor a small, consistent palette — one or two accent colors against a neutral background — over many saturated colors or a continuous hue shift across elements. A narrower palette with clear contrast between interactive and decorative elements usually reads as more polished than a wider one.
+
+## 15. Required verification before claiming a spatial fix
 
 For every menu or world-space UI change, verify:
 
@@ -212,11 +367,14 @@ For every menu or world-space UI change, verify:
 - each button hitbox center and dimensions in menu-local space;
 - pointer world position and pointer menu-local position;
 - whether decorative objects still have Colliders;
-- whether a pointer hovering in one hitbox executes the action more than once.
+- whether a pointer hovering in one hitbox executes the action more than once;
+- that every sibling group's rects from section 12 have been run through the section 13 checker with zero flagged pairs, for both visual bounds and hitboxes;
+- that every panel's bounds actually contain every one of its children's bounds (`find_overflow` reports nothing);
+- that gaps between same-row or same-column elements are a consistent multiple of the chosen base unit (section 14).
 
-Do not claim the layout is fixed from source inspection alone. A runtime dump or in-game test must confirm the resulting world positions.
+Do not claim the layout is fixed from source inspection alone. A runtime dump or in-game test must confirm the resulting world positions, and the section 13 checker must confirm the layout math before that.
 
-## 13. Failure patterns to avoid
+## 16. Failure patterns to avoid
 
 - Assuming `localPosition` is a world position.
 - Assuming `SetParent(parent)` preserves local coordinates.
@@ -229,12 +387,20 @@ Do not claim the layout is fixed from source inspection alone. A runtime dump or
 - Recreating Canvas/Text objects every frame.
 - Assuming a method exists without checking the actual class method.
 - Testing only one hand orientation and assuming the mirrored layout is correct.
+- Placing each element by an eyeballed offset instead of deriving every position from one shared pitch/grid formula (section 12).
+- Choosing a panel size first and fitting a grid into it by eye, instead of deriving the panel size from the grid.
+- Sizing a hitbox to exactly match its visual bounds, so two adjacent buttons' hit volumes touch or tie at the shared edge.
+- Giving sibling Canvas elements different Z offsets to control draw order instead of sibling index, which breaks UI batching and can still render out of the intended order.
+- Skipping the section 13 checker and asserting a layout is collision-free from source code alone.
 
-## 14. Official Unity references
+## 17. Official Unity references
 
 - Transform.SetParent: https://docs.unity3d.com/ScriptReference/Transform.SetParent.html
 - Transform.localPosition: https://docs.unity3d.com/ScriptReference/Transform-localPosition.html
 - Transform.TransformPoint: https://docs.unity3d.com/ScriptReference/Transform.TransformPoint.html
 - Transform.TransformDirection: https://docs.unity3d.com/ScriptReference/Transform.TransformDirection.html
 - Transform.InverseTransformPoint: https://docs.unity3d.com/ScriptReference/Transform.InverseTransformPoint.html
+- Transform.SetSiblingIndex: https://docs.unity3d.com/ScriptReference/Transform.SetSiblingIndex.html
 - Canvas.renderMode: https://docs.unity3d.com/ScriptReference/Canvas-renderMode.html
+- Canvas: https://docs.unity3d.com/ScriptReference/Canvas.html
+- RectTransform: https://docs.unity3d.com/ScriptReference/RectTransform.html
