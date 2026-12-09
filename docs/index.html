@@ -947,9 +947,7 @@ R`local cameras = signal.refresh_cameras(true)
 if #cameras == 0 then
   print(json.encode(signal.camera_diagnostics()))
 end`),
-E('signal_lifecycle','Signal encoder lifecycle','signal.set_codec(name)
-signal.stop_camera() -> true
-signal.camera_status() -> table',
+E('signal_lifecycle','Signal encoder lifecycle','signal.set_codec(name)\nsignal.stop_camera() -> true\nsignal.camera_status() -> table',
 'Selects H.264 or H.265 for the next RenderTexture encoder start. {{stop_camera}} stops the active encoder. {{camera_status}} reports the encoder state, selected codec, input mode, submitted and dropped frames, and the last error. These calls should run on the Unity main thread.',
 R`signal.set_codec("h265")
 local status = signal.camera_status()
