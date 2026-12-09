@@ -23,7 +23,10 @@ PUBLIC int DobbyDestroy(void *address) {
   if (entry) {
     uint8_t *buffer = entry->origin_insns;
     uint32_t buffer_size = entry->origin_insn_size;
-    DobbyCodePatch(address, buffer, buffer_size);
+    if (buffer_size == 0 || buffer_size > sizeof(entry->origin_insns) ||
+        DobbyCodePatch(address, buffer, buffer_size) != kMemoryOperationSuccess) {
+      return RT_FAILED;
+    }
     Interceptor::SharedInstance()->remove((addr_t)address);
     return RT_SUCCESS;
   }

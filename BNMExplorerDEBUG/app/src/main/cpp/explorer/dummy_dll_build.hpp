@@ -153,8 +153,13 @@ namespace dummy_dll_build {
                 return true;
             }
             case IL2CPP_TYPE_FNPTR:
+                out.push_back(0x1b);
+                out.push_back(0x00);
+                compress_u(out, 0);
+                out.push_back(0x01);
+                return true;
             default:
-                out.push_back(0x18); 
+                out.push_back(0x1C);
                 return true;
         }
     }

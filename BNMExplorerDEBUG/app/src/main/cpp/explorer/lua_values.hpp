@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
@@ -50,8 +51,10 @@ enum class value_kind {
     unsupported
 };
 
+static constexpr size_t max_value_slot_bytes = 1024;
+
 struct value_slot {
-    alignas(16) uint8_t bytes[16];
+    alignas(16) uint8_t bytes[max_value_slot_bytes];
 };
 
 struct vec_value {
@@ -69,12 +72,34 @@ static const char* vec_keys_rgba[4] = {"r", "g", "b", "a"};
 
 static void push_object(lua_State* L, Il2CppObject* obj);
 static uintptr_t ref_address_at(lua_State* L, int idx, bool& is_ref);
+static uintptr_t lua_check_address(lua_State* L, int idx);
 static bool address_plausible(uintptr_t p);
 static bool is_readable_bytes(const void* ptr, size_t size);
+static bool safe_copy_bytes(const void* ptr, void* output, size_t size);
 static bool safe_copy_cstring(const char* value, char* output, size_t capacity);
 
 static int absolute_index(lua_State* L, int idx) {
     return (idx < 0 && idx > LUA_REGISTRYINDEX) ? lua_gettop(L) + idx + 1 : idx;
+}
+
+static uintptr_t lua_check_address(lua_State* L, int idx) {
+    if (lua_type(L, idx) == LUA_TSTRING) {
+        size_t text_size = 0;
+        const char* text = luaL_checklstring(L, idx, &text_size);
+        if (!text || text_size == 0 || text[0] == '-') luaL_argerror(L, idx, "non-negative address string expected");
+        int base = text_size > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
+        errno = 0;
+        char* end = nullptr;
+        unsigned long long parsed = strtoull(text, &end, base);
+        if (errno == ERANGE || end != text + text_size || parsed > static_cast<unsigned long long>(UINTPTR_MAX))
+            luaL_argerror(L, idx, "address string is outside the pointer range or malformed");
+        return static_cast<uintptr_t>(parsed);
+    }
+    lua_Number value = luaL_checknumber(L, idx);
+    if (!std::isfinite(value) || value < 0 || std::floor(value) != value || value > 9007199254740991.0 ||
+        static_cast<long double>(value) > static_cast<long double>(UINTPTR_MAX))
+        luaL_argerror(L, idx, "numeric address must be an exact non-negative integer no larger than 2^53 - 1; use a hexadecimal string for larger addresses");
+    return static_cast<uintptr_t>(value);
 }
 
 static std::string type_full_name(const Il2CppType* t) {
@@ -136,18 +161,89 @@ static value_kind kind_from_type(const Il2CppType* t) {
         auto it = cache.find(t);
         if (it != cache.end()) return it->second;
     }
-    value_kind k = kind_from_name(type_full_name(t));
+    if (t->type == IL2CPP_TYPE_BYREF) {
+        const Il2CppType* element_type = t->data.type;
+        return element_type && address_plausible((uintptr_t)element_type) && is_readable_bytes(element_type, sizeof(Il2CppType))
+            ? kind_from_type(element_type) : value_kind::unsupported;
+    }
+    value_kind k = value_kind::unknown;
+    switch (t->type) {
+        case IL2CPP_TYPE_VOID: k = value_kind::nothing; break;
+        case IL2CPP_TYPE_BOOLEAN: k = value_kind::boolean; break;
+        case IL2CPP_TYPE_CHAR:
+        case IL2CPP_TYPE_U2: k = value_kind::uint16; break;
+        case IL2CPP_TYPE_I1: k = value_kind::int8; break;
+        case IL2CPP_TYPE_U1: k = value_kind::uint8; break;
+        case IL2CPP_TYPE_I2: k = value_kind::int16; break;
+        case IL2CPP_TYPE_I4: k = value_kind::int32; break;
+        case IL2CPP_TYPE_U4: k = value_kind::uint32; break;
+        case IL2CPP_TYPE_I8: k = value_kind::int64; break;
+        case IL2CPP_TYPE_U8: k = value_kind::uint64; break;
+        case IL2CPP_TYPE_R4: k = value_kind::float32; break;
+        case IL2CPP_TYPE_R8: k = value_kind::float64; break;
+        case IL2CPP_TYPE_STRING: k = value_kind::string; break;
+        case IL2CPP_TYPE_PTR:
+        case IL2CPP_TYPE_FNPTR:
+        case IL2CPP_TYPE_I:
+        case IL2CPP_TYPE_U: k = value_kind::uint64; break;
+        case IL2CPP_TYPE_ARRAY:
+        case IL2CPP_TYPE_SZARRAY:
+        case IL2CPP_TYPE_CLASS:
+        case IL2CPP_TYPE_OBJECT: k = value_kind::object; break;
+        case IL2CPP_TYPE_TYPEDBYREF:
+        case IL2CPP_TYPE_VAR:
+        case IL2CPP_TYPE_MVAR:
+        case IL2CPP_TYPE_INTERNAL: k = value_kind::unsupported; break;
+        default: k = kind_from_name(type_full_name(t)); break;
+    }
     if (k == value_kind::unknown) {
         Class c(t);
         Il2CppClass* kl = c.IsValid() ? c.GetClass() : nullptr;
         auto& m = BNM::Internal::il2cppMethods;
         if (kl && m.il2cpp_class_is_enum && m.il2cpp_class_is_enum(kl)) k = value_kind::enumeration;
         else if (kl && m.il2cpp_class_is_valuetype && m.il2cpp_class_is_valuetype(kl)) k = value_kind::unsupported;
-        else k = value_kind::object;
+        else if (kl) k = value_kind::object;
+        else k = value_kind::unsupported;
     }
-    if (t->byref && k != value_kind::nothing) k = value_kind::unsupported;
     std::lock_guard<std::mutex> lk(cache_mtx);
     return cache.emplace(t, k).first->second;
+}
+
+static value_kind enum_underlying_kind(Il2CppClass* class_info) {
+    if (!class_info || !address_plausible((uintptr_t)class_info) || !is_readable_bytes(class_info, sizeof(Il2CppClass))) return value_kind::unsupported;
+    uint16_t field_count = 0;
+    FieldInfo* fields = nullptr;
+    if (!safe_copy_bytes(&class_info->field_count, &field_count, sizeof(field_count)) || field_count > 256 ||
+        !safe_copy_bytes(&class_info->fields, &fields, sizeof(fields)) || (field_count && (!fields || !is_readable_bytes(fields, (size_t)field_count * sizeof(FieldInfo))))) return value_kind::unsupported;
+    for (uint16_t i = 0; i < field_count; ++i) {
+        FieldInfo field{};
+        if (!safe_copy_bytes(fields + i, &field, sizeof(field)) || !field.type || !address_plausible((uintptr_t)field.type) ||
+            !is_readable_bytes(field.type, sizeof(Il2CppType))) continue;
+        char field_name[32];
+        if (!safe_copy_cstring(field.name, field_name, sizeof(field_name)) || strcmp(field_name, "value__") != 0) continue;
+        value_kind underlying = kind_from_type(field.type);
+        switch (underlying) {
+            case value_kind::int8:
+            case value_kind::uint8:
+            case value_kind::int16:
+            case value_kind::uint16:
+            case value_kind::int32:
+            case value_kind::uint32:
+            case value_kind::int64:
+            case value_kind::uint64:
+                return underlying;
+            default:
+                return value_kind::unsupported;
+        }
+    }
+    return value_kind::unsupported;
+}
+
+static value_kind enum_underlying_kind(const Il2CppType* type) {
+    if (!type || !address_plausible((uintptr_t)type) || !is_readable_bytes(type, sizeof(Il2CppType))) return value_kind::unsupported;
+    Class enum_class(type);
+    Il2CppClass* class_info = enum_class.IsValid() ? enum_class.GetClass() : nullptr;
+    return enum_underlying_kind(class_info);
 }
 
 static size_t kind_size(value_kind k) {
@@ -197,6 +293,10 @@ static bool kind_is_vector(value_kind k) {
 
 static bool address_plausible(uintptr_t p) {
     return p >= 0x10000 && (p & 0x00FFFFFFFFFFFFFFULL) < 0x0001000000000000ULL;
+}
+
+static inline bool is_valid_pointer(const void* ptr) {
+    return address_plausible(reinterpret_cast<uintptr_t>(ptr));
 }
 
 struct value_pipe_holder {
@@ -256,6 +356,87 @@ static bool safe_copy_bytes(const void* ptr, void* output, size_t size) {
             return false;
         }
         total += (size_t)count;
+    }
+    return true;
+}
+
+static bool is_writable_bytes(const void* ptr, size_t size) {
+    if (size == 0) return true;
+    if (!ptr || size > 65536) return false;
+    uintptr_t cursor = reinterpret_cast<uintptr_t>(ptr);
+    if (!address_plausible(cursor) || cursor > UINTPTR_MAX - size) return false;
+    uintptr_t end = cursor + size;
+    FILE* maps = fopen("/proc/self/maps", "r");
+    if (!maps) return false;
+    char line[512];
+    bool valid = true;
+    while (cursor < end) {
+        bool found = false;
+        rewind(maps);
+        while (fgets(line, sizeof(line), maps)) {
+            unsigned long long map_start = 0;
+            unsigned long long map_end = 0;
+            char permissions[5] = {};
+            if (sscanf(line, "%llx-%llx %4s", &map_start, &map_end, permissions) != 3) continue;
+            uintptr_t region_start = static_cast<uintptr_t>(map_start);
+            uintptr_t region_end = static_cast<uintptr_t>(map_end);
+            if (cursor < region_start || cursor >= region_end) continue;
+            if (permissions[1] != 'w') {
+                valid = false;
+                break;
+            }
+            cursor = std::min(end, region_end);
+            found = true;
+            break;
+        }
+        if (!valid || !found) {
+            valid = false;
+            break;
+        }
+    }
+    fclose(maps);
+    return valid;
+}
+
+static bool safe_write_bytes(void* ptr, const void* source, size_t size) {
+    if (size == 0) return true;
+    if (!ptr || !source || size > 65536 || !is_writable_bytes(ptr, size)) return false;
+    uintptr_t base = reinterpret_cast<uintptr_t>(ptr);
+    if (base > UINTPTR_MAX - size) return false;
+    static thread_local value_pipe_holder holder;
+    if (holder.failed) return false;
+    if (holder.fds[0] < 0 && pipe2(holder.fds, O_CLOEXEC | O_NONBLOCK) != 0) {
+        holder.failed = true;
+        return false;
+    }
+    const auto* input = static_cast<const uint8_t*>(source);
+    auto* output = static_cast<uint8_t*>(ptr);
+    size_t offset = 0;
+    while (offset < size) {
+        size_t chunk = std::min<size_t>(256, size - offset);
+        ssize_t written;
+        do {
+            written = write(holder.fds[1], input + offset, chunk);
+        } while (written < 0 && errno == EINTR);
+        if (written != static_cast<ssize_t>(chunk)) return false;
+        ssize_t copied;
+        do {
+            copied = read(holder.fds[0], output + offset, chunk);
+        } while (copied < 0 && errno == EINTR);
+        if (copied != static_cast<ssize_t>(chunk)) {
+            uint8_t sink[256];
+            size_t remaining = copied > 0 ? chunk - static_cast<size_t>(copied) : chunk;
+            while (remaining > 0) {
+                ssize_t drained;
+                do {
+                    drained = read(holder.fds[0], sink, remaining < sizeof(sink) ? remaining : sizeof(sink));
+                } while (drained < 0 && errno == EINTR);
+                if (drained <= 0) break;
+                remaining -= static_cast<size_t>(drained);
+            }
+            return false;
+        }
+        offset += chunk;
     }
     return true;
 }
@@ -365,7 +546,7 @@ static bool safe_managed_string_to_utf8(const BNM::Structures::Mono::String* val
     return true;
 }
 
-static const size_t max_struct_bytes = 1024;
+static constexpr size_t max_struct_bytes = max_value_slot_bytes;
 
 static size_t struct_data_size(const Il2CppType* t) {
     if (!t || !address_plausible((uintptr_t)t) || !is_readable_bytes(t, sizeof(Il2CppType)) || !bnm_type_is_value_type(t)) return 0;
@@ -388,7 +569,7 @@ enum class arg_shape {
 
 static arg_shape arg_shape_of(const Il2CppType* t) {
     if (!t || !address_plausible((uintptr_t)t) || !is_readable_bytes(t, sizeof(Il2CppType))) return arg_shape::normal;
-    if (t->byref) return arg_shape::byref;
+    if (t->byref || t->type == IL2CPP_TYPE_BYREF) return arg_shape::byref;
     value_kind k = kind_from_type(t);
     if ((k == value_kind::unsupported || k == value_kind::unknown) && bnm_type_is_value_type(t)) return arg_shape::inplace;
     return arg_shape::normal;
@@ -692,6 +873,28 @@ static void* slot_source(value_kind k, void* arg, value_slot& slot) {
     return arg;
 }
 
+static void lua_push_int64_exact(lua_State* L, int64_t value) {
+    constexpr int64_t max_exact = 9007199254740991LL;
+    if (value >= -max_exact && value <= max_exact) {
+        lua_pushnumber(L, static_cast<lua_Number>(value));
+        return;
+    }
+    char buffer[32];
+    snprintf(buffer, sizeof(buffer), "%lld", static_cast<long long>(value));
+    lua_pushstring(L, buffer);
+}
+
+static void lua_push_uint64_exact(lua_State* L, uint64_t value) {
+    constexpr uint64_t max_exact = 9007199254740991ULL;
+    if (value <= max_exact) {
+        lua_pushnumber(L, static_cast<lua_Number>(value));
+        return;
+    }
+    char buffer[32];
+    snprintf(buffer, sizeof(buffer), "%llu", static_cast<unsigned long long>(value));
+    lua_pushstring(L, buffer);
+}
+
 static void push_from_memory(lua_State* L, value_kind k, const void* mem) {
     switch (k) {
         case value_kind::boolean: lua_pushboolean(L, *(const uint8_t*)mem != 0); break;
@@ -702,8 +905,8 @@ static void push_from_memory(lua_State* L, value_kind k, const void* mem) {
         case value_kind::int32:
         case value_kind::enumeration: lua_pushnumber(L, *(const int32_t*)mem); break;
         case value_kind::uint32: lua_pushnumber(L, *(const uint32_t*)mem); break;
-        case value_kind::int64: lua_pushnumber(L, (double)*(const int64_t*)mem); break;
-        case value_kind::uint64: lua_pushnumber(L, (double)*(const uint64_t*)mem); break;
+        case value_kind::int64: lua_push_int64_exact(L, *(const int64_t*)mem); break;
+        case value_kind::uint64: lua_push_uint64_exact(L, *(const uint64_t*)mem); break;
         case value_kind::float32: lua_pushnumber(L, *(const float*)mem); break;
         case value_kind::float64: lua_pushnumber(L, *(const double*)mem); break;
         case value_kind::string: {

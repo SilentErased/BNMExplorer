@@ -104,6 +104,7 @@ typedef struct global_State {
 struct lua_State {
   CommonHeader;
   lu_byte status;
+  lu_byte timeout;
   StkId top;  /* first free slot in the stack */
   StkId base;  /* base of current function */
   global_State *l_G;

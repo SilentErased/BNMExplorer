@@ -52,6 +52,7 @@ static void* test_udata(lua_State* L, int idx, const char* mt) {
 
 static bool class_metadata_readable(const Il2CppClass* klass);
 static bool unity_object_alive(Il2CppObject* obj);
+static bool mt_on_main_thread();
 
 static void push_ref(lua_State* L, Il2CppClass* klass, Il2CppObject* obj) {
     if (obj && !unity_object_alive(obj)) {
@@ -63,7 +64,13 @@ static void push_ref(lua_State* L, Il2CppClass* klass, Il2CppObject* obj) {
         return;
     }
     auto* r = (lua_ref*)lua_newuserdata(L, sizeof(lua_ref));
-    r->klass = obj ? obj->klass : klass;
+    Il2CppClass* object_class = klass;
+    if (obj && !safe_copy_bytes(obj, &object_class, sizeof(object_class))) {
+        lua_pop(L, 1);
+        lua_pushnil(L);
+        return;
+    }
+    r->klass = object_class;
     r->inst = (uintptr_t)obj;
     r->handle = new_handle(obj);
     luaL_getmetatable(L, mt_ref);
@@ -75,8 +82,8 @@ static void push_object(lua_State* L, Il2CppObject* obj) {
         lua_pushnil(L);
         return;
     }
-    Il2CppClass* klass = obj->klass;
-    if (!address_plausible((uintptr_t)klass) || !is_readable_bytes(klass, 128)) {
+    Il2CppClass* klass = nullptr;
+    if (!safe_copy_bytes(obj, &klass, sizeof(klass)) || !address_plausible((uintptr_t)klass) || !is_readable_bytes(klass, 128)) {
         lua_pushnil(L);
         return;
     }
@@ -94,7 +101,7 @@ static void push_method(lua_State* L, MethodInfo* info, Il2CppObject* inst) {
 
 static uintptr_t ref_address_at(lua_State* L, int idx, bool& is_ref) {
     is_ref = false;
-    if (lua_type(L, idx) == LUA_TNUMBER) return (uintptr_t)lua_tonumber(L, idx);
+    if (lua_type(L, idx) == LUA_TNUMBER || lua_type(L, idx) == LUA_TSTRING) return lua_check_address(L, idx);
     auto* r = (lua_ref*)test_udata(L, idx, mt_ref);
     if (r) {
         is_ref = true;
@@ -104,17 +111,75 @@ static uintptr_t ref_address_at(lua_State* L, int idx, bool& is_ref) {
     return 0;
 }
 
+static size_t lua_type_storage_size(const Il2CppType* type) {
+    if (!type || !address_plausible((uintptr_t)type) || !is_readable_bytes(type, sizeof(Il2CppType))) return 0;
+    if (type->type == IL2CPP_TYPE_BYREF) return lua_type_storage_size(type->data.type);
+    value_kind kind = kind_from_type(type);
+    if (kind == value_kind::enumeration) kind = enum_underlying_kind(type);
+    if ((kind == value_kind::unsupported || kind == value_kind::unknown) && bnm_type_is_value_type(type)) return struct_data_size(type);
+    if (kind == value_kind::string || kind == value_kind::object) return sizeof(void*);
+    return kind_size(kind);
+}
+
+static bool lua_struct_table_read(lua_State* L, int idx, const Il2CppType* type, void* output, size_t expected_size) {
+    if (!lua_istable(L, idx) || !type || expected_size == 0 || expected_size > max_value_slot_bytes) return false;
+    idx = absolute_index(L, idx);
+    std::string expected_name = type_full_name(type);
+    lua_pushstring(L, "type");
+    lua_rawget(L, idx);
+    size_t name_size = 0;
+    const char* name = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &name_size) : nullptr;
+    bool name_matches = name && name_size == expected_name.size() && memcmp(name, expected_name.data(), name_size) == 0;
+    lua_pop(L, 1);
+    if (!name_matches) return false;
+    lua_pushstring(L, "size");
+    lua_rawget(L, idx);
+    bool size_matches = lua_type(L, -1) == LUA_TNUMBER && lua_tonumber(L, -1) == static_cast<lua_Number>(expected_size);
+    lua_pop(L, 1);
+    if (!size_matches) return false;
+    lua_pushstring(L, "data");
+    lua_rawget(L, idx);
+    size_t data_size = 0;
+    const char* data = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &data_size) : nullptr;
+    bool data_matches = data && data_size == expected_size;
+    if (data_matches && output) memcpy(output, data, expected_size);
+    lua_pop(L, 1);
+    return data_matches;
+}
+
 static void* lua_to_arg_shaped(lua_State* L, int idx, const Il2CppType* t, value_slot& slot) {
     memset(slot.bytes, 0, sizeof(slot.bytes));
     arg_shape shape = arg_shape_of(t);
     if (shape == arg_shape::byref) {
-        uintptr_t addr = 0;
-        if (!lua_isnil(L, idx) && !lua_isnone(L, idx)) {
-            bool is_ref = false;
-            addr = ref_address_at(L, idx, is_ref);
+        const Il2CppType* value_type = t;
+        if (t->type == IL2CPP_TYPE_BYREF) value_type = t->data.type;
+        size_t value_size = lua_type_storage_size(value_type);
+        if (value_size == 0 || value_size > sizeof(slot.bytes)) luaL_error(L, "argument %d: unsupported byref storage size", idx);
+        if (lua_isnil(L, idx) || lua_isnone(L, idx)) luaL_error(L, "argument %d: byref parameter requires a writable address or reference", idx);
+        if (auto* reference = (lua_ref*)test_udata(L, idx, mt_ref)) {
+            if (!reference->inst || !address_plausible(reference->inst) || !class_metadata_readable(reference->klass))
+                luaL_error(L, "argument %d: byref reference is invalid", idx);
+            if (bnm_type_is_value_type(value_type)) {
+                Class expected_type(value_type);
+                Il2CppClass* expected_class = expected_type.IsValid() ? expected_type.GetClass() : nullptr;
+                size_t boxed_size = static_cast<size_t>(reference->klass->instance_size);
+                if (!expected_class || reference->klass != expected_class || boxed_size < sizeof(Il2CppObject) ||
+                    value_size > boxed_size - sizeof(Il2CppObject))
+                    luaL_error(L, "argument %d: byref boxed value type does not match the parameter", idx);
+                uint8_t* payload = (uint8_t*)reference->inst + sizeof(Il2CppObject);
+                if (!is_readable_bytes(payload, value_size) || !is_writable_bytes(payload, value_size))
+                    luaL_error(L, "argument %d: byref boxed value storage is inaccessible", idx);
+                return payload;
+            }
+            uintptr_t instance = reference->inst;
+            memcpy(slot.bytes, &instance, sizeof(instance));
+            return slot.bytes;
         }
-        memcpy(slot.bytes, &addr, sizeof(addr));
-        return slot.bytes;
+        bool is_ref = false;
+        uintptr_t address = ref_address_at(L, idx, is_ref);
+        if (!address || !is_writable_bytes((const void*)address, value_size) || !is_readable_bytes((const void*)address, value_size))
+            luaL_error(L, "argument %d: byref address is not readable and writable", idx);
+        return (void*)address;
     }
     if (shape == arg_shape::inplace) {
         size_t n = struct_data_size(t);
@@ -122,8 +187,16 @@ static void* lua_to_arg_shaped(lua_State* L, int idx, const Il2CppType* t, value
         if (lua_isnil(L, idx) || lua_isnone(L, idx)) return slot.bytes;
         uintptr_t addr = 0;
         const uint8_t* src = nullptr;
+        if (lua_istable(L, idx)) {
+            if (!lua_struct_table_read(L, idx, t, slot.bytes, n))
+                luaL_error(L, "argument %d: struct table type, size or data does not match the parameter", idx);
+            return slot.bytes;
+        }
         if (auto* r = (lua_ref*)test_udata(L, idx, mt_ref)) {
-            if (!r->inst || !address_plausible(r->inst)) luaL_error(L, "argument %d: invalid struct instance", idx);
+            Class expected_class(t);
+            Il2CppClass* expected = expected_class.IsValid() ? expected_class.GetClass() : nullptr;
+            if (!r->inst || !address_plausible(r->inst) || !expected || r->klass != expected)
+                luaL_error(L, "argument %d: boxed struct type does not match the parameter", idx);
             src = (const uint8_t*)r->inst + sizeof(Il2CppObject);
         } else {
             bool is_ref = false;
@@ -135,7 +208,9 @@ static void* lua_to_arg_shaped(lua_State* L, int idx, const Il2CppType* t, value
         memcpy(slot.bytes, src, n);
         return slot.bytes;
     }
-    return lua_to_arg(L, idx, kind_from_type(t), slot);
+    value_kind argument_kind = kind_from_type(t);
+    if (argument_kind == value_kind::enumeration) argument_kind = enum_underlying_kind(t);
+    return lua_to_arg(L, idx, argument_kind, slot);
 }
 
 static Il2CppObject* box_struct_value(Il2CppClass* klass, const void* data) {
@@ -273,20 +348,22 @@ static int unity_cached_ptr_offset() {
 
 static bool unity_object_alive(Il2CppObject* o) {
     if (!o || !address_plausible((uintptr_t)o) || !is_readable_bytes(o, sizeof(Il2CppObject))) return false;
-    Il2CppClass* klass = o->klass;
-    if (!class_metadata_readable(klass)) return false;
+    Il2CppClass* klass = nullptr;
+    if (!safe_copy_bytes(o, &klass, sizeof(klass)) || !class_metadata_readable(klass)) return false;
     if (!is_unity_object_class(klass)) return true;
     int off = unity_cached_ptr_offset();
     if (off < 0) return false;
-    size_t object_size = klass->instance_size > 0 ? (size_t)klass->instance_size : 0;
-    size_t offset = (size_t)off;
+    uint32_t instance_size = 0;
+    if (!safe_copy_bytes(&klass->instance_size, &instance_size, sizeof(instance_size))) return false;
+    size_t object_size = instance_size > 0 ? static_cast<size_t>(instance_size) : 0;
+    size_t offset = static_cast<size_t>(off);
     if (object_size < sizeof(Il2CppObject) || offset > object_size || sizeof(void*) > object_size - offset) return false;
     uintptr_t base = (uintptr_t)o;
     if (base > UINTPTR_MAX - offset) return false;
     const void* cached_ptr = (const void*)(base + offset);
     if (!is_readable_bytes(cached_ptr, sizeof(void*))) return false;
     void* cached = nullptr;
-    memcpy(&cached, cached_ptr, sizeof(cached));
+    if (!safe_copy_bytes(cached_ptr, &cached, sizeof(cached))) return false;
     return cached != nullptr;
 }
 
@@ -326,10 +403,10 @@ static const std::vector<MethodInfo*>& find_candidates(Il2CppClass* klass, const
 }
 
 static std::string sig_normalize_token(std::string token) {
-    static const char* aliases[][2] = {
-        {"int", "int32"}, {"uint", "uint32"}, {"long", "int64"}, {"ulong", "uint64"}, {"short", "int16"},
-        {"ushort", "uint16"}, {"uint8", "byte"}, {"int8", "sbyte"}, {"float", "single"}, {"bool", "boolean"}
-    };
+    size_t first = token.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    size_t last = token.find_last_not_of(" \t\r\n");
+    token = token.substr(first, last - first + 1);
     std::string suffix;
     size_t cut = token.find_first_of("[&*");
     if (cut != std::string::npos) {
@@ -341,34 +418,69 @@ static std::string sig_normalize_token(std::string token) {
     for (auto& c : token) c = (char)tolower((unsigned char)c);
     size_t tick = token.find('`');
     if (tick != std::string::npos) token.resize(tick);
-    for (auto& a : aliases)
-        if (token == a[0]) return std::string(a[1]) + suffix;
+    static const char* aliases[][2] = {
+        {"int", "int32"}, {"uint", "uint32"}, {"long", "int64"}, {"ulong", "uint64"}, {"short", "int16"},
+        {"ushort", "uint16"}, {"uint8", "byte"}, {"int8", "sbyte"}, {"float", "single"}, {"bool", "boolean"}
+    };
+    for (auto& alias : aliases)
+        if (token == alias[0]) return std::string(alias[1]) + suffix;
     return token + suffix;
 }
 
 static std::string sig_normalize(const std::string& text) {
-    std::string out;
-    std::string token;
+    size_t first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return {};
+    size_t last = text.find_last_not_of(" \t\r\n");
+    std::string value = text.substr(first, last - first + 1);
+    size_t open = value.find('<');
+    if (open == std::string::npos) return sig_normalize_token(value);
+
     int depth = 0;
-    auto flush = [&]() {
-        if (!token.empty() && depth == 0) out += sig_normalize_token(token);
-        token.clear();
-    };
-    for (char c : text) {
-        if (c == '<') { flush(); depth++; continue; }
-        if (c == '>') { flush(); if (depth > 0) depth--; continue; }
-        if (depth > 0 || c == ' ' || c == '(' || c == ')') { flush(); continue; }
-        token += c;
+    size_t close = std::string::npos;
+    for (size_t i = open; i < value.size(); ++i) {
+        if (value[i] == '<') ++depth;
+        else if (value[i] == '>' && --depth == 0) {
+            close = i;
+            break;
+        }
     }
-    flush();
-    return out;
+    if (close == std::string::npos) return sig_normalize_token(value);
+
+    std::string generic_args = value.substr(open + 1, close - open - 1);
+    std::string normalized_args;
+    std::string current;
+    depth = 0;
+    for (char c : generic_args) {
+        if (c == '<') ++depth;
+        else if (c == '>' && depth > 0) --depth;
+        if (c == ',' && depth == 0) {
+            if (!normalized_args.empty()) normalized_args += ',';
+            normalized_args += sig_normalize(current);
+            current.clear();
+        } else {
+            current += c;
+        }
+    }
+    if (!current.empty() || !normalized_args.empty()) {
+        if (!normalized_args.empty()) normalized_args += ',';
+        normalized_args += sig_normalize(current);
+    }
+
+    std::string base = sig_normalize_token(value.substr(0, open));
+    std::string suffix = value.substr(close + 1);
+    return base + '<' + normalized_args + '>' + sig_normalize_token(suffix);
 }
 
 static std::vector<std::string> sig_split(const std::string& text) {
     std::vector<std::string> out;
+    size_t first = text.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos) return out;
+    size_t last_pos = text.find_last_not_of(" \t\r\n");
+    std::string signature = text.substr(first, last_pos - first + 1);
+    if (signature.size() >= 2 && signature.front() == '(' && signature.back() == ')') signature = signature.substr(1, signature.size() - 2);
     std::string current;
     int depth = 0;
-    for (char c : text) {
+    for (char c : signature) {
         if (c == '<') depth++;
         else if (c == '>' && depth > 0) depth--;
         if (c == ',' && depth == 0) {
@@ -378,8 +490,8 @@ static std::vector<std::string> sig_split(const std::string& text) {
             current += c;
         }
     }
-    std::string last = sig_normalize(current);
-    if (!last.empty() || !out.empty()) out.push_back(last);
+    std::string last_type = sig_normalize(current);
+    if (!last_type.empty() || !out.empty()) out.push_back(last_type);
     return out;
 }
 
@@ -402,31 +514,31 @@ static std::string method_signature_text(const MethodInfo* mi) {
 static bool lua_matches_struct(lua_State* L, int idx, const Il2CppType* t, bool strict) {
     int ty = lua_type(L, idx);
     if (ty == LUA_TNIL) return !strict;
+    size_t struct_size = struct_data_size(t);
+    if (ty == LUA_TTABLE) return struct_size != 0 && lua_struct_table_read(L, idx, t, nullptr, struct_size);
     auto* r = (lua_ref*)test_udata(L, idx, mt_ref);
-    if (!r) return !strict && ty == LUA_TNUMBER;
+    if (!r) return !strict && (ty == LUA_TNUMBER || ty == LUA_TSTRING);
     if (!strict) return true;
     Class c(t);
     return c.IsValid() && r->klass == c.GetClass();
 }
 
 static MethodInfo* choose_overload(lua_State* L, const std::vector<MethodInfo*>& candidates, int first, int argc) {
-    for (int allow_generic = 0; allow_generic < 2; allow_generic++) {
-        for (int pass = 0; pass < 2; pass++) {
-            for (auto* mi : candidates) {
-                if (mi->is_generic && !allow_generic) continue;
-                bool ok = true;
-                for (int i = 0; i < argc && ok; i++) {
-                    const Il2CppType* pt = bnm_method_parameter_type(mi, static_cast<uint32_t>(i));
-                    if (arg_shape_of(pt) == arg_shape::inplace) ok = lua_matches_struct(L, first + i, pt, pass == 0);
-                    else ok = lua_matches_kind(L, first + i, kind_from_type(pt), pass == 0);
-                }
-                if (ok) return mi;
+    for (int pass = 0; pass < 2; pass++) {
+        for (auto* mi : candidates) {
+            if (mi->is_generic && !mi->is_inflated) continue;
+            bool ok = true;
+            for (int i = 0; i < argc && ok; i++) {
+                const Il2CppType* pt = bnm_method_parameter_type(mi, static_cast<uint32_t>(i));
+                if (arg_shape_of(pt) == arg_shape::inplace) ok = lua_matches_struct(L, first + i, pt, pass == 0);
+                else ok = lua_matches_kind(L, first + i, kind_from_type(pt), pass == 0);
             }
+            if (ok) return mi;
         }
     }
     for (auto* mi : candidates)
-        if (!mi->is_generic) return mi;
-    return candidates.empty() ? nullptr : candidates.front();
+        if ((!mi->is_generic || mi->is_inflated) && mi->methodPointer) return mi;
+    return nullptr;
 }
 
 static member_info find_member(Il2CppClass* klass, const char* name) {
@@ -527,11 +639,29 @@ static void format_exception(Il2CppException* exc, char* out, size_t n) {
     }
 }
 
+static bool invoke_requires_unity_main_thread(MethodInfo* method) {
+    Il2CppClass* owner = bnm_method_class(method);
+    if (!class_metadata_readable(owner)) return true;
+    if (is_unity_object_class(owner)) return true;
+    char namespace_name[128] = {};
+    if (!safe_copy_cstring(owner->namespaze, namespace_name, sizeof(namespace_name))) return true;
+    return strcmp(namespace_name, "UnityEngine") == 0 || strncmp(namespace_name, "UnityEngine.", 12) == 0;
+}
+
+static bool invoke_main_thread_allowed(MethodInfo* method, char* error_out, size_t error_size) {
+    if (!invoke_requires_unity_main_thread(method) || mt_on_main_thread()) return true;
+    if (error_out && error_size)
+        snprintf(error_out, error_size, "UnityEngine methods must be invoked on the Unity main thread");
+    return false;
+}
+
 static int invoke_method_info(lua_State* L, MethodInfo* mi, Il2CppObject* inst, int first, int argc) {
     if (!method_metadata_readable(mi) || !mi->methodPointer || !address_plausible((uintptr_t)mi->methodPointer))
         return luaL_error(L, "method metadata or compiled pointer is invalid");
-    if (mi->is_generic)
-        return luaL_error(L, "generic method '%s' cannot be invoked: it is an open definition, pick a non-generic overload with get_method(name, \"type1,type2\")", mi->name);
+    if (mi->is_generic && !mi->is_inflated)
+        return luaL_error(L, "generic method '%s' is still an open definition; use get_generic_method(...):make_generic(type1, type2, ...)", mi->name);
+    if (!invoke_main_thread_allowed(mi, nullptr, 0))
+        return luaL_error(L, "UnityEngine method '%s' requires the Unity main thread", mi->name);
     bool is_static = (mi->flags & 0x10) != 0;
     bool is_constructor = safe_cstring_equals(mi->name, ".ctor");
     if (!is_static && !inst) return luaL_error(L, "method '%s' needs an object instance", mi->name);
@@ -577,6 +707,7 @@ static int invoke_method_info(lua_State* L, MethodInfo* mi, Il2CppObject* inst, 
         push_object(L, (Il2CppObject*)ret);
         return 1;
     }
+    if (rk == value_kind::enumeration) rk = enum_underlying_kind(mi->return_type);
     push_return(L, rk, ret);
     return 1;
 }
@@ -587,6 +718,7 @@ static void* invoke_raw(MethodInfo* mi, void* inst, void** args, char* error_out
         if (error_out && error_size) snprintf(error_out, error_size, "method metadata or il2cpp_runtime_invoke is unavailable");
         return nullptr;
     }
+    if (!invoke_main_thread_allowed(mi, error_out, error_size)) return nullptr;
     bool is_static = (mi->flags & 0x10) != 0;
     if (!is_static && (!inst || !unity_object_alive((Il2CppObject*)inst))) {
         if (error_out && error_size) snprintf(error_out, error_size, "instance method requires a valid object");
@@ -632,12 +764,14 @@ static size_t field_storage_size(FieldInfo* fi, value_kind kind) {
     if (!field_metadata_readable(fi)) return 0;
     if (fi->type->byref) return sizeof(void*);
     if (kind == value_kind::unsupported || kind == value_kind::unknown) return struct_data_size(fi->type);
+    if (kind == value_kind::enumeration) kind = enum_underlying_kind(fi->type);
     return kind_size(kind);
 }
 
 static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
     if (!field_metadata_readable(fi)) return luaL_error(L, "field metadata is invalid");
     value_kind k = kind_from_type(fi->type);
+    if (k == value_kind::enumeration) k = enum_underlying_kind(fi->type);
     if (k == value_kind::nothing)
         return luaL_error(L, "field '%s' has an unsupported type", fi->name);
     bool is_static = (fi->type->attrs & 0x10) != 0;
@@ -659,7 +793,9 @@ static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
                 check_instance_readable(L, r, fi, field_size);
                 src = (const uint8_t*)r->inst + fi->offset;
             }
-            lua_pushnumber(L, (double)(uintptr_t)*(const void**)src);
+            char address_text[32];
+            snprintf(address_text, sizeof(address_text), "0x%llX", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(*(const void**)src)));
+            lua_pushstring(L, address_text);
             return 1;
         }
         if (!bnm_type_is_value_type(fi->type))
@@ -701,6 +837,7 @@ static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
 static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_idx) {
     if (!field_metadata_readable(fi)) return luaL_error(L, "field metadata is invalid");
     value_kind k = kind_from_type(fi->type);
+    if (k == value_kind::enumeration) k = enum_underlying_kind(fi->type);
     if (k == value_kind::nothing)
         return luaL_error(L, "field '%s' has an unsupported type", fi->name);
     bool is_static = (fi->type->attrs & 0x10) != 0;
@@ -732,8 +869,25 @@ static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_
         if (lua_isnil(L, value_idx)) return luaL_error(L, "field '%s': boxed struct expected", fi->name);
         uintptr_t addr = 0;
         const uint8_t* src = nullptr;
-        if (auto* b = (lua_ref*)test_udata(L, value_idx, mt_ref)) {
-            if (!b->inst || !address_plausible(b->inst)) return luaL_error(L, "field '%s': invalid boxed struct", fi->name);
+        value_slot table_slot;
+        if (lua_istable(L, value_idx)) {
+            if (!lua_struct_table_read(L, value_idx, fi->type, table_slot.bytes, n))
+                return luaL_error(L, "field '%s': struct table type, size or data does not match the field", fi->name);
+            src = table_slot.bytes;
+        } else if (auto* b = (lua_ref*)test_udata(L, value_idx, mt_ref)) {
+            Il2CppClass* expected_class = nullptr;
+            try {
+                Class expected_type(fi->type);
+                expected_class = expected_type.IsValid() ? expected_type.GetClass() : nullptr;
+            } catch (...) {
+            }
+            if (!b->inst || !address_plausible(b->inst) || !expected_class || b->klass != expected_class ||
+                !class_metadata_readable(b->klass))
+                return luaL_error(L, "field '%s': boxed struct type does not match the field", fi->name);
+            size_t boxed_size = static_cast<size_t>(b->klass->instance_size);
+            if (boxed_size < sizeof(Il2CppObject) || n > boxed_size - sizeof(Il2CppObject) ||
+                !is_readable_bytes((const void*)b->inst, boxed_size))
+                return luaL_error(L, "field '%s': boxed struct storage is invalid", fi->name);
             src = (const uint8_t*)b->inst + sizeof(Il2CppObject);
         } else {
             bool is_ref = false;
@@ -851,6 +1005,26 @@ static int l_ref_get_method(lua_State* L) {
     }
     push_method(L, mi, (Il2CppObject*)r->inst);
     return 1;
+}
+
+static int l_ref_get_generic_method(lua_State* L) {
+    int off = 0;
+    lua_ref* r = closure_self(L, off);
+    const char* name = luaL_checkstring(L, off + 1);
+    int argc = lua_gettop(L) >= off + 2 ? (int)luaL_checkinteger(L, off + 2) : -1;
+    if (!r->klass) return luaL_error(L, "invalid class");
+    const auto& candidates = find_candidates(r->klass, name, argc);
+    for (auto* candidate : candidates) {
+        if (candidate->is_generic && !candidate->is_inflated && method_metadata_readable(candidate)) {
+            push_method(L, candidate, (Il2CppObject*)r->inst);
+            return 1;
+        }
+    }
+    std::string available;
+    for (auto* candidate : find_candidates(r->klass, name, -1))
+        if (candidate->is_generic && !candidate->is_inflated)
+            available += "\n  " + method_signature_text(candidate);
+    return luaL_error(L, "open generic method '%s' not found for %d parameters; available:%s", name, argc, available.c_str());
 }
 
 static int l_ref_get_field(lua_State* L) {
@@ -1067,6 +1241,7 @@ static int l_ref_index(lua_State* L) {
     static const sugar_entry sugar[] = {
             {"is_valid", l_ref_is_valid},
             {"get_method", l_ref_get_method},
+            {"get_generic_method", l_ref_get_generic_method},
             {"get_field", l_ref_get_field},
             {"set_field", l_ref_set_field},
             {"new", l_ref_new},
@@ -1197,6 +1372,35 @@ static int l_method_get_return_type(lua_State* L) {
     return 1;
 }
 
+static int l_method_make_generic(lua_State* L) {
+    int off = 0;
+    lua_method* method = method_closure_self(L, off);
+    if (!method_metadata_readable(method->info) || !method->info->is_generic || method->info->is_inflated)
+        return luaL_error(L, "make_generic requires an open generic method definition");
+    int type_count = lua_gettop(L) - off;
+    if (type_count <= 0 || type_count > 32)
+        return luaL_error(L, "make_generic expects between 1 and 32 generic type arguments");
+    std::vector<CompileTimeClass> generic_types;
+    generic_types.reserve((size_t)type_count);
+    for (int i = 0; i < type_count; i++) {
+        Il2CppClass* type_class = class_from_arg(L, off + 1 + i);
+        if (!class_metadata_readable(type_class))
+            return luaL_error(L, "generic type argument %d is not a valid class name or class reference", i + 1);
+        Class target_class(type_class);
+        if (!target_class.GetMonoType())
+            return luaL_error(L, "generic type argument %d has no managed System.Type", i + 1);
+        generic_types.push_back(target_class.GetCompileTimeClass());
+    }
+    MethodBase generic_definition(method->info);
+    MethodBase closed_method = generic_definition.GetGeneric(generic_types);
+    auto* closed_info = closed_method.GetInfo();
+    if (!closed_method.IsValid() || !method_metadata_readable(closed_info) || !closed_info->methodPointer ||
+        (closed_info->is_generic && !closed_info->is_inflated))
+        return luaL_error(L, "IL2CPP could not construct the requested generic method; check generic argument count and constraints");
+    push_method(L, closed_info, (Il2CppObject*)method->inst);
+    return 1;
+}
+
 static int l_method_set_instance(lua_State* L) {
     int off = 0;
     lua_method* m = method_closure_self(L, off);
@@ -1221,6 +1425,7 @@ static int l_method_index(lua_State* L) {
             {"get_name", l_method_get_name},
             {"get_param_count", l_method_get_param_count},
             {"get_return_type", l_method_get_return_type},
+            {"make_generic", l_method_make_generic},
             {"set_instance", l_method_set_instance}
     };
     for (const auto& s : sugar) {

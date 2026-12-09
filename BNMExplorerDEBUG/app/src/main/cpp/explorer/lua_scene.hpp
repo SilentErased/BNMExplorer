@@ -59,8 +59,24 @@ static Array<Il2CppObject*>* find_objects_array(Il2CppClass* klass, char* err, s
     return nullptr;
 }
 
+struct lua_scene_gc_handle_guard {
+    Il2CppGCHandle handle{};
+
+    ~lua_scene_gc_handle_guard() {
+        free_handle(handle);
+    }
+};
+
+struct lua_scene_cache_objects {
+    std::vector<Il2CppGCHandle> handles;
+
+    ~lua_scene_cache_objects() {
+        for (Il2CppGCHandle handle : handles) free_handle(handle);
+    }
+};
+
 struct lua_scene_cache_entry {
-    std::shared_ptr<const std::vector<Il2CppObject*>> objects;
+    std::shared_ptr<const lua_scene_cache_objects> objects;
     std::chrono::steady_clock::time_point updated;
 };
 
@@ -69,7 +85,7 @@ static std::unordered_map<Il2CppClass*, lua_scene_cache_entry> g_lua_scene_cache
 static constexpr size_t g_lua_scene_cache_limit = 64;
 static constexpr std::chrono::milliseconds g_lua_scene_cache_ttl{2000};
 
-static bool lua_scene_cache_read(Il2CppClass* klass, std::shared_ptr<const std::vector<Il2CppObject*>>& objects) {
+static bool lua_scene_cache_read(Il2CppClass* klass, std::shared_ptr<const lua_scene_cache_objects>& objects) {
     std::lock_guard<std::mutex> lock(g_lua_scene_cache_mutex);
     auto it = g_lua_scene_cache.find(klass);
     if (it == g_lua_scene_cache.end()) return false;
@@ -81,8 +97,16 @@ static bool lua_scene_cache_read(Il2CppClass* klass, std::shared_ptr<const std::
     return static_cast<bool>(objects);
 }
 
-static std::shared_ptr<const std::vector<Il2CppObject*>> lua_scene_cache_write(Il2CppClass* klass, std::vector<Il2CppObject*>&& objects) {
-    auto stored = std::make_shared<const std::vector<Il2CppObject*>>(std::move(objects));
+static std::shared_ptr<const lua_scene_cache_objects> lua_scene_cache_write(Il2CppClass* klass, const std::vector<Il2CppObject*>& objects) {
+    if (objects.size() > 65536) return nullptr;
+    auto stored = std::make_shared<lua_scene_cache_objects>();
+    stored->handles.reserve(objects.size());
+    for (Il2CppObject* object : objects) {
+        if (!object) continue;
+        Il2CppGCHandle handle = new_handle(object);
+        if (!handle) return nullptr;
+        stored->handles.push_back(handle);
+    }
     std::lock_guard<std::mutex> lock(g_lua_scene_cache_mutex);
     if (g_lua_scene_cache.size() >= g_lua_scene_cache_limit && g_lua_scene_cache.find(klass) == g_lua_scene_cache.end()) {
         auto oldest = g_lua_scene_cache.begin();
@@ -107,16 +131,20 @@ static int l_scene_invalidate_cache(lua_State* L) {
 }
 
 static int push_objects_of_class(lua_State* L, Il2CppClass* klass) {
-    std::shared_ptr<const std::vector<Il2CppObject*>> objects;
+    std::shared_ptr<const lua_scene_cache_objects> objects;
     if (!lua_scene_cache_read(klass, objects)) {
         std::vector<Il2CppObject*> fresh_objects;
+        lua_scene_gc_handle_guard array_root;
         char err[256];
         auto* arr = find_objects_array(klass, err, sizeof(err));
         if (err[0] != '\0') return luaL_error(L, "%s", err);
         if (arr) {
+            array_root.handle = new_handle(reinterpret_cast<Il2CppObject*>(arr));
+            if (!array_root.handle) return luaL_error(L, "FindObjects array could not be rooted with an IL2CPP GC handle");
             if (!is_readable_bytes(arr, sizeof(Array<Il2CppObject*>)))
                 return luaL_error(L, "FindObjects returned an unreadable array");
-            size_t capacity = (size_t)arr->capacity;
+            size_t capacity = static_cast<size_t>(arr->capacity);
+            if (capacity > 65536) return luaL_error(L, "FindObjects result exceeds the 65536 object cache limit");
             fresh_objects.reserve(capacity);
             constexpr size_t chunk_items = 256;
             for (size_t offset = 0; offset < capacity; offset += chunk_items) {
@@ -129,13 +157,17 @@ static int push_objects_of_class(lua_State* L, Il2CppClass* klass) {
                 }
             }
         }
-        objects = lua_scene_cache_write(klass, std::move(fresh_objects));
+        objects = lua_scene_cache_write(klass, fresh_objects);
+        if (!objects) return luaL_error(L, "FindObjects results could not be rooted with IL2CPP GC handles");
     }
+    auto& il2cpp_methods = BNM::Internal::il2cppMethods;
+    if (!il2cpp_methods.il2cpp_gchandle_get_target) return luaL_error(L, "IL2CPP GC handle target API is unavailable");
     lua_newtable(L);
     int n = 0;
-    for (Il2CppObject* obj : *objects) {
-        if (!obj) continue;
-        push_object(L, obj);
+    for (Il2CppGCHandle handle : objects->handles) {
+        Il2CppObject* object = il2cpp_methods.il2cpp_gchandle_get_target(handle);
+        if (!object) continue;
+        push_object(L, object);
         if (!lua_isnil(L, -1)) lua_rawseti(L, -2, ++n);
         else lua_pop(L, 1);
     }

@@ -338,6 +338,7 @@ namespace BNM::UnityEngine {
                 if (method2.IsValid()) return method2(monoType, true);
             }
             static auto method1 = BNM::Defaults::Get<Object>().ToClass().GetMethod(BNM_OBFUSCATE("FindObjectsOfType"), 1).cast<Structures::Mono::Array<Object *> *>();
+            if (!method1.IsValid()) return nullptr;
             return method1(monoType);
         }
 

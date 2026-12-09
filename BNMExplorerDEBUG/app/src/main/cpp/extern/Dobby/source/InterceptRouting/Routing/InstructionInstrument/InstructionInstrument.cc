@@ -36,9 +36,16 @@ PUBLIC int DobbyInstrument(void *address, dobby_instrument_callback_t pre_handle
   auto routing = new InstructionInstrumentRouting(entry, pre_handler, nullptr);
   routing->Prepare();
   routing->DispatchRouting();
-  routing->Commit();
+  if (!entry->relocated_addr || !entry->relocated_size || !entry->origin_insn_size ||
+      entry->origin_insn_size > sizeof(entry->origin_insns)) {
+    ERROR_LOG("[DobbyInstrument] instruction relocation failed for %p", address);
+    return RS_FAILED;
+  }
+  if (!routing->Commit()) {
+    ERROR_LOG("[DobbyInstrument] code patch failed for %p", address);
+    return RS_FAILED;
+  }
 
   Interceptor::SharedInstance()->add(entry);
-
   return RS_SUCCESS;
 }

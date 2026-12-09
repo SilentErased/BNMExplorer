@@ -179,7 +179,7 @@ namespace BNM::Structures::Unity {
 
         rot.x = -1.f * asinf(std::clamp(2.0f * singularity_test, -1.0f, 1.0f));
 
-        if (abs(singularity_test) < 0.499999f) {
+        if (std::abs(singularity_test) < 0.499999f) {
             float xx = q.x * q.x, yy = q.y * q.y, yw = q.y * q.w, zz = q.z * q.z, ww = q.w * q.w;
             rot.y = atan2f(2.0f * (q.x * q.z + yw), zz - xx - yy + ww);
             rot.z = atan2f(2.0f * (xy + zw), yy - zz - xx + ww);

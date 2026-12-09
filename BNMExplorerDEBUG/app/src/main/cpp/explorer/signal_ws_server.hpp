@@ -3,7 +3,6 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <poll.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -182,19 +181,15 @@ inline bool handshake(int fd) {
     return send_all(fd, reply.data(), reply.size());
 }
 
-inline bool service_incoming(int fd, std::string& rx, bool allow_control, const std::function<void(const std::string&)>& handler) {
+inline bool service_incoming(int fd, std::mutex& send_mutex, std::string& rx, bool allow_control, const std::function<void(const std::string&)>& handler) {
     char buffer[4096];
-    for (;;) {
-        ssize_t n = recv(fd, buffer, sizeof(buffer), MSG_DONTWAIT);
-        if (n == 0) return false;
-        if (n < 0) {
-            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-            if (errno == EINTR) continue;
-            return false;
-        }
-        rx.append(buffer, (size_t)n);
-        if (rx.size() > 65536) return false;
-    }
+    ssize_t received;
+    do {
+        received = recv(fd, buffer, sizeof(buffer), 0);
+    } while (received < 0 && errno == EINTR);
+    if (received <= 0) return false;
+    rx.append(buffer, (size_t)received);
+    if (rx.size() > 65536) return false;
     while (rx.size() >= 2) {
         uint8_t first = (uint8_t)rx[0];
         uint8_t second = (uint8_t)rx[1];
@@ -226,6 +221,7 @@ inline bool service_incoming(int fd, std::string& rx, bool allow_control, const 
         if (opcode == 8) return false;
         if (opcode == 9) {
             std::string pong = build_frame(10, payload.data(), payload.size());
+            std::lock_guard<std::mutex> lock(send_mutex);
             if (!send_all(fd, pong.data(), pong.size())) return false;
             continue;
         }
@@ -253,32 +249,40 @@ inline void serve_client(int fd) noexcept {
             std::lock_guard<std::mutex> lock(input_handler_mutex);
             handler = input_handler;
         }
-        std::string rx;
-        uint64_t last_id = 0;
-        std::vector<uint8_t> payload;
-        for (;;) {
-            pollfd descriptor{};
-            descriptor.fd = fd;
-            descriptor.events = POLLIN;
-            int ready = poll(&descriptor, 1, 8);
-            if (ready < 0 && errno != EINTR) break;
-            if (ready > 0) {
-                if (descriptor.revents & (POLLERR | POLLHUP | POLLNVAL)) break;
-                if ((descriptor.revents & POLLIN) && !service_incoming(fd, rx, is_controller, handler)) break;
-            }
-            bool have_frame = false;
+        timeval blocking{0, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &blocking, sizeof(blocking));
+        std::mutex send_mutex;
+        std::atomic<bool> closed{false};
+        try {
+            std::thread sender([&]() noexcept {
+                uint64_t last_id = 0;
+                std::vector<uint8_t> payload;
+                while (!closed.load()) {
+                    {
+                        std::unique_lock<std::mutex> lock(signal_frames::mtx);
+                        signal_frames::cv.wait(lock, [&]() { return closed.load() || (!signal_frames::data.empty() && signal_frames::id > last_id); });
+                        if (closed.load()) break;
+                        payload = signal_frames::data;
+                        last_id = signal_frames::id;
+                    }
+                    std::string frame = build_frame(2, reinterpret_cast<const char*>(payload.data()), payload.size());
+                    std::lock_guard<std::mutex> lock(send_mutex);
+                    if (!send_all(fd, frame.data(), frame.size())) {
+                        shutdown(fd, SHUT_RDWR);
+                        break;
+                    }
+                }
+            });
+            std::string rx;
+            while (service_incoming(fd, send_mutex, rx, is_controller, handler)) {}
             {
                 std::lock_guard<std::mutex> lock(signal_frames::mtx);
-                if (!signal_frames::data.empty() && signal_frames::id > last_id) {
-                    payload = signal_frames::data;
-                    last_id = signal_frames::id;
-                    have_frame = true;
-                }
+                closed.store(true);
             }
-            if (have_frame) {
-                std::string frame = build_frame(2, reinterpret_cast<const char*>(payload.data()), payload.size());
-                if (!send_all(fd, frame.data(), frame.size())) break;
-            }
+            signal_frames::cv.notify_all();
+            shutdown(fd, SHUT_RDWR);
+            sender.join();
+        } catch (...) {
         }
     }
     if (is_controller) {

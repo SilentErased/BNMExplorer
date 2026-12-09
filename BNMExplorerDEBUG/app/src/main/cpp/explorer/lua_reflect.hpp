@@ -42,8 +42,11 @@ namespace BNM_APP_NAMESPACE {
             else lua_reflect_push_hit(L, hit);
             lua_rawseti(L, -2, ++row);
         }
-        lua_pushboolean(L, result.truncated);
-        return 2;
+        lua_pushboolean(L, result.truncated || result.has_more);
+        if (result.has_more) lua_pushinteger(L, (lua_Integer)result.next_cursor);
+        else lua_pushnil(L);
+        lua_pushinteger(L, (lua_Integer)result.scanned);
+        return 4;
     }
 
     static int lua_reflect_find(lua_State* L, int kinds) {
@@ -52,6 +55,8 @@ namespace BNM_APP_NAMESPACE {
         query.path = luaL_optstring(L, 2, "");
         query.kinds = kinds;
         query.limit = (size_t)std::max<lua_Integer>(1, std::min<lua_Integer>(5000, luaL_optinteger(L, 3, 200)));
+        query.cursor = (size_t)std::max<lua_Integer>(0, luaL_optinteger(L, 4, 0));
+        query.scan_limit = (size_t)std::max<lua_Integer>(1, std::min<lua_Integer>(4096, luaL_optinteger(L, 5, 64)));
         return lua_reflect_push_hits(L, reflect_search(query));
     }
 
@@ -82,6 +87,8 @@ namespace BNM_APP_NAMESPACE {
         query.path = luaL_optstring(L, 1, "");
         query.kinds = reflect_class;
         query.limit = (size_t)std::max<lua_Integer>(1, std::min<lua_Integer>(20000, luaL_optinteger(L, 2, 2000)));
+        query.cursor = (size_t)std::max<lua_Integer>(0, luaL_optinteger(L, 3, 0));
+        query.scan_limit = (size_t)std::max<lua_Integer>(1, std::min<lua_Integer>(4096, luaL_optinteger(L, 4, 64)));
         return lua_reflect_push_hits(L, reflect_search(query));
     }
 

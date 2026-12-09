@@ -2919,7 +2919,7 @@ async function signal_status_refresh(){
 }
 
 async function signal_configure_decoder(codec,width,height){
-  if(!('VideoDecoder' in window)||!('EncodedVideoChunk' in window))throw new Error('This browser does not support WebCodecs H.264 decoding');
+  if(!('VideoDecoder' in window)||!('EncodedVideoChunk' in window))throw new Error('This browser does not support WebCodecs decoding');
   if(signal_decoder&&signal_decoder_codec===codec)return;
   if(signal_decoder){try{signal_decoder.close();}catch(e){}}
   const config={codec,codedWidth:width,codedHeight:height,hardwareAcceleration:'prefer-hardware',optimizeForLatency:true,latencyMode:'realtime'};
@@ -2993,7 +2993,7 @@ async function signal_video_loop(){
       if(!response.ok||!response.body)throw new Error('Signal stream connection failed: HTTP '+response.status);
       reader=response.body.getReader();
       let buffer=new Uint8Array(0);
-      signal_update_status('Connected · receiving H.264 stream');
+      signal_update_status('Connected · receiving video stream');
       while(signal_active){
         const result=await reader.read();
         if(result.done)break;
@@ -3141,7 +3141,7 @@ async function signal_jpeg_loop(){
 }
 
 async function signal_copy_lua_example(){
-  const code='local cameras = signal.cameras()\nfor i, camera in ipairs(cameras) do\n  print(i, camera.id, camera.name, camera.enabled, camera.active, camera.depth)\nend\n\nif cameras[1] then\n  signal.select_camera(cameras[1].id)\n  signal.start_camera(960, 540, 30)\nend';
+  const code='local camera = find_class("UnityEngine.Camera").main\nif camera and is_valid(camera) then\n  signal.select_camera(camera)\n  signal.start_camera(960, 540, 30)\nelse\n  local cameras = signal.cameras()\n  if cameras[1] then\n    signal.select_camera(cameras[1].id)\n    signal.start_camera(960, 540, 30)\n  end\nend';
   try{await navigator.clipboard.writeText(code);signal_update_status('Lua camera example copied');}
   catch(e){signal_update_status('Clipboard unavailable · use the Signal Lua API in docs');}
 }

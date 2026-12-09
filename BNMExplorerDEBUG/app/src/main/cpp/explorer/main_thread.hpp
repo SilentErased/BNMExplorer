@@ -27,7 +27,8 @@ struct mt_task {
 
 struct il2cpp_thread_scope {
     bool attached;
-    il2cpp_thread_scope() : attached(BNM::AttachIl2Cpp()) {
+    il2cpp_thread_scope() : attached(false) {
+        if (!BNM::CurrentIl2CppThread()) attached = BNM::AttachIl2Cpp();
         if (!BNM::CurrentIl2CppThread()) {
             if (attached) {
                 try { BNM::DetachIl2Cpp(); } catch (...) {}
@@ -50,12 +51,55 @@ static std::deque<mt_task> g_mt_tasks;
 static std::atomic<int> g_mt_pending{0};
 static std::atomic<int> g_mt_tid{0};
 static std::atomic<bool> g_mt_ready{false};
+static std::atomic<void*> g_mt_addresses[4] = {};
+static thread_local unsigned int g_mt_pump_depth = 0;
 static std::atomic<bool> g_mt_failed{false};
 static std::atomic<int64_t> g_mt_last_bg{0};
 static std::mutex g_mt_install_mtx;
 static std::atomic<int64_t> g_mt_last_install_try{0};
 static std::string g_mt_error;
 static std::string g_mt_hooked_name;
+static std::mutex g_native_hook_registry_mutex;
+static std::vector<void*> g_native_hook_targets;
+
+static bool native_hook_target_reserve(void* address) {
+    if (!address) return false;
+    std::lock_guard<std::mutex> lock(g_native_hook_registry_mutex);
+    for (void* target : g_native_hook_targets)
+        if (target == address) return false;
+    g_native_hook_targets.push_back(address);
+    return true;
+}
+
+static bool native_hook_target_registered(void* address) {
+    if (!address) return false;
+    std::lock_guard<std::mutex> lock(g_native_hook_registry_mutex);
+    for (void* target : g_native_hook_targets)
+        if (target == address) return true;
+    return false;
+}
+
+static void native_hook_target_release(void* address) {
+    if (!address) return;
+    std::lock_guard<std::mutex> lock(g_native_hook_registry_mutex);
+    for (auto it = g_native_hook_targets.begin(); it != g_native_hook_targets.end(); ++it) {
+        if (*it == address) {
+            g_native_hook_targets.erase(it);
+            return;
+        }
+    }
+}
+
+static void mt_capture_main_thread() noexcept {
+    int current_thread_id = (int)syscall(SYS_gettid);
+    int expected_thread_id = 0;
+    g_mt_tid.compare_exchange_strong(expected_thread_id, current_thread_id, std::memory_order_acq_rel);
+}
+
+struct mt_pump_scope {
+    mt_pump_scope() noexcept { ++g_mt_pump_depth; }
+    ~mt_pump_scope() noexcept { if (g_mt_pump_depth) --g_mt_pump_depth; }
+};
 
 static int64_t mt_now_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -65,12 +109,13 @@ static void mt_run_slice() noexcept {
     static thread_local bool busy = false;
     if (busy) return;
     busy = true;
+    mt_pump_scope pump_scope;
     struct busy_reset {
         bool& value;
         ~busy_reset() { value = false; }
     } reset{busy};
     try {
-        g_mt_tid.store((int)syscall(SYS_gettid));
+        mt_capture_main_thread();
         int64_t now = mt_now_ms();
         bool bg_allowed = now - g_mt_last_bg.load() >= 10;
         auto start = std::chrono::steady_clock::now();
@@ -139,7 +184,7 @@ static mt_fn mt_original_pointer() noexcept {
 
 template <int N>
 static void* mt_hook(void* a0, void* a1) noexcept {
-    g_mt_tid.store((int)syscall(SYS_gettid), std::memory_order_release);
+    mt_capture_main_thread();
     void* result = nullptr;
     try {
         mt_fn original = mt_original_pointer<N>();
@@ -188,6 +233,7 @@ static bool mt_install() {
         };
         int slot = 0;
         for (auto& c : cands) {
+            while (slot < mt_hook_slots && g_mt_addresses[slot].load(std::memory_order_acquire)) ++slot;
             if (slot >= mt_hook_slots) break;
             try {
                 Class k(c.ns, c.cls);
@@ -195,16 +241,27 @@ static bool mt_install() {
                 for (auto& m : k.GetMethods(false)) {
                     auto* mi = m.GetInfo();
                     if (!mt_hook_method_valid(mi, c.method, c.params)) continue;
+                    void* target = (void*)mi->methodPointer;
+                    bool duplicate_target = false;
+                    for (int i = 0; i < mt_hook_slots; ++i) {
+                        if (g_mt_addresses[i].load(std::memory_order_acquire) == target) {
+                            duplicate_target = true;
+                            break;
+                        }
+                    }
+                    if (duplicate_target || !native_hook_target_reserve(target)) break;
                     mt_fn original = nullptr;
                     g_mt_installing[slot].store(true, std::memory_order_release);
-                    int status = DobbyHook((void*)mi->methodPointer, (dobby_dummy_func_t)g_mt_fns[slot], (dobby_dummy_func_t*)&original);
+                    int status = DobbyHook(target, (dobby_dummy_func_t)g_mt_fns[slot], (dobby_dummy_func_t*)&original);
                     if (status == RT_SUCCESS && original) {
+                        g_mt_addresses[slot].store(target, std::memory_order_release);
                         g_mt_orig[slot].store(original, std::memory_order_release);
                         g_mt_installing[slot].store(false, std::memory_order_release);
                         g_mt_hooked_name += std::string(c.cls) + "." + c.method + " ";
                         slot++;
                     } else {
-                        if (status == RT_SUCCESS) DobbyDestroy((void*)mi->methodPointer);
+                        if (status == RT_SUCCESS) DobbyDestroy(target);
+                        native_hook_target_release(target);
                         g_mt_installing[slot].store(false, std::memory_order_release);
                     }
                     break;
@@ -217,6 +274,7 @@ static bool mt_install() {
             g_mt_error = "no main thread hook point found; retrying after 1.5 seconds";
             return false;
         }
+        g_mt_error.clear();
         g_mt_failed.store(false);
         g_mt_ready.store(true);
         return true;
@@ -235,12 +293,19 @@ static std::string mt_last_error() {
 }
 
 static bool mt_on_main_thread() {
-    int t = g_mt_tid.load();
-    return t != 0 && t == (int)syscall(SYS_gettid);
+    int thread_id = g_mt_tid.load(std::memory_order_acquire);
+    return thread_id != 0 && thread_id == (int)syscall(SYS_gettid);
 }
 
 static bool mt_pumping() {
-    return g_mt_ready.load() && g_mt_tid.load() != 0;
+    return g_mt_pump_depth != 0 && mt_on_main_thread();
+}
+
+static bool mt_owns_hook_target(void* address) {
+    if (!address) return false;
+    for (auto& target : g_mt_addresses)
+        if (target.load(std::memory_order_acquire) == address) return true;
+    return false;
 }
 
 static bool mt_post(std::function<bool()> fn, bool urgent) {
@@ -258,6 +323,8 @@ struct mt_string_job {
     std::mutex m;
     std::condition_variable cv;
     bool done = false;
+    bool started = false;
+    bool cancelled = false;
     std::string result;
     std::string error;
 };
@@ -281,6 +348,11 @@ static bool mt_call_string(std::function<std::string()> fn, std::string& out, in
     }
     auto job = std::make_shared<mt_string_job>();
     if (!mt_post([job, fn]() -> bool {
+        {
+            std::lock_guard<std::mutex> lk(job->m);
+            if (job->cancelled) return true;
+            job->started = true;
+        }
         std::string result;
         std::string error;
         try {
@@ -304,7 +376,12 @@ static bool mt_call_string(std::function<std::string()> fn, std::string& out, in
     }
     std::unique_lock<std::mutex> lk(job->m);
     if (!job->cv.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return job->done; })) {
-        out = "main-thread operation timed out";
+        if (!job->started) {
+            job->cancelled = true;
+            out = "main-thread operation timed out and was cancelled";
+        } else {
+            out = "main-thread operation timed out after execution started";
+        }
         return false;
     }
     if (!job->error.empty()) {

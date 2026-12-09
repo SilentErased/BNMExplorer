@@ -34,6 +34,7 @@
 #include <array>
 #include <cstdio>
 #include <cstdint>
+#include <cmath>
 #include <utility>
 #include <sys/syscall.h>
 #include <sys/uio.h>
@@ -139,13 +140,6 @@ namespace BNM_APP_NAMESPACE {
 
     static void attach_thread() {
         BNM::AttachIl2Cpp();
-    }
-
-    static inline bool is_valid_pointer(const void* ptr) {
-        uintptr_t p = (uintptr_t)ptr;
-        if (p < 0x10000) return false;
-        if (sizeof(void*) == 8) return (p & 0x00FFFFFFFFFFFFFFULL) < 0x0001000000000000ULL;
-        return true;
     }
 
     static int g_probe_fds[2] = {-1, -1};
@@ -475,35 +469,76 @@ namespace BNM_APP_NAMESPACE {
     static bool is_unity_object_instance(Il2CppObject* obj);
 
     static bool is_object_alive(Il2CppObject* obj) {
-        if (!obj || !is_valid_pointer(obj) || !is_readable(obj, 0x18)) return false;
-        if (!is_valid_pointer(obj->klass) || !is_readable(obj->klass, 0x40)) return false;
-        if (is_unity_object_instance(obj)) {
-            return *reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(obj) + 0x10) != nullptr;
+        if (!obj || !is_valid_pointer(obj)) return false;
+        Il2CppObject object_snapshot{};
+        if (!safe_copy_bytes(obj, &object_snapshot, sizeof(object_snapshot))) return false;
+        Il2CppClass* klass = object_snapshot.klass;
+        if (!klass || !is_valid_pointer(klass)) return false;
+        Il2CppClass class_snapshot{};
+        if (!safe_copy_bytes(klass, &class_snapshot, sizeof(class_snapshot))) return false;
+        char class_name[256] = {};
+        if (!safe_copy_cstring(class_snapshot.name, class_name, sizeof(class_name)) || class_name[0] == '\0') return false;
+        bool unity_object = false;
+        Il2CppClass* current = klass;
+        for (size_t depth = 0; current && depth < 64; ++depth) {
+            if (!is_valid_pointer(current)) return false;
+            Il2CppClass current_snapshot{};
+            if (!safe_copy_bytes(current, &current_snapshot, sizeof(current_snapshot))) return false;
+            char current_name[256] = {};
+            char current_namespace[256] = {};
+            if (!safe_copy_cstring(current_snapshot.name, current_name, sizeof(current_name))) return false;
+            if (current_snapshot.namespaze && !safe_copy_cstring(current_snapshot.namespaze, current_namespace, sizeof(current_namespace))) return false;
+            if (strcmp(current_name, "Object") == 0 && strcmp(current_namespace, "UnityEngine") == 0) {
+                unity_object = true;
+                break;
+            }
+            current = current_snapshot.parent;
         }
-        return obj->klass->name && is_valid_pointer(obj->klass->name);
+        if (!unity_object) return true;
+        const int cached_ptr_offset = unity_cached_ptr_offset();
+        const size_t instance_size = class_snapshot.instance_size > 0 ? static_cast<size_t>(class_snapshot.instance_size) : 0;
+        if (cached_ptr_offset < static_cast<int>(sizeof(Il2CppObject)) || instance_size <= static_cast<size_t>(cached_ptr_offset) ||
+            sizeof(void*) > instance_size - static_cast<size_t>(cached_ptr_offset)) return false;
+        const uintptr_t base = reinterpret_cast<uintptr_t>(obj);
+        if (base > UINTPTR_MAX - static_cast<size_t>(cached_ptr_offset)) return false;
+        void* cached_ptr = nullptr;
+        if (!safe_copy_bytes(reinterpret_cast<const void*>(base + static_cast<size_t>(cached_ptr_offset)), &cached_ptr, sizeof(cached_ptr))) return false;
+        return cached_ptr != nullptr;
     }
 
     static bool is_unity_object_instance(Il2CppObject* obj) {
-        if (!obj || !is_valid_pointer(obj) || !is_valid_pointer(obj->klass)) return false;
-        try {
-            for (auto* k = obj->klass; k && is_valid_pointer(k); k = k->parent) {
-                if (k->name && is_valid_pointer(k->name) && strcmp(k->name, "Object") == 0 &&
-                    k->namespaze && is_valid_pointer(k->namespaze) && strcmp(k->namespaze, "UnityEngine") == 0) {
-                    return true;
-                }
-            }
-        } catch(...) {}
+        if (!obj || !is_valid_pointer(obj)) return false;
+        Il2CppObject object_snapshot{};
+        if (!safe_copy_bytes(obj, &object_snapshot, sizeof(object_snapshot))) return false;
+        Il2CppClass* current = object_snapshot.klass;
+        for (size_t depth = 0; current && depth < 64; ++depth) {
+            if (!is_valid_pointer(current)) return false;
+            Il2CppClass snapshot{};
+            if (!safe_copy_bytes(current, &snapshot, sizeof(snapshot))) return false;
+            char class_name[256] = {};
+            char namespace_name[256] = {};
+            if (!safe_copy_cstring(snapshot.name, class_name, sizeof(class_name))) return false;
+            if (snapshot.namespaze && !safe_copy_cstring(snapshot.namespaze, namespace_name, sizeof(namespace_name))) return false;
+            if (strcmp(class_name, "Object") == 0 && strcmp(namespace_name, "UnityEngine") == 0) return true;
+            current = snapshot.parent;
+        }
         return false;
     }
 
     static bool il2cpp_class_has_base(Il2CppClass* klass, const char* namespaze, const char* name) {
         if (!klass || !is_valid_pointer(klass) || !namespaze || !name) return false;
-        try {
-            for (auto* cur = klass; cur && is_valid_pointer(cur); cur = cur->parent) {
-                if (!cur->name || !is_valid_pointer(cur->name) || !cur->namespaze || !is_valid_pointer(cur->namespaze)) continue;
-                if (strcmp(cur->name, name) == 0 && strcmp(cur->namespaze, namespaze) == 0) return true;
-            }
-        } catch(...) {}
+        Il2CppClass* current = klass;
+        for (size_t depth = 0; current && depth < 64; ++depth) {
+            if (!is_valid_pointer(current)) return false;
+            Il2CppClass snapshot{};
+            if (!safe_copy_bytes(current, &snapshot, sizeof(snapshot))) return false;
+            char current_name[256] = {};
+            char current_namespace[256] = {};
+            if (!safe_copy_cstring(snapshot.name, current_name, sizeof(current_name))) return false;
+            if (snapshot.namespaze && !safe_copy_cstring(snapshot.namespaze, current_namespace, sizeof(current_namespace))) return false;
+            if (strcmp(current_name, name) == 0 && strcmp(current_namespace, namespaze) == 0) return true;
+            current = snapshot.parent;
+        }
         return false;
     }
 
@@ -664,11 +699,7 @@ namespace BNM_APP_NAMESPACE {
 
 
     static bool is_valid_object(Il2CppObject* o) {
-        if (!o || !is_readable(o, sizeof(Il2CppObject))) return false;
-        Il2CppClass* k = o->klass;
-        if (!k || !is_readable(k, 128)) return false;
-        if (!is_valid_pointer(k->name) || !is_readable(k->name, 1)) return false;
-        return true;
+        return is_object_alive(o);
     }
 
     static std::string class_short_name(Il2CppClass* k) {
@@ -1301,7 +1332,7 @@ namespace BNM_APP_NAMESPACE {
             if (arr && arr->capacity > 0) {
                 bool first = true;
                 Method<BNM::Structures::Mono::String*> gn(Class("UnityEngine","Object").GetMethod("get_name"));
-                for (int i = 0; i < arr->capacity; i++) {
+                for (decltype(arr->capacity) i = 0; i < arr->capacity; i++) {
                     Il2CppObject* obj = arr->m_Items[i];
                     if (!obj || !is_valid_pointer(obj) || !is_readable(obj, 0x18)) continue;
                     if (!is_object_alive(obj)) continue;
@@ -1344,7 +1375,7 @@ namespace BNM_APP_NAMESPACE {
             try {
                 auto* arr = Method<Array<Il2CppObject*>*>(fm)(st);
                 if (arr && arr->capacity > 0) {
-                    for (int i = 0; i < arr->capacity; i++) {
+                    for (decltype(arr->capacity) i = 0; i < arr->capacity; i++) {
                         Il2CppObject* go = arr->m_Items[i];
                         if (!go || !is_valid_pointer(go)) continue;
                         std::string name = "GameObject";
@@ -1376,7 +1407,7 @@ namespace BNM_APP_NAMESPACE {
             try {
                 auto* arr = Method<Array<Il2CppObject*>*>(fm)(st);
                 if (arr && arr->capacity > 0) {
-                    for (int i = 0; i < arr->capacity; i++) {
+                    for (decltype(arr->capacity) i = 0; i < arr->capacity; i++) {
                         Il2CppObject* tr = arr->m_Items[i];
                         if (!tr || !is_valid_pointer(tr)) continue;
                         std::string name = "Transform";
@@ -1429,7 +1460,7 @@ namespace BNM_APP_NAMESPACE {
             if (arr && arr->capacity > 0) {
                 Method<BNM::Structures::Mono::String*> gn(Class("UnityEngine","Object").GetMethod("get_name"));
                 Method<Il2CppObject*> cg(Class("UnityEngine","Component").GetMethod("get_gameObject"));
-                for (int i = 0; i < arr->capacity; i++) {
+                for (decltype(arr->capacity) i = 0; i < arr->capacity; i++) {
                     Il2CppObject* obj = arr->m_Items[i];
                     if (!obj || !is_valid_pointer(obj)) continue;
                     std::string name = clean_type;
@@ -1475,7 +1506,30 @@ namespace BNM_APP_NAMESPACE {
 
     static std::mutex g_scene_registry_mutex;
     static std::unordered_set<uintptr_t> g_scene_registry;
-    static bool g_scene_registry_ready = true;
+    static bool g_scene_registry_ready = false;
+
+    static bool scene_registry_contains(uintptr_t address) {
+        if (!address) return false;
+        std::lock_guard<std::mutex> lock(g_scene_registry_mutex);
+        return g_scene_registry_ready && g_scene_registry.find(address) != g_scene_registry.end();
+    }
+
+    static bool scene_object_is_registered(Il2CppObject* object) {
+        if (!object || !is_object_alive(object)) return false;
+        Il2CppObject object_snapshot{};
+        if (!safe_copy_bytes(object, &object_snapshot, sizeof(object_snapshot)) || !object_snapshot.klass) return false;
+        if (il2cpp_class_has_base(object_snapshot.klass, "UnityEngine", "GameObject"))
+            return scene_registry_contains((uintptr_t)object);
+        if (!il2cpp_class_has_base(object_snapshot.klass, "UnityEngine", "Component")) return false;
+        static Method<Il2CppObject*> get_game_object(Class("UnityEngine", "Component").GetMethod("get_gameObject", 0));
+        if (!method_has_pointer(get_game_object)) return false;
+        try {
+            Il2CppObject* game_object = get_game_object[object]();
+            return game_object && is_object_alive(game_object) && scene_registry_contains((uintptr_t)game_object);
+        } catch (...) {
+            return false;
+        }
+    }
 
     static void scene_registry_invalidate() {
         std::lock_guard<std::mutex> lock(g_scene_registry_mutex);
@@ -2001,9 +2055,18 @@ namespace BNM_APP_NAMESPACE {
         } catch(...) {}
     }
 
+    static bool method_declared_in_unity_engine(const MethodInfo* method) {
+        if (!method || !is_readable_bytes(method, sizeof(MethodInfo))) return false;
+        Il2CppClass* owner = method_owner_class(method, 0);
+        if (!owner || !class_metadata_readable(owner)) return false;
+        char namespace_name[256] = {};
+        if (!safe_copy_cstring(owner->namespaze, namespace_name, sizeof(namespace_name))) return false;
+        return strcmp(namespace_name, "UnityEngine") == 0 || strncmp(namespace_name, "UnityEngine.", 12) == 0;
+    }
+
     static bool prop_read_allowed(const MethodInfo* getter, const std::string& type) {
         if (!getter || getter->parameters_count != 0 || !getter->methodPointer ||
-            !is_valid_pointer((const void*)getter->methodPointer)) return false;
+            !is_valid_pointer((const void*)getter->methodPointer) || !method_declared_in_unity_engine(getter)) return false;
         static const char* allowed[] = {
                 "System.Boolean", "System.Int32", "System.Single", "System.Double", "System.Int64", "System.UInt32",
                 "System.UInt64", "System.Int16", "System.UInt16", "System.Byte", "System.SByte", "System.String",
@@ -2015,8 +2078,18 @@ namespace BNM_APP_NAMESPACE {
         return false;
     }
 
+    struct component_index_entry {
+        Il2CppGCHandle owner_handle{};
+        std::vector<Il2CppGCHandle> component_handles;
+
+        ~component_index_entry() {
+            free_handle(owner_handle);
+            for (Il2CppGCHandle handle : component_handles) free_handle(handle);
+        }
+    };
+
     static std::mutex g_component_index_mutex;
-    static std::unordered_map<uintptr_t, std::vector<Il2CppObject*>> g_component_index;
+    static std::unordered_map<uintptr_t, std::shared_ptr<component_index_entry>> g_component_index;
     static double g_component_index_updated = 0.0;
 
     static void invalidate_component_index() {
@@ -2026,17 +2099,22 @@ namespace BNM_APP_NAMESPACE {
     }
 
     static bool get_cached_components_for_gameobject(Il2CppObject* go, Il2CppObject* component_type,
-                                                     Class& component_cls, std::vector<Il2CppObject*>& out) {
+                                                     Class& component_cls, std::vector<Il2CppObject*>& out,
+                                                     std::shared_ptr<const component_index_entry>& out_roots) {
         if (!go || !is_valid_pointer(go) || !component_type || !is_valid_pointer(component_type)) return false;
         double now = now_seconds();
         {
             std::lock_guard<std::mutex> lock(g_component_index_mutex);
             if (g_component_index_updated > 0.0 && now - g_component_index_updated < 8.0) {
-                auto it = g_component_index.find((uintptr_t)go);
-                if (it != g_component_index.end()) {
-                    for (auto* component : it->second) {
-                        if (component && is_valid_pointer(component) && is_object_alive(component))
-                            out.push_back(component);
+                auto it = g_component_index.find(reinterpret_cast<uintptr_t>(go));
+                if (it != g_component_index.end() && it->second) {
+                    auto& il2cpp_methods = BNM::Internal::il2cppMethods;
+                    if (!il2cpp_methods.il2cpp_gchandle_get_target ||
+                        il2cpp_methods.il2cpp_gchandle_get_target(it->second->owner_handle) != go) return false;
+                    out_roots = it->second;
+                    for (Il2CppGCHandle handle : it->second->component_handles) {
+                        auto* component = il2cpp_methods.il2cpp_gchandle_get_target(handle);
+                        if (component && is_valid_pointer(component) && is_object_alive(component)) out.push_back(component);
                     }
                 }
                 LOGD("[Inspector] Component index cache hit owner=%p count=%zu age=%.2f",
@@ -2055,6 +2133,7 @@ namespace BNM_APP_NAMESPACE {
         Method<Il2CppObject*> get_component_game_object(get_game_object_base);
 
         Array<Il2CppObject*>* all_components = nullptr;
+        lua_scene_gc_handle_guard component_array_root;
         try {
             if (includes_inactive)
                 all_components = Method<Array<Il2CppObject*>*>(find_all_method)(component_type, true);
@@ -2064,22 +2143,47 @@ namespace BNM_APP_NAMESPACE {
             LOGE("[Inspector] Component index enumeration failed");
             return false;
         }
-        if (!all_components || !is_valid_pointer(all_components) || all_components->capacity >= 250000) {
+        if (!all_components || !is_valid_pointer(all_components)) {
             LOGE("[Inspector] Component index returned no usable array");
             return false;
         }
+        component_array_root.handle = new_handle(reinterpret_cast<Il2CppObject*>(all_components));
+        if (!component_array_root.handle) {
+            LOGE("[Inspector] Component index array could not be rooted with an IL2CPP GC handle");
+            return false;
+        }
+        std::vector<Il2CppObject*> component_snapshot;
+        if (!scene_copy_object_array(all_components, component_snapshot) || component_snapshot.size() >= 65536) {
+            LOGE("[Inspector] Component index array could not be copied safely");
+            return false;
+        }
 
-        std::unordered_map<uintptr_t, std::vector<Il2CppObject*>> fresh;
-        fresh.reserve((size_t)all_components->capacity / 2 + 1);
+        std::unordered_map<uintptr_t, std::shared_ptr<component_index_entry>> fresh;
+        fresh.reserve(component_snapshot.size() / 2 + 1);
         size_t mapped = 0;
-        for (size_t i = 0; i < (size_t)all_components->capacity; ++i) {
-            Il2CppObject* component = all_components->m_Items[i];
-            if (!component || !is_valid_pointer(component) || !is_readable(component, 0x18)) continue;
-            if (!is_object_alive(component)) continue;
+        for (Il2CppObject* component : component_snapshot) {
+            if (!component || !is_valid_pointer(component) || !is_object_alive(component)) continue;
             try {
                 Il2CppObject* owner = get_component_game_object[component]();
-                if (!owner || !is_valid_pointer(owner) || !is_readable((void*)owner, 0x18)) continue;
-                fresh[(uintptr_t)owner].push_back(component);
+                if (!owner || !is_valid_pointer(owner) || !is_object_alive(owner)) continue;
+                uintptr_t owner_address = reinterpret_cast<uintptr_t>(owner);
+                auto& entry = fresh[owner_address];
+                if (!entry) {
+                    entry = std::make_shared<component_index_entry>();
+                    entry->owner_handle = new_handle(owner);
+                    if (!entry->owner_handle) {
+                        fresh.erase(owner_address);
+                        continue;
+                    }
+                }
+                Il2CppGCHandle component_handle = new_handle(component);
+                if (!component_handle) continue;
+                try {
+                    entry->component_handles.push_back(component_handle);
+                } catch (...) {
+                    free_handle(component_handle);
+                    throw;
+                }
                 mapped++;
             } catch(...) {}
         }
@@ -2088,15 +2192,20 @@ namespace BNM_APP_NAMESPACE {
             std::lock_guard<std::mutex> lock(g_component_index_mutex);
             g_component_index.swap(fresh);
             g_component_index_updated = now_seconds();
-            auto it = g_component_index.find((uintptr_t)go);
-            if (it != g_component_index.end()) {
-                for (auto* component : it->second) {
-                    if (component && is_valid_pointer(component) && is_object_alive(component))
-                        out.push_back(component);
+            auto it = g_component_index.find(reinterpret_cast<uintptr_t>(go));
+            if (it != g_component_index.end() && it->second) {
+                auto& il2cpp_methods = BNM::Internal::il2cppMethods;
+                if (il2cpp_methods.il2cpp_gchandle_get_target &&
+                    il2cpp_methods.il2cpp_gchandle_get_target(it->second->owner_handle) == go) {
+                    out_roots = it->second;
+                    for (Il2CppGCHandle handle : it->second->component_handles) {
+                        auto* component = il2cpp_methods.il2cpp_gchandle_get_target(handle);
+                        if (component && is_valid_pointer(component) && is_object_alive(component)) out.push_back(component);
+                    }
                 }
             }
             LOGD("[Inspector] Component index refreshed array=%p count=%zu owners=%zu mapped=%zu inactive=%d selected=%zu",
-                 all_components, (size_t)all_components->capacity, g_component_index.size(), mapped,
+                 all_components, component_snapshot.size(), g_component_index.size(), mapped,
                  includes_inactive ? 1 : 0, out.size());
         }
         return true;
@@ -2105,9 +2214,11 @@ namespace BNM_APP_NAMESPACE {
     static std::string go_info_json(uintptr_t addr) {
         attach_thread();
         if (!addr || !is_valid_pointer((void*)addr)) return "{\"stale\":true}";
+        if (!scene_registry_contains(addr)) return "{\"stale\":true}";
         Il2CppObject* go = (Il2CppObject*)addr;
-        if (!scene_registry_ready()) return "{\"stale\":true}";
-        if (!is_object_alive(go) || !il2cpp_class_has_base(go->klass, "UnityEngine", "GameObject"))
+        Il2CppObject go_snapshot{};
+        if (!safe_copy_bytes(go, &go_snapshot, sizeof(go_snapshot)) || !is_object_alive(go) ||
+            !il2cpp_class_has_base(go_snapshot.klass, "UnityEngine", "GameObject"))
             return "{\"stale\":true}";
         std::string name = "Unknown";
         bool active = false;
@@ -2150,6 +2261,7 @@ namespace BNM_APP_NAMESPACE {
 
             std::vector<Il2CppObject*> components;
             Array<Il2CppObject*>* component_array = nullptr;
+            lua_scene_gc_handle_guard component_array_root;
             MethodBase public_get_components;
             for (auto& candidate : go_cls.GetMethods(true)) {
                 auto* info = candidate.GetInfo();
@@ -2176,63 +2288,34 @@ namespace BNM_APP_NAMESPACE {
                 LOGD("[Inspector] Exact GetComponents(Type) unavailable; trying verified internal overload");
             }
 
-            if ((!component_array || !is_valid_pointer(component_array) || component_array->capacity == 0) && component_type) {
-                MethodBase internal_get_components;
-                for (auto& mt : go_cls.GetMethods(true)) {
-                    auto* mi = mt.GetInfo();
-                    if (!mi || !is_valid_pointer(mi) || !mi->name || !is_valid_pointer(mi->name)) continue;
-                    if (strcmp(mi->name, "GetComponentsInternal") != 0 || mi->parameters_count != 6) continue;
-                    if (!method_has_pointer(mt)) {
-                        LOGD("[Inspector] GetComponentsInternal candidate has no method pointer");
-                        continue;
-                    }
-                    std::string p0 = get_param_type_name(mi, 0);
-                    std::string p1 = get_param_type_name(mi, 1);
-                    std::string p2 = get_param_type_name(mi, 2);
-                    std::string p3 = get_param_type_name(mi, 3);
-                    std::string p4 = get_param_type_name(mi, 4);
-                    std::string p5 = get_param_type_name(mi, 5);
-                    auto is_bool_type = [](const std::string& value) {
-                        return value == "System.Boolean" || value == "Boolean";
-                    };
-                    bool signature_ok =
-                            (p0 == "System.Type" || p0 == "Type" || p0.find("System.Type") != std::string::npos) &&
-                            is_bool_type(p1) && is_bool_type(p2) && is_bool_type(p3) && is_bool_type(p4) &&
-                            (p5 == "System.Object" || p5 == "Object" || p5.find("System.Object") != std::string::npos);
-                    LOGD("[Inspector] GetComponentsInternal candidate signature=(%s,%s,%s,%s,%s,%s) valid=%d",
-                         p0.c_str(), p1.c_str(), p2.c_str(), p3.c_str(), p4.c_str(), p5.c_str(), signature_ok ? 1 : 0);
-                    if (signature_ok) {
-                        internal_get_components = mt;
-                        break;
-                    }
-                }
-
-                if (internal_get_components.IsValid()) {
-                    try {
-                        component_array = Method<Array<Il2CppObject*>*>(internal_get_components)[go](
-                                component_type, false, false, true, false, nullptr);
-                    } catch(...) {
-                        LOGE("[Inspector] GetComponentsInternal invocation failed for GameObject=%p", go);
-                    }
+            if (component_array && is_valid_pointer(component_array)) {
+                component_array_root.handle = new_handle(reinterpret_cast<Il2CppObject*>(component_array));
+                if (!component_array_root.handle) {
+                    LOGE("[Inspector] Local component array could not be rooted with an IL2CPP GC handle");
+                    component_array = nullptr;
                 }
             }
 
-            if (component_array && is_valid_pointer(component_array) && component_array->capacity < 65536) {
-                LOGD("[Inspector] Local component array=%p count=%zu", component_array, (size_t)component_array->capacity);
-                for (size_t i = 0; i < (size_t)component_array->capacity; ++i) {
-                    Il2CppObject* component = component_array->m_Items[i];
-                    if (!component || !is_valid_pointer(component) || !is_object_alive(component)) continue;
-                    if (std::find(components.begin(), components.end(), component) == components.end())
-                        components.push_back(component);
+            if (component_array && is_valid_pointer(component_array)) {
+                std::vector<Il2CppObject*> component_entries;
+                if (scene_copy_object_array(component_array, component_entries) && component_entries.size() < 65536) {
+                    LOGD("[Inspector] Local component array=%p count=%zu", component_array, component_entries.size());
+                    for (Il2CppObject* component : component_entries) {
+                        if (!component || !is_valid_pointer(component) || !is_object_alive(component)) continue;
+                        if (std::find(components.begin(), components.end(), component) == components.end())
+                            components.push_back(component);
+                    }
+                } else {
+                    LOGW("[Inspector] Local component array could not be copied safely");
                 }
             } else {
-                LOGD("[Inspector] Local component retrieval returned %s",
-                     component_array ? "invalid or oversized array" : "null");
+                LOGD("[Inspector] Local component retrieval returned null");
             }
 
+            std::shared_ptr<const component_index_entry> indexed_component_roots;
             if (components.empty() && component_type) {
                 std::vector<Il2CppObject*> indexed_components;
-                if (get_cached_components_for_gameobject(go, component_type, component_cls, indexed_components)) {
+                if (get_cached_components_for_gameobject(go, component_type, component_cls, indexed_components, indexed_component_roots)) {
                     for (auto* component : indexed_components) {
                         if (std::find(components.begin(), components.end(), component) == components.end())
                             components.push_back(component);
@@ -2270,12 +2353,14 @@ namespace BNM_APP_NAMESPACE {
                 bool first_script = true;
 
                 for (Il2CppObject* comp : components) {
-                    if (!comp || !is_valid_pointer(comp) || !comp->klass || !is_valid_pointer(comp->klass)) {
+                    Il2CppObject component_snapshot{};
+                    if (!comp || !is_valid_pointer(comp) || !safe_copy_bytes(comp, &component_snapshot, sizeof(component_snapshot)) ||
+                        !component_snapshot.klass || !class_metadata_readable(component_snapshot.klass)) {
                         ++invalid_component_count;
                         continue;
                     }
 
-                    auto* klass = comp->klass;
+                    auto* klass = component_snapshot.klass;
                     LOGD("[Inspector] component candidate=%p class=%s namespace=%s", comp,
                          klass->name && is_valid_pointer(klass->name) ? klass->name : "<invalid>",
                          klass->namespaze && is_valid_pointer(klass->namespaze) ? klass->namespaze : "");
@@ -2313,7 +2398,7 @@ namespace BNM_APP_NAMESPACE {
                                 if (!property_info || !is_valid_pointer(property_info) || !property_info->name ||
                                     !is_valid_pointer(property_info->name) || strcmp(property_info->name, "enabled") != 0 ||
                                     !property_info->get || !is_valid_pointer(property_info->get) ||
-                                    property_info->get->parameters_count != 0)
+                                    property_info->get->parameters_count != 0 || !method_declared_in_unity_engine(property_info->get))
                                     continue;
                                 std::string return_type = type_name(property_info->get->return_type);
                                 if (return_type != "System.Boolean" && return_type != "Boolean") continue;
@@ -2866,102 +2951,169 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Post("/api/scene/update",[](const httplib::Request& req, httplib::Response& res) {
-            attach_thread();
             uintptr_t addr = (uintptr_t)strtoull(json_val(req.body, "addr").c_str(), nullptr, 16);
-            if (!addr || !is_valid_pointer((void*)addr)) { res.set_content("{\"ok\":false}", "application/json"); return; }
-            std::string type = json_val(req.body, "type"), prop = json_val(req.body, "prop"), val = json_val(req.body, "val");
-            try {
-                if (type == "gameobject") {
-                    if (prop == "active") {
-                        bool new_active = val == "true";
-                        Il2CppObject* go = resolve_component_by_addr(addr);
-                        if (go) {
-                            Method<void> set_active(Class("UnityEngine","GameObject").GetMethod("SetActive", 1));
-                            if (set_active.IsValid()) set_active[go](new_active);
+            std::string object_type = json_val(req.body, "type");
+            std::string property_name = json_val(req.body, "prop");
+            std::string value = json_val(req.body, "val");
+            std::string member_name = json_val(req.body, "prop2");
+            std::string field_type = json_val(req.body, "ftype");
+            std::string component_namespace = json_val(req.body, "compNs");
+            std::string component_class = json_val(req.body, "compCls");
+            std::string component_assembly = json_val(req.body, "compAsm");
+            bool is_property = json_val(req.body, "isProp") == "true";
+            if (!addr || !is_valid_pointer((void*)addr) || object_type.empty() || property_name.empty()) {
+                res.status = 400;
+                res.set_content("{\"ok\":false,\"error\":\"invalid request\"}", "application/json");
+                return;
+            }
+            if (!mt_on_main_thread() && !mt_install()) {
+                res.status = 503;
+                res.set_content("{\"ok\":false,\"error\":\"main thread dispatcher unavailable\"}", "application/json");
+                return;
+            }
+            std::string out;
+            bool completed = mt_call_string([addr, object_type, property_name, value, member_name, field_type,
+                                             component_namespace, component_class, component_assembly, is_property]() {
+                attach_thread();
+                Il2CppObject* object = resolve_component_by_addr(addr);
+                Il2CppObject object_snapshot{};
+                if (!object || !safe_copy_bytes(object, &object_snapshot, sizeof(object_snapshot)) || !object_snapshot.klass)
+                    return std::string("{\"ok\":false,\"error\":\"stale object\"}");
+                Il2CppClass* object_class = object_snapshot.klass;
+                if (object_type == "gameobject") {
+                    if (!scene_registry_contains(addr) || !il2cpp_class_has_base(object_class, "UnityEngine", "GameObject"))
+                        return std::string("{\"ok\":false,\"error\":\"stale GameObject\"}");
+                    try {
+                        if (property_name == "active") {
+                            Method<void> set_active(Class("UnityEngine", "GameObject").GetMethod("SetActive", 1));
+                            if (!set_active.IsValid() || !method_has_pointer(set_active))
+                                return std::string("{\"ok\":false,\"error\":\"GameObject.SetActive unavailable\"}");
+                            set_active[object](value == "true");
+                        } else if (property_name == "name") {
+                            Method<void> set_name(Class("UnityEngine", "Object").GetMethod("set_name", 1));
+                            if (!set_name.IsValid() || !method_has_pointer(set_name))
+                                return std::string("{\"ok\":false,\"error\":\"Object.set_name unavailable\"}");
+                            set_name[object](CreateMonoString(value));
+                        } else {
+                            return std::string("{\"ok\":false,\"error\":\"unsupported GameObject property\"}");
                         }
-                    } else if (prop == "name") {
-                        Il2CppObject* go = resolve_component_by_addr(addr);
-                        if (go) {
-                            Method<void> m(Class("UnityEngine","Object").GetMethod("set_name",1));
-                            if(m.IsValid()) m[go](CreateMonoString(val));
-                        }
-                    }
-                } else if (type == "transform") {
-                    float x=0,y=0,z=0; sscanf(val.c_str(),"[%f,%f,%f]",&x,&y,&z); Vector3 v={x,y,z};
-                    Il2CppObject* tr = resolve_component_by_addr(addr);
-                    if (tr) {
-                        if (prop=="p") { Method<void> m(Class("UnityEngine","Transform").GetMethod("set_localPosition",1)); if(m.IsValid()) m[tr](v); }
-                        else if (prop=="r") { Method<void> m(Class("UnityEngine","Transform").GetMethod("set_localEulerAngles",1)); if(m.IsValid()) m[tr](v); }
-                        else if (prop=="s") { Method<void> m(Class("UnityEngine","Transform").GetMethod("set_localScale",1)); if(m.IsValid()) m[tr](v); }
-                    }
-                } else if (type == "script") {
-                    std::string name = json_val(req.body, "prop2");
-                    std::string ft   = json_val(req.body, "ftype");
-                    bool is_prop     = json_val(req.body, "isProp") == "true";
-                    if (prop == "enabled") {
-                        try {
-                            bool new_enabled = val == "true";
-                            Il2CppObject* comp = resolve_component_by_addr(addr);
-                            if (comp && comp->klass) {
-                                auto set_enabled_on_comp = [&](Il2CppObject* c, bool v) {
-                                    Class comp_klass(c->klass);
-                                    for (Class cur = comp_klass; cur.IsValid() && cur.GetClass(); cur = cur.GetParent()) {
-                                        auto* cn_ = cur.GetClass()->name;
-                                        if (!cn_ || strcmp(cn_, "Component") == 0 || strcmp(cn_, "Object") == 0) break;
-                                        auto ep = cur.GetProperty("enabled");
-                                        if (ep.IsValid() && ep._data && ep._data->set) {
-                                            Method<void> m(ep._data->set); m.SetInstance(c); m(v); return true;
-                                        }
-                                    }
-                                    return false;
-                                };
-                                auto get_enabled_from_comp = [&](Il2CppObject* c) -> bool {
-                                    Class comp_klass(c->klass);
-                                    for (Class cur = comp_klass; cur.IsValid() && cur.GetClass(); cur = cur.GetParent()) {
-                                        auto* cn_ = cur.GetClass()->name;
-                                        if (!cn_ || strcmp(cn_, "Component") == 0 || strcmp(cn_, "Object") == 0) break;
-                                        auto ep = cur.GetProperty("enabled");
-                                        if (ep.IsValid() && ep._data && ep._data->get) {
-                                            Method<bool> m(ep._data->get); m.SetInstance(c);
-                                            try { return m(); } catch(...) {}
-                                        }
-                                    }
-                                    return false;
-                                };
-                                if (new_enabled) {
-                                    bool already = get_enabled_from_comp(comp);
-                                    if (!already) {
-                                        set_enabled_on_comp(comp, true);
-                                        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-                                        comp = resolve_component_by_addr(addr);
-                                        if (!comp) { res.set_content("{\"ok\":true,\"warn\":\"enabled but object moved\"}", "application/json"); return; }
-                                    }
-                                } else {
-                                    set_enabled_on_comp(comp, false);
-                                }
-                            }
-                        } catch(...) {}
-                    } else {
-                        std::string comp_ns  = json_val(req.body, "compNs");
-                        std::string comp_cls = json_val(req.body, "compCls");
-                        std::string comp_asm = json_val(req.body, "compAsm");
-                        Il2CppObject* obj = resolve_component_by_addr(addr);
-                        if (!obj) { res.set_content("{\"ok\":false,\"error\":\"stale address\"}", "application/json"); return; }
-                        Class start_cls = (obj->klass) ? Class(obj->klass) :
-                                          Class(comp_ns.c_str(), comp_cls.c_str(), comp_asm.empty() ? Image() : Image(comp_asm.c_str()));
-                        for (Class cur = start_cls; cur.IsValid(); cur = cur.GetParent()) {
-                            if (is_prop) {
-                                auto p = cur.GetProperty(name.c_str());
-                                if (p.IsValid() && p._data && p._data->set) { MethodBase s(p._data->set); write_field(ft, cur, obj, name, &s, val); break; }
-                            } else {
-                                auto f = cur.GetField(name.c_str());
-                                if (f.IsValid()) { write_field(ft, cur, obj, name, nullptr, val); break; }
-                            }
-                        }
+                        invalidate_scene_cache();
+                        scene_registry_invalidate();
+                        return std::string("{\"ok\":true}");
+                    } catch (const std::exception& error) {
+                        return std::string("{\"ok\":false,\"error\":\"") + js_esc(error.what()) + "\"}";
+                    } catch (...) {
+                        return std::string("{\"ok\":false,\"error\":\"GameObject update failed\"}");
                     }
                 }
-            } catch(...) {}
-            res.set_content("{\"ok\":true}", "application/json");
+                if (object_type == "transform") {
+                    if (!il2cpp_class_has_base(object_class, "UnityEngine", "Transform") || !scene_object_is_registered(object))
+                        return std::string("{\"ok\":false,\"error\":\"stale Transform\"}");
+                    try {
+                        float x = 0.0f, y = 0.0f, z = 0.0f;
+                        if (sscanf(value.c_str(), "[%f,%f,%f]", &x, &y, &z) != 3 ||
+                            !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+                            return std::string("{\"ok\":false,\"error\":\"invalid Vector3 value\"}");
+                        Vector3 vector{x, y, z};
+                        const char* method_name = property_name == "p" ? "set_localPosition" :
+                                                  property_name == "r" ? "set_localEulerAngles" :
+                                                  property_name == "s" ? "set_localScale" : nullptr;
+                        if (!method_name) return std::string("{\"ok\":false,\"error\":\"unsupported Transform property\"}");
+                        Method<void> setter(Class("UnityEngine", "Transform").GetMethod(method_name, 1));
+                        if (!setter.IsValid() || !method_has_pointer(setter))
+                            return std::string("{\"ok\":false,\"error\":\"Transform setter unavailable\"}");
+                        setter[object](vector);
+                        invalidate_scene_cache();
+                        return std::string("{\"ok\":true}");
+                    } catch (const std::exception& error) {
+                        return std::string("{\"ok\":false,\"error\":\"") + js_esc(error.what()) + "\"}";
+                    } catch (...) {
+                        return std::string("{\"ok\":false,\"error\":\"Transform update failed\"}");
+                    }
+                }
+                if (object_type != "script" || !il2cpp_class_has_base(object_class, "UnityEngine", "Component") || !scene_object_is_registered(object))
+                    return std::string("{\"ok\":false,\"error\":\"unsupported or stale scene component\"}");
+                try {
+                    if (property_name == "enabled") {
+                        bool new_enabled = value == "true";
+                        Class component_type(object_class);
+                        auto set_enabled_on_component = [&](Il2CppObject* instance, bool enabled) {
+                            for (Class current = component_type; current.IsValid() && current.GetClass(); current = current.GetParent()) {
+                                auto* current_name = current.GetClass()->name;
+                                if (!current_name || !is_valid_pointer(current_name) || strcmp(current_name, "Component") == 0 || strcmp(current_name, "Object") == 0) break;
+                                auto enabled_property = current.GetProperty("enabled");
+                                if (enabled_property.IsValid() && enabled_property._data && enabled_property._data->set) {
+                                    Method<void> setter(enabled_property._data->set);
+                                    setter.SetInstance(instance);
+                                    setter(enabled);
+                                    return true;
+                                }
+                            }
+                            return false;
+                        };
+                        auto get_enabled_from_component = [&](Il2CppObject* instance, bool& enabled) {
+                            for (Class current = component_type; current.IsValid() && current.GetClass(); current = current.GetParent()) {
+                                auto* current_name = current.GetClass()->name;
+                                if (!current_name || !is_valid_pointer(current_name) || strcmp(current_name, "Component") == 0 || strcmp(current_name, "Object") == 0) break;
+                                auto enabled_property = current.GetProperty("enabled");
+                                if (enabled_property.IsValid() && enabled_property._data && enabled_property._data->get) {
+                                    Method<bool> getter(enabled_property._data->get);
+                                    getter.SetInstance(instance);
+                                    enabled = getter();
+                                    return true;
+                                }
+                            }
+                            return false;
+                        };
+                        if (new_enabled) {
+                            bool already_enabled = false;
+                            if (!get_enabled_from_component(object, already_enabled))
+                                return std::string("{\"ok\":false,\"error\":\"Component.enabled getter unavailable\"}");
+                            if (!already_enabled && !set_enabled_on_component(object, true))
+                                return std::string("{\"ok\":false,\"error\":\"Component.enabled setter unavailable\"}");
+                        } else if (!set_enabled_on_component(object, false)) {
+                            return std::string("{\"ok\":false,\"error\":\"Component.enabled setter unavailable\"}");
+                        }
+                        invalidate_component_index();
+                        return std::string("{\"ok\":true}");
+                    }
+                    if (member_name.empty() || field_type.empty())
+                        return std::string("{\"ok\":false,\"error\":\"missing member metadata\"}");
+                    Class start_class(object_class);
+                    if (!start_class.IsValid()) {
+                        start_class = component_assembly.empty()
+                            ? Class(component_namespace.c_str(), component_class.c_str())
+                            : Class(component_namespace.c_str(), component_class.c_str(), Image(component_assembly.c_str()));
+                    }
+                    if (!start_class.IsValid()) return std::string("{\"ok\":false,\"error\":\"component class unavailable\"}");
+                    for (Class current = start_class; current.IsValid(); current = current.GetParent()) {
+                        if (is_property) {
+                            auto property = current.GetProperty(member_name.c_str());
+                            if (property.IsValid() && property._data && property._data->set) {
+                                MethodBase setter(property._data->set);
+                                write_field(field_type, current, object, member_name, &setter, value);
+                                return std::string("{\"ok\":true}");
+                            }
+                        } else {
+                            auto field = current.GetField(member_name.c_str());
+                            if (field.IsValid()) {
+                                write_field(field_type, current, object, member_name, nullptr, value);
+                                return std::string("{\"ok\":true}");
+                            }
+                        }
+                    }
+                    return std::string("{\"ok\":false,\"error\":\"member not found or not writable\"}");
+                } catch (const std::exception& error) {
+                    return std::string("{\"ok\":false,\"error\":\"") + js_esc(error.what()) + "\"}";
+                } catch (...) {
+                    return std::string("{\"ok\":false,\"error\":\"Component update failed\"}");
+                }
+            }, out, 10000);
+            if (!completed) {
+                res.status = 504;
+                out = "{\"ok\":false,\"error\":\"main thread operation timed out\"}";
+            }
+            res.set_content(out, "application/json");
         });
 
         svr.Post("/api/instance/update",[](const httplib::Request& req, httplib::Response& res) {
@@ -3012,6 +3164,9 @@ namespace BNM_APP_NAMESPACE {
                 }
                 if (!scene_registry_ready()) {
                     return std::string("{\"ok\":false,\"error\":\"scene is refreshing, try again\"}");
+                }
+                if (!scene_registry_contains(addr)) {
+                    return std::string("{\"ok\":false,\"error\":\"GameObject is not in the current scene registry\"}");
                 }
                 std::string target_name = "Unknown";
                 std::string target_path;
@@ -3278,61 +3433,87 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Post("/api/scene/create",[](const httplib::Request& req, httplib::Response& res) {
-            attach_thread();
             std::string name = json_val(req.body, "name");
             if (name.empty()) name = "New GameObject";
-            std::ostringstream j;
-            try {
-                Class go_cls("UnityEngine", "GameObject");
-                Method<Il2CppObject*> ctor;
-                for (auto& m : go_cls.GetMethods(false)) {
-                    auto* mi = m.GetInfo();
-                    if (mi && is_valid_pointer(mi) && mi->name && is_valid_pointer(mi->name) && strcmp(mi->name, ".ctor") == 0 && mi->parameters_count == 1) {
-                        ctor = Method<Il2CppObject*>(m);
-                        break;
-                    }
-                }
-                if (ctor.IsValid()) {
+            if (!mt_on_main_thread() && !mt_install()) {
+                res.status = 503;
+                res.set_content("{\"ok\":false,\"error\":\"main thread dispatcher unavailable\"}", "application/json");
+                return;
+            }
+            std::string out;
+            bool completed = mt_call_string([name]() {
+                attach_thread();
+                try {
+                    Class go_cls("UnityEngine", "GameObject");
+                    if (!go_cls.IsValid()) return std::string("{\"ok\":false,\"error\":\"GameObject class unavailable\"}");
                     Il2CppObject* new_go = go_cls.CreateNewObjectParameters(CreateMonoString(name.c_str()));
-                    if (new_go) {
-                        invalidate_scene_cache();
-                        scene_registry_invalidate();
-                        j << "{\"ok\":true,\"addr\":\"" << std::hex << (uintptr_t)new_go << "\"}";
-                        res.set_content(j.str(), "application/json");
-                        return;
-                    }
+                    if (!new_go || !is_object_alive(new_go)) return std::string("{\"ok\":false,\"error\":\"Failed to create GameObject\"}");
+                    invalidate_scene_cache();
+                    scene_registry_invalidate();
+                    std::ostringstream result;
+                    result << "{\"ok\":true,\"addr\":\"" << std::hex << (uintptr_t)new_go << "\"}";
+                    return result.str();
+                } catch (const std::exception& error) {
+                    return std::string("{\"ok\":false,\"error\":\"") + js_esc(error.what()) + "\"}";
+                } catch (...) {
+                    return std::string("{\"ok\":false,\"error\":\"GameObject creation failed\"}");
                 }
-            } catch(...) {}
-            res.set_content("{\"ok\":false,\"error\":\"Failed to create GameObject\"}", "application/json");
+            }, out, 10000);
+            if (!completed) {
+                res.status = 504;
+                out = "{\"ok\":false,\"error\":\"main thread operation timed out\"}";
+            }
+            res.set_content(out, "application/json");
         });
 
         svr.Post("/api/scene/addcomponent",[](const httplib::Request& req, httplib::Response& res) {
-            attach_thread();
             uintptr_t addr = (uintptr_t)strtoull(json_val(req.body, "addr").c_str(), nullptr, 16);
             std::string type_name_ = json_val(req.body, "type");
-            if (!addr || !is_valid_pointer((void*)addr) || type_name_.empty()) { res.set_content("{\"ok\":false}", "application/json"); return; }
-            Il2CppObject* go = resolve_component_by_addr(addr);
-            if (!go) { res.set_content("{\"ok\":false,\"error\":\"stale address\"}", "application/json"); return; }
-            try {
-                Il2CppObject* type_obj = sys_type_of(type_name_);
-                if (!type_obj) type_obj = sys_type_of(type_name_ + ", UnityEngine.CoreModule");
-                if (!type_obj) type_obj = sys_type_of(type_name_ + ", UnityEngine");
-                if (!type_obj) type_obj = sys_type_of(type_name_ + ", Assembly-CSharp");
-                if (type_obj) {
+            if (!addr || !is_valid_pointer((void*)addr) || type_name_.empty()) {
+                res.status = 400;
+                res.set_content("{\"ok\":false,\"error\":\"invalid request\"}", "application/json");
+                return;
+            }
+            if (!mt_on_main_thread() && !mt_install()) {
+                res.status = 503;
+                res.set_content("{\"ok\":false,\"error\":\"main thread dispatcher unavailable\"}", "application/json");
+                return;
+            }
+            std::string out;
+            bool completed = mt_call_string([addr, type_name_]() {
+                attach_thread();
+                if (!scene_registry_contains(addr)) return std::string("{\"ok\":false,\"error\":\"stale address\"}");
+                Il2CppObject* go = resolve_component_by_addr(addr);
+                Il2CppObject go_snapshot{};
+                if (!go || !safe_copy_bytes(go, &go_snapshot, sizeof(go_snapshot)) ||
+                    !il2cpp_class_has_base(go_snapshot.klass, "UnityEngine", "GameObject"))
+                    return std::string("{\"ok\":false,\"error\":\"stale GameObject\"}");
+                try {
+                    Il2CppObject* type_obj = sys_type_of(type_name_);
+                    if (!type_obj) type_obj = sys_type_of(type_name_ + ", UnityEngine.CoreModule");
+                    if (!type_obj) type_obj = sys_type_of(type_name_ + ", UnityEngine");
+                    if (!type_obj) type_obj = sys_type_of(type_name_ + ", Assembly-CSharp");
+                    if (!type_obj) return std::string("{\"ok\":false,\"error\":\"component type not found\"}");
                     Class go_cls("UnityEngine", "GameObject");
                     Method<Il2CppObject*> add_comp(go_cls.GetMethod("AddComponent", 1));
-                    if (add_comp.IsValid()) {
-                        Il2CppObject* comp = add_comp[go](type_obj);
-                        if (comp) {
-                            std::ostringstream j;
-                            j << "{\"ok\":true,\"addr\":\"" << std::hex << (uintptr_t)comp << "\"}";
-                            res.set_content(j.str(), "application/json");
-                            return;
-                        }
-                    }
+                    if (!add_comp.IsValid() || !method_has_pointer(add_comp)) return std::string("{\"ok\":false,\"error\":\"AddComponent overload unavailable\"}");
+                    Il2CppObject* component = add_comp[go](type_obj);
+                    if (!component || !is_object_alive(component)) return std::string("{\"ok\":false,\"error\":\"AddComponent returned an invalid object\"}");
+                    invalidate_component_index();
+                    std::ostringstream result;
+                    result << "{\"ok\":true,\"addr\":\"" << std::hex << (uintptr_t)component << "\"}";
+                    return result.str();
+                } catch (const std::exception& error) {
+                    return std::string("{\"ok\":false,\"error\":\"") + js_esc(error.what()) + "\"}";
+                } catch (...) {
+                    return std::string("{\"ok\":false,\"error\":\"Failed to add component\"}");
                 }
-            } catch(...) {}
-            res.set_content("{\"ok\":false,\"error\":\"Failed to add component\"}", "application/json");
+            }, out, 10000);
+            if (!completed) {
+                res.status = 504;
+                out = "{\"ok\":false,\"error\":\"main thread operation timed out\"}";
+            }
+            res.set_content(out, "application/json");
         });
 
         svr.Post("/api/scene/removecomponent",[](const httplib::Request& req, httplib::Response& res) {
@@ -3348,7 +3529,7 @@ namespace BNM_APP_NAMESPACE {
             bool completed = mt_call_string([addr]() {
                 attach_thread();
                 Il2CppObject* obj = resolve_component_by_addr(addr);
-                if (!obj || !il2cpp_class_has_base(obj->klass, "UnityEngine", "Component")) {
+                if (!obj || !scene_object_is_registered(obj) || !il2cpp_class_has_base(obj->klass, "UnityEngine", "Component")) {
                     LOGE("[Scene] Remove component rejected addr=%p: invalid Component", (void*)addr);
                     return std::string("{\"ok\":false,\"error\":\"invalid Component\"}");
                 }
@@ -3405,34 +3586,42 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Get("/api/dump",[](const httplib::Request& req, httplib::Response& res) {
+            il2cpp_thread_scope thread_scope;
             std::set<std::string> include_names = dummy_parse_name_set(req.get_param_value("include"));
             std::set<std::string> exclude_names = dummy_parse_name_set(req.get_param_value("exclude"));
             bool include_all = req.has_param("all") && req.get_param_value("all") == "1";
             bool advanced = req.has_param("advanced") && req.get_param_value("advanced") == "1";
 
-            attach_thread();
             std::vector<Il2CppImage*> selected_images;
+            std::vector<std::pair<std::string, std::string>> failed_images;
             try {
                 for (auto& image : Image::GetImages()) {
-                    Il2CppImage* info = image.GetInfo();
-                    if (!image.IsValid() || !info || !is_valid_pointer(info) ||
-                        !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name)) continue;
-                    std::string file_name = dummy_dll_builder::image_file_name(info);
-                    std::string normalized_name = dummy_lower(file_name);
-                    std::string assembly_name = dummy_lower(dummy_dll_builder::image_assembly_name(info));
-                    if (exclude_names.count(normalized_name) || exclude_names.count(assembly_name)) continue;
-                    if (!include_names.empty() && !include_names.count(normalized_name) && !include_names.count(assembly_name)) continue;
-                    if (include_names.empty() && !include_all && dummy_is_core_assembly(file_name)) continue;
-                    selected_images.push_back(info);
+                    try {
+                        Il2CppImage* info = image.GetInfo();
+                        if (!image.IsValid() || !info || !is_valid_pointer(info) ||
+                            !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name)) continue;
+                        std::string file_name = dummy_dll_builder::image_file_name(info);
+                        std::string normalized_name = dummy_lower(file_name);
+                        std::string assembly_name = dummy_lower(dummy_dll_builder::image_assembly_name(info));
+                        if (exclude_names.count(normalized_name) || exclude_names.count(assembly_name)) continue;
+                        if (!include_names.empty() && !include_names.count(normalized_name) && !include_names.count(assembly_name)) continue;
+                        if (include_names.empty() && !include_all && dummy_is_core_assembly(file_name)) continue;
+                        selected_images.push_back(info);
+                    } catch (const std::exception& error) {
+                        failed_images.emplace_back("<unknown>", error.what() ? error.what() : "image enumeration failed");
+                    } catch (...) {
+                        failed_images.emplace_back("<unknown>", "image enumeration failed");
+                    }
                 }
+            } catch (const std::exception& error) {
+                failed_images.emplace_back("<enumeration>", error.what() ? error.what() : "assembly enumeration failed");
             } catch (...) {
-                res.status = 500;
-                res.set_content("Assembly enumeration failed", "text/plain; charset=utf-8");
-                return;
+                failed_images.emplace_back("<enumeration>", "assembly enumeration failed");
             }
 
             auto runtime_values = std::make_shared<dummy_runtime_snapshot_context>();
-            if (advanced) {
+            bool runtime_snapshot_ready = !advanced;
+            if (advanced && !selected_images.empty()) {
                 std::unordered_set<const Il2CppImage*> selected_set;
                 selected_set.reserve(selected_images.size());
                 for (Il2CppImage* selected_image : selected_images) selected_set.insert(selected_image);
@@ -3442,42 +3631,69 @@ namespace BNM_APP_NAMESPACE {
                     return "ok";
                 };
                 if (!mt_on_main_thread()) {
-                    if (!mt_install()) {
-                        res.status = 503;
-                        res.set_content("Advanced Dump requires the Unity main-thread dispatcher", "text/plain; charset=utf-8");
-                        return;
-                    }
-                    std::string collect_result;
-                    if (!mt_call_string(collect_runtime_values, collect_result, 15000)) {
-                        res.status = 504;
-                        res.set_content("Advanced Dump timed out while collecting runtime snapshots", "text/plain; charset=utf-8");
-                        return;
+                    if (mt_install()) {
+                        std::string collect_result;
+                        runtime_snapshot_ready = mt_call_string(collect_runtime_values, collect_result, 30000);
+                        if (!runtime_snapshot_ready)
+                            failed_images.emplace_back("<runtime_snapshot>", collect_result.empty() ? "main-thread runtime snapshot failed" : collect_result);
+                    } else {
+                        failed_images.emplace_back("<runtime_snapshot>", "main-thread dispatcher unavailable; continuing without runtime values");
                     }
                 } else {
-                    collect_runtime_values();
+                    try {
+                        collect_runtime_values();
+                        runtime_snapshot_ready = true;
+                    } catch (const std::exception& error) {
+                        failed_images.emplace_back("<runtime_snapshot>", error.what() ? error.what() : "runtime snapshot failed");
+                    } catch (...) {
+                        failed_images.emplace_back("<runtime_snapshot>", "runtime snapshot failed");
+                    }
                 }
             }
 
             std::ostringstream out;
-            try {
-                if (advanced) {
-                    out << dummy_runtime_snapshot_attribute_source();
-                    out << dummy_arm64_method_analysis_attribute_source();
+            if (advanced) {
+                out << dummy_runtime_snapshot_attribute_source();
+                out << dummy_arm64_method_analysis_attribute_source();
+            }
+            size_t completed_images = 0;
+            for (Il2CppImage* info : selected_images) {
+                std::string file_name = "<unknown>";
+                try {
+                    file_name = dummy_dll_builder::image_file_name(info);
+                    std::string dump_error;
+                    std::string source = dummy_build_dump_cs(info, advanced, advanced && runtime_snapshot_ready ? runtime_values.get() : nullptr, &dump_error);
+                    if (source.empty()) {
+                        failed_images.emplace_back(file_name, dump_error.empty() ? "assembly produced no source" : dump_error);
+                        LOGW("[Dump] Assembly skipped name=%s error=%s", file_name.c_str(), dump_error.c_str());
+                        continue;
+                    }
+                    out << source << "\n";
+                    ++completed_images;
+                    if (!dump_error.empty())
+                        failed_images.emplace_back(file_name, dump_error);
+                } catch (const std::exception& error) {
+                    failed_images.emplace_back(file_name, error.what() ? error.what() : "assembly dump failed");
+                    LOGE("[Dump] Assembly failed name=%s error=%s", file_name.c_str(), error.what() ? error.what() : "unknown");
+                } catch (...) {
+                    failed_images.emplace_back(file_name, "unknown assembly dump failure");
+                    LOGE("[Dump] Assembly failed name=%s", file_name.c_str());
                 }
-                for (Il2CppImage* info : selected_images)
-                    out << dummy_build_dump_cs(info, advanced, advanced ? runtime_values.get() : nullptr) << "\n";
-            } catch (...) {
-                out.str(std::string());
-                out.clear();
-                out << "namespace BNMExplorerDump\n{\n    class DumpFailed {}\n}\n";
             }
 
+            if (completed_images == 0 && !selected_images.empty()) res.status = 500;
+            if (selected_images.empty() && failed_images.empty()) res.status = 404;
+            res.set_header("X-BNMExplorer-Dump-Mode", advanced ? "advanced" : "basic");
+            res.set_header("X-BNMExplorer-Dump-Completed", std::to_string(completed_images));
+            res.set_header("X-BNMExplorer-Dump-Selected", std::to_string(selected_images.size()));
+            res.set_header("X-BNMExplorer-Dump-Failed", std::to_string(failed_images.size()));
+            res.set_header("X-BNMExplorer-Dump-Partial", (!failed_images.empty() || (advanced && !runtime_snapshot_ready)) ? "1" : "0");
             res.set_header("Content-Disposition", "attachment; filename=\"dump.cs\"");
             res.set_content(out.str(), "text/plain; charset=utf-8");
         });
 
         svr.Get("/api/dump/dummy.zip",[](const httplib::Request& req, httplib::Response& res) {
-            attach_thread();
+            il2cpp_thread_scope thread_scope;
             std::set<std::string> include_names = dummy_parse_name_set(req.get_param_value("include"));
             std::set<std::string> exclude_names = dummy_parse_name_set(req.get_param_value("exclude"));
             bool include_all = req.has_param("all") && req.get_param_value("all") == "1";
@@ -3490,22 +3706,33 @@ namespace BNM_APP_NAMESPACE {
             manifest["version"] = 2;
             manifest["architecture"] = "arm64-v8a";
             manifest["advanced_dump"] = advanced;
+            manifest["safe_mode"] = true;
             manifest["reconstruction"] = advanced ? "partial ARM64-derived method metadata and verified accessor IL" : "metadata stubs";
             manifest["assemblies"] = nlohmann::json::array();
             manifest["failed"] = nlohmann::json::array();
+            manifest["warnings"] = nlohmann::json::array();
             std::ostringstream combined_dump;
+            bool runtime_snapshot_ready = !advanced;
             try {
+                size_t image_index = 0;
                 for (auto& image : Image::GetImages()) {
-                    Il2CppImage* info = image.GetInfo();
-                    if (!image.IsValid() || !info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name)) continue;
-                    loaded_images.push_back(info);
-                    std::string file_name = dummy_dll_builder::image_file_name(info);
-                    std::string normalized_name = dummy_lower(file_name);
-                    std::string assembly_name = dummy_lower(dummy_dll_builder::image_assembly_name(info));
-                    if (exclude_names.count(normalized_name) || exclude_names.count(assembly_name)) continue;
-                    if (!include_names.empty() && !include_names.count(normalized_name) && !include_names.count(assembly_name)) continue;
-                    if (include_names.empty() && !include_all && dummy_is_core_assembly(file_name)) continue;
-                    selected_images.push_back(info);
+                    ++image_index;
+                    try {
+                        Il2CppImage* info = image.GetInfo();
+                        if (!image.IsValid() || !info || !is_valid_pointer(info) || !is_readable(info, sizeof(Il2CppImage)) || !info->name || !is_valid_pointer(info->name)) continue;
+                        loaded_images.push_back(info);
+                        std::string file_name = dummy_dll_builder::image_file_name(info);
+                        std::string normalized_name = dummy_lower(file_name);
+                        std::string assembly_name = dummy_lower(dummy_dll_builder::image_assembly_name(info));
+                        if (exclude_names.count(normalized_name) || exclude_names.count(assembly_name)) continue;
+                        if (!include_names.empty() && !include_names.count(normalized_name) && !include_names.count(assembly_name)) continue;
+                        if (include_names.empty() && !include_all && dummy_is_core_assembly(file_name)) continue;
+                        selected_images.push_back(info);
+                    } catch (const std::exception& error) {
+                        manifest["failed"].push_back({{"name", "<image_" + std::to_string(image_index) + ">"}, {"stage", "enumeration"}, {"error", error.what() ? error.what() : "assembly enumeration failed"}});
+                    } catch (...) {
+                        manifest["failed"].push_back({{"name", "<image_" + std::to_string(image_index) + ">"}, {"stage", "enumeration"}, {"error", "assembly enumeration failed"}});
+                    }
                 }
                 auto runtime_values = std::make_shared<dummy_runtime_snapshot_context>();
                 if (advanced) {
@@ -3519,18 +3746,22 @@ namespace BNM_APP_NAMESPACE {
                     };
                     if (!mt_on_main_thread()) {
                         if (!mt_install()) {
-                            res.status = 503;
-                            res.set_content("Advanced DummyDll export requires the Unity main-thread dispatcher", "text/plain; charset=utf-8");
-                            return;
-                        }
-                        std::string collect_result;
-                        if (!mt_call_string(collect_runtime_values, collect_result, 15000)) {
-                            res.status = 504;
-                            res.set_content("Advanced DummyDll export timed out while collecting runtime snapshots", "text/plain; charset=utf-8");
-                            return;
+                            manifest["warnings"].push_back("Main-thread dispatcher unavailable; advanced runtime snapshots were skipped");
+                        } else {
+                            std::string collect_result;
+                            runtime_snapshot_ready = mt_call_string(collect_runtime_values, collect_result, 30000);
+                            if (!runtime_snapshot_ready)
+                                manifest["warnings"].push_back(collect_result.empty() ? "Advanced runtime snapshot collection failed" : collect_result);
                         }
                     } else {
-                        collect_runtime_values();
+                        try {
+                            collect_runtime_values();
+                            runtime_snapshot_ready = true;
+                        } catch (const std::exception& error) {
+                            manifest["warnings"].push_back(error.what() ? error.what() : "Advanced runtime snapshot collection failed");
+                        } catch (...) {
+                            manifest["warnings"].push_back("Advanced runtime snapshot collection failed");
+                        }
                     }
                     combined_dump << dummy_runtime_snapshot_attribute_source();
                     combined_dump << dummy_arm64_method_analysis_attribute_source();
@@ -3544,7 +3775,7 @@ namespace BNM_APP_NAMESPACE {
                         if (advanced) {
                             builder.advanced_dump = true;
                             dummy_prepare_advanced_method_sources(builder);
-                            dummy_prepare_runtime_field_descriptions(builder, *runtime_values);
+                            if (runtime_snapshot_ready) dummy_prepare_runtime_field_descriptions(builder, *runtime_values);
                         }
                         std::vector<uint8_t> image_bytes = builder.build_pe();
                         if (image_bytes.empty() || image_bytes.size() > 64u * 1024u * 1024u) throw std::runtime_error("invalid or oversized output");
@@ -3566,19 +3797,29 @@ namespace BNM_APP_NAMESPACE {
                         manifest["failed"].push_back({{"name", file_name}, {"error", "assembly export failed"}});
                     }
                     try {
-                        std::string source = dummy_build_dump_cs(info, advanced, advanced ? runtime_values.get() : nullptr);
-                        combined_dump << source << "\n";
-                        if (advanced) {
-                            std::string sidecar_name = file_name;
-                            if (sidecar_name.size() >= 4 && sidecar_name.substr(sidecar_name.size() - 4) == ".dll")
-                                sidecar_name.resize(sidecar_name.size() - 4);
-                            std::string sidecar_source = dummy_runtime_snapshot_attribute_source();
-                            sidecar_source += dummy_arm64_method_analysis_attribute_source();
-                            sidecar_source += source;
-                            std::vector<uint8_t> sidecar(sidecar_source.begin(), sidecar_source.end());
-                            package_files.emplace_back("Reconstructed/" + sidecar_name + ".cs", std::move(sidecar));
+                        std::string dump_error;
+                        std::string source = dummy_build_dump_cs(info, advanced, advanced && runtime_snapshot_ready ? runtime_values.get() : nullptr, &dump_error);
+                        if (source.empty()) {
+                            manifest["failed"].push_back({{"name", file_name}, {"stage", "dump_cs"}, {"error", dump_error.empty() ? "assembly produced no source" : dump_error}});
+                        } else {
+                            combined_dump << source << "\n";
+                            if (!dump_error.empty()) manifest["failed"].push_back({{"name", file_name}, {"stage", "dump_cs_partial"}, {"error", dump_error}});
+                            if (advanced) {
+                                std::string sidecar_name = file_name;
+                                if (sidecar_name.size() >= 4 && sidecar_name.substr(sidecar_name.size() - 4) == ".dll")
+                                    sidecar_name.resize(sidecar_name.size() - 4);
+                                std::string sidecar_source = dummy_runtime_snapshot_attribute_source();
+                                sidecar_source += dummy_arm64_method_analysis_attribute_source();
+                                sidecar_source += source;
+                                std::vector<uint8_t> sidecar(sidecar_source.begin(), sidecar_source.end());
+                                package_files.emplace_back("Reconstructed/" + sidecar_name + ".cs", std::move(sidecar));
+                            }
                         }
-                    } catch (...) {}
+                    } catch (const std::exception& error) {
+                        manifest["failed"].push_back({{"name", file_name}, {"stage", "dump_cs"}, {"error", error.what() ? error.what() : "assembly source generation failed"}});
+                    } catch (...) {
+                        manifest["failed"].push_back({{"name", file_name}, {"stage", "dump_cs"}, {"error", "assembly source generation failed"}});
+                    }
                 }
             } catch (...) {
                 manifest["error"] = "assembly enumeration failed";
@@ -3587,7 +3828,29 @@ namespace BNM_APP_NAMESPACE {
             package_files.emplace_back("dump.cs", std::vector<uint8_t>(dump_text.begin(), dump_text.end()));
             std::string manifest_text = manifest.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
             package_files.emplace_back("manifest.json", std::vector<uint8_t>(manifest_text.begin(), manifest_text.end()));
-            std::vector<uint8_t> zip = dummy_build_zip(package_files);
+            manifest["selected_assemblies"] = selected_images.size();
+            manifest["runtime_snapshot_available"] = runtime_snapshot_ready;
+            manifest["exported_assemblies"] = manifest["assemblies"].size();
+            manifest["failed_entries"] = manifest["failed"].size();
+            std::string final_manifest = manifest.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
+            for (auto& package_file : package_files) {
+                if (package_file.first == "manifest.json") {
+                    package_file.second.assign(final_manifest.begin(), final_manifest.end());
+                    break;
+                }
+            }
+            std::vector<uint8_t> zip;
+            try {
+                zip = dummy_build_zip(package_files);
+            } catch (const std::exception& error) {
+                res.status = 500;
+                res.set_content(std::string("DummyDll archive creation failed: ") + (error.what() ? error.what() : "unknown error"), "text/plain; charset=utf-8");
+                return;
+            } catch (...) {
+                res.status = 500;
+                res.set_content("DummyDll archive creation failed", "text/plain; charset=utf-8");
+                return;
+            }
             if (zip.empty() || zip.size() > 128u * 1024u * 1024u) {
                 res.status = 413;
                 res.set_content("DummyDll archive exceeds the export size limit", "text/plain; charset=utf-8");

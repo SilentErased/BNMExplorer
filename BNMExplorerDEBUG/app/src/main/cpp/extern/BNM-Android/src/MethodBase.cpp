@@ -38,9 +38,11 @@ MethodBase &MethodBase::SetInstance(IL2CPP::Il2CppObject *val)  {
 }
 
 MethodBase MethodBase::GetGeneric(const std::initializer_list<CompileTimeClass> &templateTypes) const {
-    if (!_data) return {};
-    BNM_LOG_WARN_IF(!_data->is_generic, DBG_BNM_MSG_MethodBase_GetGeneric_Warn, str().c_str());
-    if (!_data->is_generic) return {};
+    return GetGeneric(std::vector<CompileTimeClass>(templateTypes));
+}
+
+MethodBase MethodBase::GetGeneric(const std::vector<CompileTimeClass> &templateTypes) const {
+    if (!_data || !_data->is_generic || _data->is_inflated || templateTypes.empty() || templateTypes.size() > 32) return {};
     return Internal::TryMakeGenericMethod(*this, templateTypes);
 }
 

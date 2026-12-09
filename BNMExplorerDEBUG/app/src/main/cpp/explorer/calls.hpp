@@ -405,7 +405,9 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const
     entry->is_static = (mi->flags & 0x10) != 0;
     entry->param_count = (int)mi->parameters_count;
     for (int i = 0; i < entry->param_count; i++) {
-        entry->kinds[i] = kind_from_type(bnm_method_parameter_type(mi, static_cast<uint32_t>(i)));
+        const Il2CppType* parameter_type = bnm_method_parameter_type(mi, static_cast<uint32_t>(i));
+        entry->kinds[i] = kind_from_type(parameter_type);
+        if (entry->kinds[i] == value_kind::enumeration) entry->kinds[i] = enum_underlying_kind(parameter_type);
         if (i) entry->params += ", ";
         entry->params += calls_short_type(type_full_name(bnm_method_parameter_type(mi, static_cast<uint32_t>(i))));
     }
@@ -652,7 +654,7 @@ static void calls_scene_new_classes(std::unordered_set<Il2CppClass*>& seen, std:
         }
     }
     if (!arr) return;
-    for (int i = 0; i < arr->capacity; i++) {
+    for (decltype(arr->capacity) i = 0; i < arr->capacity; i++) {
         Il2CppObject* o = arr->m_Items[i];
         if (!o || !is_valid_pointer(o)) continue;
         Il2CppClass* k = o->klass;

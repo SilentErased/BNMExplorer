@@ -20,7 +20,7 @@ namespace BNM_APP_NAMESPACE {
 #endif
 
 static const char* lua_prelude_source = R"lua(
-luabnm_build = "2026-12-06a"
+luabnm_build = "2026-12-09d"
 game_object = find_class("UnityEngine.GameObject")
 unity_object = find_class("UnityEngine.Object")
 time = find_class("UnityEngine.Time")
@@ -78,6 +78,90 @@ function assembly(asm_name)
   return a
 end
 )lua";
+
+static int l_luabnm_capabilities(lua_State* L) {
+    lua_newtable(L);
+    lua_pushstring(L, "2026-12-09d");
+    lua_setfield(L, -2, "version");
+    lua_pushstring(L, "arm64-il2cpp");
+    lua_setfield(L, -2, "runtime");
+
+    lua_newtable(L);
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "reference_parameters");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "generic_reference_parameters");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "byref_raw_addresses");
+    lua_pushinteger(L, lua_hook_max_params);
+    lua_setfield(L, -2, "max_parameters");
+    lua_pushinteger(L, lua_hook_int_regs - 2);
+    lua_setfield(L, -2, "integer_argument_registers");
+    lua_pushinteger(L, lua_hook_fp_regs);
+    lua_setfield(L, -2, "float_argument_registers");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "signature_overload_selection");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "same_address_callback_reuse");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "generic_method_body_hooks");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "stack_argument_forwarding");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "general_aggregate_returns");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "value_type_instance_hooks");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "detour_removal_on_unhook");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "slot_reuse_after_unhook");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "unhook_is_soft_disable");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "binary_chunks_disabled");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "timeout_bypass_closed");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "reflection_cursor");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "null_reference_override");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "native_crash_recovery");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "async_task_observation");
+    lua_newtable(L);
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "System.Threading.CancellationToken");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "System.DateTime");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "System.TimeSpan");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "System.Guid");
+    lua_setfield(L, -2, "raw_struct_parameter_types");
+    lua_setfield(L, -2, "hooks");
+
+    lua_newtable(L);
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "incremental_class_cursor");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "assembly_path_filter");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "scan_budget_reports_more");
+    lua_pushinteger(L, 64);
+    lua_setfield(L, -2, "default_class_budget");
+    lua_setfield(L, -2, "reflection");
+
+    lua_newtable(L);
+    lua_pushboolean(L, g_mt_ready.load(std::memory_order_acquire));
+    lua_setfield(L, -2, "main_thread_dispatcher_ready");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "thread_status_query");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "cross_dispatcher_hook_collision_checks");
+    lua_setfield(L, -2, "scheduler");
+    return 1;
+}
 
 static void register_function(lua_State* L, const char* name, lua_CFunction fn) {
     lua_pushcfunction(L, fn);
@@ -177,6 +261,9 @@ static void luabnm_openlibs(lua_State* L) {
     register_function(L, "set_tick_hook", l_set_tick_hook);
     register_function(L, "has_tick_hook", l_has_tick_hook);
     register_function(L, "main_thread", l_main_thread);
+    register_function(L, "is_main_thread", l_is_main_thread);
+    register_function(L, "main_thread_status", l_main_thread_status);
+    register_function(L, "luabnm_capabilities", l_luabnm_capabilities);
     register_function(L, "on_game_start", l_on_game_start);
     register_lua_hooks(L);
     register_lua_reflect(L);
@@ -223,7 +310,7 @@ static lua_State* rt_ensure_state() {
             lua_sethook(L, rt_deadline_hook, LUA_MASKCOUNT, 10000);
             g_rt.deadline = rt_now() + exec_timeout_seconds;
             err = luaL_loadbuffer(L, lua_prelude_source, strlen(lua_prelude_source), "=prelude");
-            if (!err) err = lua_pcall(L, 0, 0, 0);
+            if (!err) err = rt_pcall(L, 0, 0, 0);
             g_rt.deadline = 0.0;
         }
         if (err) {
@@ -294,7 +381,7 @@ static std::string execute_lua_chunk_impl(const std::string& code, const std::st
                 stage = "execute_chunk";
                 rt_push_error_handler(L);
                 lua_insert(L, base + 1);
-                err = lua_pcall(L, 0, LUA_MULTRET, base + 1);
+                err = rt_pcall(L, 0, LUA_MULTRET, base + 1);
                 if (err) {
                     error_text = "RuntimeError: ";
                     if (lua_isstring(L, -1)) {

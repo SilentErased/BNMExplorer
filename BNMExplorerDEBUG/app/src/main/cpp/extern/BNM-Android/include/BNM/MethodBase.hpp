@@ -3,6 +3,7 @@
 #include "UserSettings/GlobalSettings.hpp"
 #include "Il2CppHeaders.hpp"
 #include "Class.hpp"
+#include <vector>
 
 // NOLINTBEGIN
 namespace BNM {
@@ -65,6 +66,7 @@ namespace BNM {
             @return Typed method if method is valid and generic, otherwise empty method.
         */
         MethodBase GetGeneric(const std::initializer_list<CompileTimeClass> &templateTypes) const;
+        MethodBase GetGeneric(const std::vector<CompileTimeClass> &templateTypes) const;
 
         /**
             @brief Get overridden method of current virtual method.

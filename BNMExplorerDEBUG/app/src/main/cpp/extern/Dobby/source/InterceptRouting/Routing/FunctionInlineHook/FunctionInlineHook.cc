@@ -37,15 +37,17 @@ PUBLIC int DobbyHook(void *address, dobby_dummy_func_t replace_func, dobby_dummy
   auto *routing = new FunctionInlineHookRouting(entry, replace_func);
   routing->Prepare();
   routing->DispatchRouting();
-
-  // set origin func entry with as relocated instructions
-  if (origin_func) {
-    *origin_func = (dobby_dummy_func_t)entry->relocated_addr;
+  if (!entry->relocated_addr || !entry->relocated_size || !entry->origin_insn_size ||
+      entry->origin_insn_size > sizeof(entry->origin_insns)) {
+    ERROR_LOG("[DobbyHook] instruction relocation failed for %p", address);
+    return RS_FAILED;
+  }
+  if (!routing->Commit()) {
+    ERROR_LOG("[DobbyHook] code patch failed for %p", address);
+    return RS_FAILED;
   }
 
-  routing->Commit();
-
+  if (origin_func) *origin_func = (dobby_dummy_func_t)entry->relocated_addr;
   Interceptor::SharedInstance()->add(entry);
-
   return RS_SUCCESS;
 }

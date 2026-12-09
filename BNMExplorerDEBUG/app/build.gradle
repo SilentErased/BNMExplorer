@@ -10,8 +10,8 @@ android {
         applicationId "com.silenterased.bnmexplorer"
         minSdk 27
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode 5
+        versionName "5.0"
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -22,6 +22,9 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            ndk {
+                debugSymbolLevel 'SYMBOL_TABLE'
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -44,6 +47,48 @@ android {
     lint {
         checkReleaseBuilds = false
         abortOnError = false
+    }
+}
+
+
+tasks.register('build_stripped_native_debug') {
+    group = 'build'
+    description = 'Builds only the ARM64 native library and writes its stripped copy to intermediates.'
+    dependsOn(tasks.matching { it.name.startsWith('buildCMakeDebug') })
+    doLast {
+        def native_roots = [file("$projectDir/.cxx/Debug"), file("$buildDir/intermediates/cxx/Debug")]
+        def native_outputs = []
+        native_roots.findAll { it.exists() }.each { native_root ->
+            native_outputs.addAll(fileTree(native_root) {
+                include '**/obj/arm64-v8a/libBNMExplorer.so'
+                include '**/arm64-v8a/libBNMExplorer.so'
+            }.files)
+        }
+        if (native_outputs.isEmpty()) {
+            throw new GradleException('ARM64 libBNMExplorer.so was not produced by the CMake build')
+        }
+        def native_library = native_outputs.max { it.lastModified() }
+        def ndk_root = android.ndkDirectory
+        if (ndk_root == null || !ndk_root.exists()) {
+            throw new GradleException('Android NDK directory is unavailable')
+        }
+        def strip_tools = fileTree(new File(ndk_root, 'toolchains/llvm/prebuilt')) {
+            include '**/bin/llvm-strip'
+            include '**/bin/llvm-strip.exe'
+        }.files
+        def strip_tool = strip_tools.find { it.name == 'llvm-strip.exe' } ?: strip_tools.find { it.name == 'llvm-strip' }
+        if (strip_tool == null) {
+            throw new GradleException('NDK llvm-strip executable was not found')
+        }
+        def output_directory = file("$buildDir/intermediates/stripped_native_libs/debug/stripDebugDebugSymbols/out/lib/arm64-v8a")
+        output_directory.mkdirs()
+        def output_library = new File(output_directory, 'libBNMExplorer.so')
+        java.nio.file.Files.copy(native_library.toPath(), output_library.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        exec {
+            commandLine strip_tool.absolutePath, '--strip-debug', '--strip-unneeded', output_library.absolutePath
+        }
+        println "Unstripped ARM64 native library: ${native_library.length()} bytes"
+        println "Stripped ARM64 native library: ${output_library.length()} bytes (${output_library.absolutePath})"
     }
 }
 

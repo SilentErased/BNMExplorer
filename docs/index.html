@@ -664,7 +664,7 @@ end)`)
 
 G('ref','Network and data',[
 E('http_request','http.request','http.request(options) -> response',
-'Blocking request. It blocks the calling thread for up to the timeout, and on the main thread that freezes the game. Use the async versions in anything that runs per frame.\n\nA successful response is {{{ok = true, status, body, headers}}} with lowercased header names. A failed connection is {{{ok = false, error, error_code}}}. A default User-Agent of {{LuaBNM}} is always sent.\n\nThe bundled OpenSSL does not see the Android CA store, so every https request fails with {{SSL server verification failed}} unless verification is off or a CA file is set. Call {{http.set_ssl_verify(false)}} at the top of the script.',
+'Blocking request. It blocks the calling thread for up to the timeout, and on the main thread that freezes the game. Use the async versions in anything that runs per frame.\n\nA successful response is {{{ok = true, status, body, headers}}} with lowercased header names. A failed connection is {{{ok = false, error, error_code}}}. A default User-Agent of {{LuaBNM}} is always sent.\n\nTLS certificate verification is disabled by default for HTTP and HTTPS requests. Call {{http.set_ssl_verify(true)}} to enable server certificate and hostname verification. A request can override the global setting with its {{verify}} field; use {{http.set_ca_file(path)}} to provide a PEM bundle when verification is enabled.',
 R`http.set_ssl_verify(false)
 
 local response = http.request({
@@ -705,7 +705,7 @@ R`http.get_async("http://example.com/big.json", function(r)
   print("got", #r.body, "bytes")
 end)`),
 E('http_ssl','http.set_ssl_verify / set_ca_file','http.set_ssl_verify([enabled]) -> boolean\nhttp.set_ca_file([path]) -> boolean',
-'{{set_ssl_verify}} gets or sets the global default. {{set_ca_file}} points verification at a PEM bundle. Relative paths resolve inside the workspace, so upload a {{cacert.pem}} (the Mozilla bundle from curl.se) and call it once per session. Call it with no argument to clear.',
+'{{set_ssl_verify}} gets or sets the global certificate-verification default, which is disabled initially. Pass {{true}} to enable verification. {{set_ca_file}} points verification at a PEM bundle; relative paths resolve inside the workspace. Call it with no argument to clear.',
 R`http.set_ssl_verify(true)
 http.set_ca_file("cacert.pem")
 print(http.set_ssl_verify())`),
@@ -936,7 +936,7 @@ print(find_shader())`)
 
 G('ref','Signal',[
 E('signal_overview','Signal overview','signal.*',
-'Signal shows a Unity camera in the explorer page and sends keyboard and mouse input back to Lua through callbacks. It has three parts: a Lua script that picks or creates a camera, the native server in the game process, and the Signal tab in the browser.\n\nTwo capture paths exist. {{signal.start_camera}} runs a native private camera with an H.264 encoder and works on Built-in, URP and HDRP. The Lua JPEG path renders a camera on the main thread and calls {{signal.push_frame}}. It needs a tick hook and only works on the Built-in Render Pipeline.\n\nTwo bundled scripts use them: {{signal_stream_ws.lua}} mirrors a game camera and {{freecamera.lua}} flies a detached camera. Each one stops the previous run when it starts, so run one at a time. See the Examples tab.',
+'Signal displays the encoded camera stream in the explorer page and forwards keyboard and mouse input to Lua callbacks. The H.265 examples use one capture workflow: Lua creates a Camera and RenderTexture, calls Camera.Render() on the configured Unity main-thread tick, and sends the RenderTexture to the MediaCodec encoder. {{signal_stream_ws_h265.lua}} mirrors the selected game camera. {{freecamera_h265.lua}} uses the same encoder sequence with a detached free camera. {{freecamera.lua}} remains the legacy Lua JPEG example. Run one capture script at a time. See the Examples tab.',
 R`local cameras = signal.cameras()
 for _, camera in ipairs(cameras) do
   print(camera.id, camera.name, camera.enabled, camera.is_main)
@@ -947,33 +947,20 @@ R`local cameras = signal.refresh_cameras(true)
 if #cameras == 0 then
   print(json.encode(signal.camera_diagnostics()))
 end`),
-E('signal_select','signal.select_camera / selected_camera','signal.select_camera(id)\nsignal.selected_camera() -> table | nil',
-'Chooses the source camera for {{start_camera}} and reads back the current choice.',
-R`local cameras = signal.cameras()
-signal.select_camera(cameras[1].id)
-print(signal.selected_camera().name)`),
-E('signal_start','signal.start_camera','signal.start_camera([width], [height], [fps], [bitrate])',
-'Starts the native private capture camera and the H.264 encoder. Defaults are 960, 540, 30 and 4000000. Width is clamped to 320-1920, height to 180-1080, fps to 5-60 and bitrate to 1000000-30000000. Width and height are rounded down to even values. The private camera copies the settings of the source camera and follows its transform.\n\n!!! Reported issue: on at least one game this call failed with {{could not allocate the Signal ReadPixels Texture2D}}. The cause is not tracked down yet. The Lua JPEG path in {{freecamera.lua}} does not use this call.',
-R`if not has_tick_hook() then
-  pcall(set_tick_hook, "OVRManager", "LateUpdate")
-end
-
-local cameras = signal.cameras()
-signal.select_camera(cameras[1].id)
-signal.start_camera(960, 540, 30, 4000000)
-
-after(30, function()
-  signal.stop_camera()
-end)`),
-E('signal_stop','signal.stop_camera / camera_status','signal.stop_camera()\nsignal.camera_status() -> table',
-'{{stop_camera}} stops the encoder and destroys the capture objects. {{camera_status}} returns the capture state: {{running, capture_backend, encoder_ready}}, frame counters, validity flags and {{error}}.',
-R`local status = signal.camera_status()
-print(status.running, status.capture_backend, status.encoder_ready)
-if status.error then print(status.error) end`),
-E('signal_rotation','signal.set_view_rotation / reset_view','signal.set_view_rotation(yaw, pitch)\nsignal.reset_view()',
-'Rotates or resets the native capture camera only. Pitch is clamped to -89..89. It has no effect on {{freecamera.lua}}, which moves its own camera.',
-R`signal.set_view_rotation(45, -10)
-after(3, function() signal.reset_view() end)`),
+E('signal_lifecycle','Signal encoder lifecycle','signal.set_codec(name)
+signal.stop_camera() -> true
+signal.camera_status() -> table',
+'Selects H.264 or H.265 for the next RenderTexture encoder start. {{stop_camera}} stops the active encoder. {{camera_status}} reports the encoder state, selected codec, input mode, submitted and dropped frames, and the last error. These calls should run on the Unity main thread.',
+R`signal.set_codec("h265")
+local status = signal.camera_status()
+print(status.codec, status.encoder_ready, status.encoder_state, status.error)`),
+E('signal_render_texture_encoder','signal.start_render_texture_encoder / push_rgba','signal.start_render_texture_encoder(render_texture, [width], [height], [fps], [bitrate]) -> \"texture\" | \"buffer\"\nsignal.push_rgba(data, width, height) -> boolean',
+'Uses a Lua-created RenderTexture as the MediaCodec source. GLES3 returns `texture` and sends the texture to the encoder surface. Other graphics APIs return `buffer`; read raw RGBA from the Texture2D and call `signal.push_rgba`. The RGBA call requires exactly width × height × 4 bytes. Select H.265 first with `signal.set_codec("h265")`. Both H.265 examples use this path without JPEG encoding.',
+R`signal.set_codec("h265")
+local render_texture = find_class("UnityEngine.RenderTexture"):new(640, 360, 24)
+render_texture:Create()
+local mode = signal.start_render_texture_encoder(render_texture, 640, 360, 30, 4000000)
+print(mode)`),
 E('signal_push','signal.push_frame','signal.push_frame(data, [content_type]) -> frame_id',
 'Submits one finished JPEG or PNG frame, from 1 byte to 8 MiB. Only the newest frame is kept, old frames are replaced. Send frames with this call and never with one HTTP request per frame.',
 R`local jpeg = fs.read("frame.jpg")
@@ -999,7 +986,7 @@ signal.keyboard(nil)`),
 E('signal_http','Signal HTTP and WebSocket','/api/signal/*',
 'All routes live on the explorer port, 4192. The WebSocket listens on the explorer port plus one, 4193. The first WebSocket client is the controller and the others are view-only, up to 8 clients. For USB forwarding, forward both ports.',
 null,
-[['GET /api/signal/status','GET','Latest frame id, size, age and queued input count'],['GET /api/signal/capture/status','GET','Native capture state'],['POST /api/signal/capture/start','POST','JSON {width, height, fps, bitrate}. Defaults 1280, 720, 60, 8000000. Returns {"ok":true,"pending":true}'],['POST /api/signal/capture/stop','POST','Stop capture. /api/signal/camera/stop does the same'],['GET /api/signal/stream','GET','H.264 packets in the chunked SGN1 stream'],['GET /api/signal/video?after=ID','GET','One H.264 packet, 204 when none'],['POST /api/signal/frame','POST','Upload one JPEG or PNG, up to 8 MiB'],['GET /api/signal/frame?after=ID','GET','Newest custom frame, waits up to 900 ms, 204 when none'],['POST /api/signal/input','POST','JSON {"events":[{"type":"key_down","key":"W","code":"KeyW"}]}, up to 128 events'],['ws://DEVICE_IP:4193/api/signal/ws','WS','Binary image frames out, JSON input in']],null,{rh_title:'Routes',head:['Route','Method','Purpose']})
+[['GET /api/signal/status','GET','Latest frame id, size, age and queued input count'],['GET /api/signal/stream','GET','H.264/H.265 packets in the chunked SGN1 stream; the active codec is included in each packet header'],['GET /api/signal/video?after=ID','GET','One H.264/H.265 packet, 204 when none; response headers include codec, dimensions, PTS and keyframe state'],['POST /api/signal/frame','POST','Upload one JPEG or PNG, up to 8 MiB'],['GET /api/signal/frame?after=ID','GET','Newest custom frame, waits up to 900 ms, 204 when none'],['POST /api/signal/input','POST','JSON {"events":[{"type":"key_down","key":"W","code":"KeyW"}]}, up to 128 events'],['ws://DEVICE_IP:4193/api/signal/ws','WS','Binary image frames out, JSON input in']],null,{rh_title:'Routes',head:['Route','Method','Purpose']})
 ]);
 
 G('examples','Examples',[
@@ -1007,26 +994,12 @@ E('ex_freecam','Free camera (freecamera.lua)','/freecamera.lua',
 'Flies a detached camera with W/A/S/D and the mouse and streams it to the Signal tab. Run it from the Lua Workspace, open the Signal tab and click the picture to lock the pointer.\n\nIt creates its own {{signal_capture_camera}} object, starts at the pose of the source camera and never touches the player camera. Input comes from {{signal.keyboard}} and {{signal.mouse_move}}. It uses the Lua JPEG path, so it needs a main-thread tick hook and does not work on URP or HDRP. It calls {{cancel_all()}} at start, so do not run it next to a mod menu that relies on scheduled tasks.',
 null,
 [['W / A / S / D','keys','Move along the view direction, pitch included'],['Space or E / Ctrl or Q','keys','Up / down'],['Shift','key','Fast move, move_speed * fast_multiplier'],['Mouse','mouse','Look around, pitch clamped to -89..89'],['R','key','Back to the source camera pose'],['width, height, fps','config','640, 360, 30'],['jpeg_quality','config','60'],['camera_name','config','Source camera by name, default Camera.main'],['tick_class, tick_method','config','OVRManager, LateUpdate. Change for a game without the Oculus integration'],['move_speed, fast_multiplier','config','3 units per second, Shift x4'],['look_sensitivity','config','0.12 degrees per mouse pixel']],null,{src:'freecamera.lua',rh_title:'Controls and config',head:['Item','Kind','Notes']}),
-E('ex_stream','Stream a game camera (signal_stream_ws.lua)','/signal_stream_ws.lua',
-'Mirrors a game camera as it is. It tries native H.264 capture first and, on the Built-in Render Pipeline, falls back to a Lua JPEG loop. Set {{capture_mode}} to {{"auto"}}, {{"native"}} or {{"manual"}} at the top of the file. Starting it stops a previous Signal script.',
-null,null,null,{src:'signal_stream_ws.lua'}),
-E('ex_start_camera','Native capture for 30 seconds','signal.start_camera',
-'The smallest native capture script. It installs a tick hook if there is none, selects the first camera, streams for 30 seconds and stops. Open the Signal tab while it runs.\n\n!!! If this throws {{could not allocate the Signal ReadPixels Texture2D}} on your game, use the Lua JPEG scripts above instead. That error is known and not fixed yet.',
-R`if not has_tick_hook() then
-  pcall(set_tick_hook, "OVRManager", "LateUpdate")
-end
-
-local cameras = signal.cameras()
-signal.select_camera(cameras[1].id)
-signal.start_camera(960, 540, 30, 4000000)
-
-after(30, function()
-  signal.stop_camera()
-end)`,
-null,[['Check the status after a second',R`after(1, function()
-  local status = signal.camera_status()
-  print(status.running, status.capture_backend, status.encoder_ready, status.error)
-end)`]]),
+E('ex_stream_h265','H.265 stream example (signal_stream_ws_h265.lua)','/signal_stream_ws_h265.lua',
+'Mirrors the selected game camera using the same Lua-created Camera and RenderTexture sequence as the working free-camera example. It uses H.265 MediaCodec, a main-thread tick, and either direct texture input on GLES3 or RGBA buffer submission on other graphics APIs. Configure resolution, FPS, bitrate, source camera ID or source camera name at the top. There are no alternate capture modes.',
+null,null,null,{src:'signal_stream_ws_h265.lua'}),
+E('ex_freecam_h265','H.265 free camera (freecamera_h265.lua)','/freecamera_h265.lua',
+'Creates a Lua Camera and RenderTexture and feeds MediaCodec without JPEG. GLES3 uses direct texture input; other graphics APIs use RGBA buffers and YUV420 conversion. Controls: W/A/S/D, Space/E, Ctrl/Q, Shift, mouse look and R to reset.',
+null,null,null,{src:'freecamera_h265.lua'}),
 E('ex_signal_input','Read keyboard and mouse from the Signal tab','signal.keyboard',
 'Prints what the Signal tab sends and tracks which keys are held. Use the same shape for your own controls.',
 R`local held = {}

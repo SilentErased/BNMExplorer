@@ -186,22 +186,48 @@ Class Internal::TryMakeGenericClass(Class genericType, const std::vector<Compile
 }
 
 MethodBase Internal::TryMakeGenericMethod(const MethodBase &genericMethod, const std::vector<CompileTimeClass> &templateTypes) {
-    if (!vmData.RuntimeMethodInfo$$MakeGenericMethod_impl.IsValid() || !genericMethod.GetInfo()->is_generic) return {};
-    IL2CPP::Il2CppReflectionMethod reflectionMethod;
-    reflectionMethod.method = genericMethod.GetInfo();
+    auto* genericInfo = genericMethod.GetInfo();
+    auto* makeGenericInfo = vmData.RuntimeMethodInfo$$MakeGenericMethod_impl.GetInfo();
+    if (!genericInfo || !genericInfo->is_generic || genericInfo->is_inflated || templateTypes.empty() || templateTypes.size() > 32 ||
+        !makeGenericInfo || !makeGenericInfo->methodPointer || !il2cppMethods.il2cpp_runtime_invoke) return {};
 
-    // Il2cpp don't care about it
-#ifdef BNM_CHECK_INSTANCE_TYPE
-    reflectionMethod.object.klass = BNM::PRIVATE_INTERNAL::GetMethodClass(vmData.RuntimeMethodInfo$$MakeGenericMethod_impl._data);
-#endif
-    auto monoGenericsList = Structures::Mono::Array<MonoType *>::Create(templateTypes.size(), true);
-    for (IL2CPP::il2cpp_array_size_t i = 0; i < (IL2CPP::il2cpp_array_size_t) templateTypes.size(); ++i) (*monoGenericsList)[i] = templateTypes[i].ToClass().GetMonoType();
+    std::vector<MonoType *> monoTypes;
+    monoTypes.reserve(templateTypes.size());
+    for (const auto& templateType : templateTypes) {
+        Class targetClass = templateType.ToClass();
+        if (!targetClass.IsValid()) return {};
+        auto* monoType = targetClass.GetMonoType();
+        if (!monoType) return {};
+        monoTypes.push_back(monoType);
+    }
 
-    MethodBase typedGenericMethod = vmData.RuntimeMethodInfo$$MakeGenericMethod_impl[(void *)&reflectionMethod](monoGenericsList)->method;
+    auto* monoGenericsList = Structures::Mono::Array<MonoType *>::Create(monoTypes, true);
+    if (!monoGenericsList) return {};
 
+    IL2CPP::Il2CppReflectionMethod reflectionMethod{};
+    reflectionMethod.object.klass = BNM::PRIVATE_INTERNAL::GetMethodClass(makeGenericInfo);
+    reflectionMethod.method = genericInfo;
+    if (!reflectionMethod.object.klass) {
+        monoGenericsList->Destroy();
+        return {};
+    }
+
+    void* arguments[] = {&monoGenericsList};
+    IL2CPP::Il2CppException* exception = nullptr;
+    auto* typedReflectionMethod = (IL2CPP::Il2CppReflectionMethod*)il2cppMethods.il2cpp_runtime_invoke(
+        makeGenericInfo, &reflectionMethod, arguments, &exception);
     monoGenericsList->Destroy();
 
-    return typedGenericMethod;
+    if (exception || !typedReflectionMethod || !BNM::IsAllocated(typedReflectionMethod) || !typedReflectionMethod->method)
+        return {};
+
+    auto* typedInfo = const_cast<IL2CPP::MethodInfo*>(typedReflectionMethod->method);
+    if (!BNM::IsAllocated(typedInfo) || !typedInfo->methodPointer || (typedInfo->is_generic && !typedInfo->is_inflated))
+        return {};
+
+    MethodBase result(typedReflectionMethod);
+    result._instance = genericMethod._instance;
+    return result;
 }
 
 Class Internal::GetPointer(Class target) {

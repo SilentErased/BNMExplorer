@@ -69,7 +69,7 @@ Welcome to the official documentation for **BNM (ByNameModding)** — a modern, 
    - UnityAction event wiring (`BNM::CreateUnityAction`)
 
 9. **[Asynchronous, Coroutines & Tasks](async-coroutine-task.md)**
-   - C++20 `co_await` Task Bridge (`BNM::Task<T>`) for `System.Threading.Tasks.Task<T>` & `UniTask`
+   - C++20 `co_await` Task Bridge (`BNM::Task<T>`) for `System.Threading.Tasks.Task<T>` and `Task`
    - Unity Coroutine Engine (`BNM::Coroutine::IEnumerator`, all `YieldInstruction` types, `.Get()`, `()`)
    - Asynchronous Scene Loading (`AsyncOperation`)
 

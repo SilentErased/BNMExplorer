@@ -62,6 +62,18 @@ struct lua_runtime_state {
 };
 
 static lua_runtime_state g_rt;
+
+static int rt_pcall(lua_State* L, int nargs, int nresults, int error_handler) {
+    int status = lua_pcall(L, nargs, nresults, error_handler);
+    if (L && lua_gettimeout(L)) {
+        lua_settimeout(L, 0);
+        if (status == 0) {
+            lua_pushliteral(L, "script timeout");
+            status = LUA_ERRRUN;
+        }
+    }
+    return status;
+}
 static const size_t max_async_output = 65536;
 static const size_t max_exec_output = 262144;
 static const double exec_timeout_seconds = 5.0;
@@ -303,7 +315,7 @@ static void rt_run_deferred(lua_State* L) {
             lua_pushlightuserdata(L, &cb);
             lua_pushcclosure(L, rt_deferred_dispatch, 1);
             g_rt.deadline = rt_now() + callback_timeout_seconds;
-            if (lua_pcall(L, 0, 0, base + 1))
+            if (rt_pcall(L, 0, 0, base + 1))
                 rt_report_error(L, "AsyncCallbackError: ");
         } catch (const std::exception& e) {
             try { rt_append_output(std::string("AsyncCallbackError: ") + e.what()); } catch (...) {}
@@ -319,7 +331,7 @@ static void rt_run_deferred(lua_State* L) {
 
 static void rt_deadline_hook(lua_State* L, lua_Debug*) {
     if (g_rt.deadline > 0.0 && rt_now() > g_rt.deadline) {
-        g_rt.deadline = 0.0;
+        lua_settimeout(L, 1);
         luaL_error(L, "script timeout");
     }
 }
@@ -368,7 +380,7 @@ static void rt_pump_main_locked(lua_State* L) {
             rt_push_error_handler(L);
             lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
             g_rt.deadline = rt_now() + callback_timeout_seconds;
-            if (lua_pcall(L, 0, 0, base + 1))
+            if (rt_pcall(L, 0, 0, base + 1))
                 rt_report_error(L, "MainThreadError: ");
         } catch (const std::exception& e) {
             try { rt_append_output(std::string("MainThreadNativeException: ") + (e.what() ? e.what() : "unknown")); } catch (...) {}
@@ -396,7 +408,7 @@ static void rt_run_task(lua_State* L, int id) {
         rt_push_error_handler(L);
         lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
         g_rt.deadline = rt_now() + callback_timeout_seconds;
-        int err = lua_pcall(L, 0, 0, base + 1);
+        int err = rt_pcall(L, 0, 0, base + 1);
         if (err) {
             char label[64];
             snprintf(label, sizeof(label), "TaskError (task %d): ", id);
@@ -454,7 +466,11 @@ static void rt_worker_loop() noexcept {
                 attached = BNM::CurrentIl2CppThread() != nullptr;
                 if (!attached) continue;
             }
-            if (g_rt.main_hook_active.load()) continue;
+            if (!g_mt_ready.load(std::memory_order_acquire)) {
+                mt_install();
+                if (g_mt_ready.load(std::memory_order_acquire)) continue;
+            }
+            if (g_mt_ready.load(std::memory_order_acquire)) continue;
             std::unique_lock<std::recursive_mutex> lk(g_rt.mtx, std::try_to_lock);
             if (!lk.owns_lock()) continue;
             rt_pump_locked();
@@ -488,7 +504,8 @@ static void rt_ensure_worker() {
 }
 
 static void rt_pump_from_main() {
-    g_mt_tid.store((int)syscall(SYS_gettid), std::memory_order_release);
+    mt_pump_scope pump_scope;
+    mt_capture_main_thread();
     try {
         std::unique_lock<std::recursive_mutex> lk(g_rt.mtx, std::try_to_lock);
         if (!lk.owns_lock()) return;
@@ -507,6 +524,7 @@ static void rt_pump_from_main() {
 }
 
 static std::atomic<void (*)(void*)> g_tick_original{nullptr};
+static std::atomic<void*> g_tick_address{nullptr};
 
 static void tick_trampoline(void* self) noexcept {
     try {
@@ -576,6 +594,35 @@ static int l_on_game_start(lua_State* L) {
     return add_task(L, 0.1, 0.25, false, true);
 }
 
+static int l_is_main_thread(lua_State* L) {
+    lua_pushboolean(L, mt_on_main_thread() ? 1 : 0);
+    return 1;
+}
+
+static int l_main_thread_status(lua_State* L) {
+    lua_newtable(L);
+    lua_pushboolean(L, g_mt_ready.load(std::memory_order_acquire));
+    lua_setfield(L, -2, "ready");
+    lua_pushboolean(L, mt_on_main_thread());
+    lua_setfield(L, -2, "on_main_thread");
+    lua_pushboolean(L, mt_pumping());
+    lua_setfield(L, -2, "pumping");
+    lua_pushboolean(L, g_rt.main_hook_active.load(std::memory_order_acquire));
+    lua_setfield(L, -2, "tick_hook_installed");
+    lua_pushinteger(L, g_mt_pending.load(std::memory_order_relaxed));
+    lua_setfield(L, -2, "pending");
+    lua_pushinteger(L, g_mt_tid.load(std::memory_order_acquire));
+    lua_setfield(L, -2, "thread_id");
+    {
+        std::lock_guard<std::mutex> lock(g_mt_install_mtx);
+        lua_pushlstring(L, g_mt_hooked_name.data(), g_mt_hooked_name.size());
+        lua_setfield(L, -2, "hooked_methods");
+        lua_pushlstring(L, g_mt_error.data(), g_mt_error.size());
+        lua_setfield(L, -2, "error");
+    }
+    return 1;
+}
+
 static int l_main_thread(lua_State* L) {
     luaL_checktype(L, 1, LUA_TFUNCTION);
     lua_settop(L, 1);
@@ -641,13 +688,19 @@ static int l_set_tick_hook(lua_State* L) {
     if (!MethodBase(mi).IsValid()) return luaL_error(L, "method '%s' is invalid", method_name);
     void (*original)(void*) = (void (*)(void*))mi->methodPointer;
     if (!original) return luaL_error(L, "method '%s' has no original body", method_name);
+    if (mt_owns_hook_target((void*)mi->methodPointer)) return luaL_error(L, "tick hook target is already reserved by the main-thread dispatcher");
+    if (g_tick_address.load(std::memory_order_acquire) == (void*)mi->methodPointer || native_hook_target_registered((void*)mi->methodPointer)) return luaL_error(L, "tick hook target is already registered by another hook");
+    if (!native_hook_target_reserve((void*)mi->methodPointer)) return luaL_error(L, "tick hook target was registered concurrently by another hook");
     g_tick_original.store(original, std::memory_order_release);
     void (*hook_original)(void*) = nullptr;
     if (!InvokeHook(MethodBase(mi), tick_trampoline, hook_original) || !hook_original) {
         g_tick_original.store(nullptr, std::memory_order_release);
+        g_tick_address.store(nullptr, std::memory_order_release);
+        native_hook_target_release((void*)mi->methodPointer);
         return luaL_error(L, "failed to hook '%s'", method_name);
     }
     g_tick_original.store(hook_original, std::memory_order_release);
+    g_tick_address.store((void*)mi->methodPointer, std::memory_order_release);
     g_rt.main_hook_active.store(true, std::memory_order_release);
     lua_pushboolean(L, 1);
     return 1;
@@ -686,6 +739,11 @@ static int l_safe_pcall(lua_State* L) {
         rt_push_error_handler(L);
         lua_insert(L, 1);
         status = lua_pcall(L, base - 1, LUA_MULTRET, 1);
+        if (lua_gettimeout(L)) {
+            lua_settop(L, 0);
+            lua_pushliteral(L, "script timeout");
+            return lua_error(L);
+        }
         if (status) {
             lua_pushboolean(L, 0);
             lua_insert(L, 2);
@@ -699,6 +757,11 @@ static int l_safe_pcall(lua_State* L) {
         return lua_gettop(L);
     }
     status = lua_pcall(L, base - 1, LUA_MULTRET, 0);
+    if (lua_gettimeout(L)) {
+        lua_settop(L, 0);
+        lua_pushliteral(L, "script timeout");
+        return lua_error(L);
+    }
     lua_pushboolean(L, status == 0);
     lua_insert(L, 1);
     return lua_gettop(L);

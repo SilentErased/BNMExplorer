@@ -31,7 +31,7 @@ namespace BNM::UnityEngine {
             auto cls = BNM::Defaults::Get<Texture2D>().ToClass();
             auto instance = (Texture2D *) cls.CreateNewInstance();
             if (!instance) return nullptr;
-            static auto ctor4 = cls.GetMethod(BNM_OBFUSCATE(".ctor"), 4).cast<void>();
+            static auto ctor4 = cls.GetMethod(BNM_OBFUSCATE(".ctor"), {"width", "height", "textureFormat", "mipChain"}).cast<void>();
             if (ctor4.IsValid()) {
                 ctor4[(void *)instance](width, height, textureFormat, mipChain);
                 return instance;

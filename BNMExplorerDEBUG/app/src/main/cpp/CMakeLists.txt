@@ -5,6 +5,20 @@ project("BNMExplorer")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+option(bnm_enable_thin_lto "Enable ThinLTO for Android release builds" ON)
+option(bnm_enable_hidden_visibility "Hide internal symbols in Android release builds" ON)
+
+if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    if(bnm_enable_thin_lto)
+        add_compile_options($<$<CONFIG:Release>:-flto=thin>)
+        add_link_options($<$<CONFIG:Release>:-flto=thin>)
+    endif()
+    if(bnm_enable_hidden_visibility)
+        add_compile_options($<$<CONFIG:Release>:-fvisibility=hidden>)
+        add_compile_options($<$<CONFIG:Release>:-fvisibility-inlines-hidden>)
+    endif()
+endif()
+
 set(CMAKE_C_FLAGS_RELEASE "-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables")
 set(CMAKE_CXX_FLAGS_RELEASE "-Os -ffunction-sections -fdata-sections")
 set(CMAKE_C_FLAGS_DEBUG "-Os -gline-tables-only -fno-omit-frame-pointer -ffunction-sections -fdata-sections")
@@ -27,8 +41,15 @@ macro(SET_OPTION option value)
     set(${option} ${value} CACHE INTERNAL "" FORCE)
 endmacro()
 
+option(bnm_enable_dobby_symbol_resolver "Enable Dobby symbol resolver support" OFF)
+
 SET_OPTION(DOBBY_DEBUG OFF)
 SET_OPTION(DOBBY_GENERATE_SHARED OFF)
+if(bnm_enable_dobby_symbol_resolver)
+    SET_OPTION(Plugin.SymbolResolver ON)
+else()
+    SET_OPTION(Plugin.SymbolResolver OFF)
+endif()
 add_subdirectory(extern/Dobby dobby)
 
 set(BNM_SOURCES
@@ -74,7 +95,7 @@ set(LUA_SOURCES
 )
 
 set_source_files_properties(${LUA_SOURCES} PROPERTIES LANGUAGE CXX)
-set_source_files_properties(${LUA_SOURCES} PROPERTIES COMPILE_FLAGS "-fexceptions -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O2 -fomit-frame-pointer")
+set_source_files_properties(${LUA_SOURCES} PROPERTIES COMPILE_FLAGS "-fexceptions -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Os -fomit-frame-pointer")
 
 add_library(${CMAKE_PROJECT_NAME} SHARED
         unity_dispatch.cpp
@@ -89,6 +110,7 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
 
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/BNMExplorer.map")
 
+set_source_files_properties(explorer/signal_capture.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 set_source_files_properties(extern/audio/stb_vorbis.c PROPERTIES LANGUAGE C)
 
 target_include_directories(${CMAKE_PROJECT_NAME}

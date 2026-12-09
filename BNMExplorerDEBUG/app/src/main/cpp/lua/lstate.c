@@ -95,6 +95,7 @@ static void preinit_state (lua_State *L, global_State *g) {
   L->size_ci = 0;
   L->nCcalls = L->baseCcalls = 0;
   L->status = 0;
+  L->timeout = 0;
   L->base_ci = L->ci = NULL;
   L->savedpc = NULL;
   L->errfunc = 0;

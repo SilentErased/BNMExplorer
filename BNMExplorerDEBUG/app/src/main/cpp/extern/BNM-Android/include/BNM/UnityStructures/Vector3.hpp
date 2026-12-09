@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include <cmath>
 
 #include "Vector2.hpp"
 
@@ -237,7 +238,7 @@ namespace BNM::Structures::Unity {
     Vector3 Vector3::OrthoNormalVectorFast(const Vector3& n) {
         Vector3 res{};
         constexpr float k1OverSqrt2 = 0.7071067811865475244008443621048490f;
-        if (abs(n.z) > k1OverSqrt2) {
+        if (std::abs(n.z) > k1OverSqrt2) {
             float a = n.y * n.y + n.z * n.z;
             float k = 1 / sqrt(a);
             res.x = 0;

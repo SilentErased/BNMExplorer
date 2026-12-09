@@ -1,6 +1,6 @@
 # Asynchronous, Coroutines & Tasks
 
-BNM provides native C++20 support for Unity Coroutines (`IEnumerator`) and asynchronous C# Tasks (`System.Threading.Tasks.Task<T>` and `UniTask`) using standard C++20 `co_await` syntax.
+BNM provides native C++20 support for Unity Coroutines (`IEnumerator`) and an awaitable wrapper for asynchronous C# `System.Threading.Tasks.Task<T>` and `Task`. `UniTask` is not implemented by this bridge.
 
 ---
 
@@ -73,62 +73,48 @@ behaviour->StartCoroutine(e);   // any Coroutine::* pointer is a valid IL2CPP IE
 
 ## 2. C++20 Task Bridge (`BNM::Task<T>`)
 
-BNM provides a C++20 awaitable wrapper for `System.Threading.Tasks.Task<T>` and `System.Threading.Tasks.Task` (void) that supports native `co_await`.
+`BNM::Task<T>` wraps an existing managed `System.Threading.Tasks.Task<T>`, and `BNM::Task<void>` wraps `System.Threading.Tasks.Task`. The wrapper is an awaitable value, not a C++ coroutine return type. Use it with a C++20 coroutine type whose `promise_type` permits arbitrary awaitables. `BNM::Coroutine::IEnumerator` currently deletes `await_transform`, so it cannot directly `co_await` this wrapper.
 
-### A. Using `co_await` with C# Tasks
+### A. Awaiting a managed Task
+
 ```cpp
 #include <BNM/Task.hpp>
 
-// C++20 Coroutine awaiting a C# async Task
-BNM::Task<void> DownloadPlayerDataAsync(int playerId) {
-    // Call C# async method returning Task<PlayerData>
-    auto getPlayerTaskObj = BNM::Class("Game.Net", "NetworkManager")
+NativeCoroutine DownloadPlayerDataAsync(int playerId) {
+    auto task_object = BNM::Class("Game.Net", "NetworkManager")
         .GetMethod("FetchPlayerAsync", 1)
         .cast<BNM::IL2CPP::Il2CppObject *>()(playerId);
 
-    // Wrap into BNM::Task<PlayerData *>
-    BNM::Task<BNM::IL2CPP::Il2CppObject *> task(getPlayerTaskObj);
-
-    // Asynchronously await completion without blocking the main thread
-    BNM::IL2CPP::Il2CppObject *playerData = co_await task;
-
-    BNM_LOG_INFO("Player data received asynchronously: %p", playerData);
+    BNM::Task<BNM::IL2CPP::Il2CppObject *> task(task_object);
+    BNM::IL2CPP::Il2CppObject *player_data = co_await task;
+    BNM_LOG_INFO("Task completed: %p", player_data);
 }
 ```
 
-### B. Polling & Status Inspection
+`NativeCoroutine` above represents an application-defined C++20 coroutine return type with a compatible `promise_type`; it is not supplied by `BNM::Task`.
+
+The bridge registers a managed `ContinueWith(Action<Task>)` continuation instead of spinning on `IsCompleted()`. When the current managed `SynchronizationContext` can provide a `TaskScheduler`, the continuation uses it. Otherwise it falls back to the one-argument `ContinueWith` overload, which may resume on a worker thread. Do not assume Unity API calls are safe from that fallback thread; marshal Unity work to the main thread when needed.
+
+A faulted or canceled task causes `co_await` to throw `std::runtime_error`. For fault details, inspect the managed exception using `Task::GetException()` before awaiting or retain the managed task reference for diagnostics.
+
+### B. Polling and result inspection
+
 ```cpp
 BNM::Task<int> task = ...;
 
-// Check task status non-blocking
 if (task.IsCompleted()) {
     if (task.IsCompletedSuccessfully()) {
         int result = task.GetResult();
         BNM_LOG_INFO("Task result: %d", result);
     } else if (task.IsFaulted()) {
-        auto exc = task.GetException();
-        BNM_LOG_ERR("Task failed with exception: %p", exc);
+        auto exception = task.GetException();
+        BNM_LOG_ERR("Task failed with exception: %p", exception);
     } else if (task.IsCanceled()) {
         BNM_LOG_WARN("Task was canceled.");
     }
 }
-
-// Blocking wait if necessary
-task.Wait();
 ```
+
+`IsCompleted()`, `IsFaulted()`, `IsCanceled()` and `IsCompletedSuccessfully()` are non-blocking status checks. `GetResult()` and `Wait()` are synchronous operations and can block the calling thread; avoid calling them on Unity's main thread while the task is incomplete.
 
 ---
-
-## 3. AsyncOperation Wrapper
-
-```cpp
-#include <BNM/UnityStructures/AsyncOperation.hpp>
-#include <BNM/UnityStructures/SceneManager.hpp>
-
-// Load scene asynchronously
-BNM::UnityEngine::AsyncOperation *asyncOp = BNM::UnityEngine::SceneManagement::SceneManager::LoadSceneAsync("GameLevel1");
-
-// Inspect progress
-float progress = asyncOp->GetProgress(); // 0.0f - 1.0f
-bool isDone = asyncOp->GetIsDone();
-```

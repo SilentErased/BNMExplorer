@@ -1,11 +1,13 @@
 #pragma once
 
+#include <cmath>
+
 namespace BNM::Structures::Unity {
     struct Matrix4x4;
 
     inline static bool CompareApproximately(float f0, float f1, float epsilon = 0.000001f) {
         float dist = (f0 - f1);
-        dist = abs(dist);
+        dist = std::abs(dist);
         return dist <= epsilon;
     }
 

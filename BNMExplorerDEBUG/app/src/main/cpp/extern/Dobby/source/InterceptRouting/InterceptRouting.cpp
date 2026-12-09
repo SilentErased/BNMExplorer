@@ -18,7 +18,9 @@ void InterceptRouting::Prepare() {
 
 // generate relocated code
 bool InterceptRouting::GenerateRelocatedCode() {
-  uint32_t tramp_size = GetTrampolineBuffer()->GetBufferSize();
+  if (!GetTrampolineBuffer()) return false;
+  uint32_t tramp_size = static_cast<uint32_t>(GetTrampolineBuffer()->GetBufferSize());
+  if (tramp_size == 0 || tramp_size > sizeof(entry_->origin_insns)) return false;
   origin_ = new CodeMemBlock(entry_->patched_addr, tramp_size);
   relocated_ = new CodeMemBlock();
 
@@ -35,7 +37,9 @@ bool InterceptRouting::GenerateRelocatedCode() {
   }
 
   // set the relocated instruction address
+  if (!relocated_->addr || relocated_->size == 0) return false;
   entry_->relocated_addr = relocated_->addr;
+  entry_->relocated_size = static_cast<uint32_t>(relocated_->size);
 
   // save original prologue
   memcpy((void *)entry_->origin_insns, (void *)origin_->addr, origin_->size);
@@ -68,19 +72,23 @@ bool InterceptRouting::GenerateTrampolineBuffer(addr_t src, addr_t dst) {
 }
 
 // active routing, patch origin instructions as trampoline
-void InterceptRouting::Active() {
-  MemoryOperationError err;
-  err = DobbyCodePatch((void *)entry_->patched_addr, trampoline_buffer_->GetBuffer(),
-                       trampoline_buffer_->GetBufferSize());
+bool InterceptRouting::Active() {
+  if (!trampoline_buffer_ || trampoline_buffer_->GetBufferSize() == 0) {
+    ERROR_LOG("[intercept routing] routing is incomplete");
+    return false;
+  }
+  MemoryOperationError err = DobbyCodePatch((void *)entry_->patched_addr, trampoline_buffer_->GetBuffer(),
+                                             trampoline_buffer_->GetBufferSize());
   if (err != kMemoryOperationSuccess) {
     ERROR_LOG("[intercept routing] active failed");
-    return;
+    return false;
   }
   DLOG(0, "[intercept routing] active");
+  return true;
 }
 
-void InterceptRouting::Commit() {
-  this->Active();
+bool InterceptRouting::Commit() {
+  return this->Active();
 }
 
 #if 0

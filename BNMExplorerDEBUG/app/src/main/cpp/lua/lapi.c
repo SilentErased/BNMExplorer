@@ -157,6 +157,22 @@ LUA_API lua_State *lua_newthread (lua_State *L) {
 */
 
 
+LUA_API int lua_gettimeout (lua_State *L) {
+  int timeout;
+  lua_lock(L);
+  timeout = L->timeout != 0;
+  lua_unlock(L);
+  return timeout;
+}
+
+
+LUA_API void lua_settimeout (lua_State *L, int timeout) {
+  lua_lock(L);
+  L->timeout = timeout ? 1 : 0;
+  lua_unlock(L);
+}
+
+
 LUA_API int lua_gettop (lua_State *L) {
   return cast_int(L->top - L->base);
 }

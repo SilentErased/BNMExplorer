@@ -163,7 +163,7 @@ namespace BNM::Structures::Unity {
             res.y = Get(1, 0) * inV.x + Get(1, 1) * inV.y + Get(1, 2) * inV.z;
             res.z = Get(2, 0) * inV.x + Get(2, 1) * inV.y + Get(2, 2) * inV.z;
             w     = Get(3, 0) * inV.x + Get(3, 1) * inV.y + Get(3, 2) * inV.z;
-            if (abs(w) > 1.0e-7f) {
+            if (std::abs(w) > 1.0e-7f) {
                 float invW = 1.0f / w;
                 output.x = res.x * invW;
                 output.y = res.y * invW;
@@ -229,7 +229,7 @@ namespace BNM::Structures::Unity {
             res.y = Get(1, 0) * inV.x + Get(1, 1) * inV.y + Get(1, 2) * inV.z + Get(1, 3);
             res.z = Get(2, 0) * inV.x + Get(2, 1) * inV.y + Get(2, 2) * inV.z + Get(2, 3);
             w     = Get(3, 0) * inV.x + Get(3, 1) * inV.y + Get(3, 2) * inV.z + Get(3, 3);
-            if (abs(w) > 1.0e-7f) {
+            if (std::abs(w) > 1.0e-7f) {
                 float invW = 1.0f / w;
                 output.x = res.x * invW;
                 output.y = res.y * invW;
@@ -761,9 +761,9 @@ namespace BNM::Structures::Unity {
         r3[2] = MAT(m, 3, 2); r3[3] = MAT(m, 3, 3);
         r3[7] = 1.0; r3[4] = r3[5] = r3[6] = 0.0;
 
-        if (abs(r3[0]) > abs(r2[0])) SWAP_ROWS(r3, r2);
-        if (abs(r2[0]) > abs(r1[0])) SWAP_ROWS(r2, r1);
-        if (abs(r1[0]) > abs(r0[0])) SWAP_ROWS(r1, r0);
+        if (std::abs(r3[0]) > std::abs(r2[0])) SWAP_ROWS(r3, r2);
+        if (std::abs(r2[0]) > std::abs(r1[0])) SWAP_ROWS(r2, r1);
+        if (std::abs(r1[0]) > std::abs(r0[0])) SWAP_ROWS(r1, r0);
         if (0.0F == r0[0]) RETURN_ZERO;
 
         m1 = r1[0] / r0[0]; m2 = r2[0] / r0[0]; m3 = r3[0] / r0[0];
@@ -774,8 +774,8 @@ namespace BNM::Structures::Unity {
         s = r0[5]; if (s != 0.0F) r1[5] -= m1 * s; r2[5] -= m2 * s; r3[5] -= m3 * s;
         s = r0[6]; if (s != 0.0F) r1[6] -= m1 * s; r2[6] -= m2 * s; r3[6] -= m3 * s;
         s = r0[7]; if (s != 0.0F) r1[7] -= m1 * s; r2[7] -= m2 * s; r3[7] -= m3 * s;
-        if (abs(r3[1]) > abs(r2[1])) SWAP_ROWS(r3, r2);
-        if (abs(r2[1]) > abs(r1[1])) SWAP_ROWS(r2, r1);
+        if (std::abs(r3[1]) > std::abs(r2[1])) SWAP_ROWS(r3, r2);
+        if (std::abs(r2[1]) > std::abs(r1[1])) SWAP_ROWS(r2, r1);
         if (0.0F == r1[1]) RETURN_ZERO;
         m2 = r2[1] / r1[1]; m3 = r3[1] / r1[1];
         r2[2] -= m2 * r1[2]; r3[2] -= m3 * r1[2];
@@ -784,7 +784,7 @@ namespace BNM::Structures::Unity {
         s = r1[5]; if (0.0F != s) r2[5] -= m2 * s; r3[5] -= m3 * s;
         s = r1[6]; if (0.0F != s) r2[6] -= m2 * s; r3[6] -= m3 * s;
         s = r1[7]; if (0.0F != s) r2[7] -= m2 * s; r3[7] -= m3 * s;
-        if (abs(r3[2]) > abs(r2[2])) SWAP_ROWS(r3, r2);
+        if (std::abs(r3[2]) > std::abs(r2[2])) SWAP_ROWS(r3, r2);
         if (0.0F == r2[2]) RETURN_ZERO;
         m3 = r3[2] / r2[2];
         r3[3] -= m3 * r2[3]; r3[4] -= m3 * r2[4];

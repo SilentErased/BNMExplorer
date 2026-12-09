@@ -43,6 +43,8 @@ struct reflect_result {
     std::vector<reflect_hit> hits;
     size_t scanned = 0;
     bool truncated = false;
+    bool has_more = false;
+    size_t next_cursor = 0;
 };
 
 static std::string reflect_lower(std::string text) {
@@ -216,6 +218,8 @@ struct reflect_query {
     std::string path;
     int kinds = reflect_all;
     size_t limit = 400;
+    size_t cursor = 0;
+    size_t scan_limit = 64;
 };
 
 struct reflect_class_record {
@@ -228,21 +232,63 @@ struct reflect_class_record {
     std::string assembly_lower;
 };
 
-static std::mutex g_reflect_mutex;
-static std::shared_ptr<const std::vector<reflect_class_record>> g_reflect_classes;
-static size_t g_reflect_image_count = 0;
+static size_t reflect_pack_cursor(size_t class_index, uint32_t hit_index) {
+    return static_cast<size_t>(((static_cast<uint64_t>(class_index) << 32) | hit_index) + 1ULL);
+}
 
-static std::shared_ptr<const std::vector<reflect_class_record>> reflect_classes() {
-    il2cpp_thread_scope thread_scope;
-    if (!BNM::CurrentIl2CppThread()) return std::make_shared<const std::vector<reflect_class_record>>();
+static void reflect_unpack_cursor(size_t cursor, size_t& class_index, uint32_t& hit_index) {
+    uint64_t value = cursor ? static_cast<uint64_t>(cursor - 1) : 0;
+    class_index = static_cast<size_t>(value >> 32);
+    hit_index = static_cast<uint32_t>(value & 0xffffffffULL);
+}
+
+struct reflect_class_cache {
+    std::vector<BNM::Image> images;
+    std::vector<BNM::Class> active_classes;
+    std::vector<reflect_class_record> records;
+    size_t image_index = 0;
+    size_t class_index = 0;
+    bool initialized = false;
+};
+
+static std::mutex g_reflect_mutex;
+static reflect_class_cache g_reflect_cache;
+
+static const std::vector<reflect_class_record>* reflect_classes(size_t build_budget, bool& has_more) {
     auto images = BNM::Image::GetImages();
-    std::lock_guard<std::mutex> lock(g_reflect_mutex);
-    if (g_reflect_classes && images.size() == g_reflect_image_count) return g_reflect_classes;
-    auto out = std::make_shared<std::vector<reflect_class_record>>();
-    out->reserve((g_reflect_classes ? g_reflect_classes->size() : 0) + 1024);
-    for (auto& img : images) {
-        if (!img.IsValid()) continue;
-        for (auto& cls : img.GetClasses(true)) {
+    bool images_changed = !g_reflect_cache.initialized || images.size() != g_reflect_cache.images.size();
+    if (!images_changed) {
+        for (size_t i = 0; i < images.size(); ++i) {
+            if (images[i].GetInfo() != g_reflect_cache.images[i].GetInfo()) {
+                images_changed = true;
+                break;
+            }
+        }
+    }
+    if (images_changed) {
+        g_reflect_cache.images = std::move(images);
+        g_reflect_cache.active_classes.clear();
+        g_reflect_cache.records.clear();
+        g_reflect_cache.image_index = 0;
+        g_reflect_cache.class_index = 0;
+        g_reflect_cache.initialized = true;
+    }
+
+    size_t built = 0;
+    const size_t budget = std::max<size_t>(1, build_budget);
+    while (built < budget && g_reflect_cache.image_index < g_reflect_cache.images.size()) {
+        if (g_reflect_cache.class_index >= g_reflect_cache.active_classes.size()) {
+            g_reflect_cache.active_classes.clear();
+            g_reflect_cache.class_index = 0;
+            BNM::Image image = g_reflect_cache.images[g_reflect_cache.image_index++];
+            if (!image.IsValid()) continue;
+            g_reflect_cache.active_classes = image.GetClasses(true);
+            if (g_reflect_cache.active_classes.empty()) continue;
+        }
+
+        while (built < budget && g_reflect_cache.class_index < g_reflect_cache.active_classes.size()) {
+            BNM::Class cls = g_reflect_cache.active_classes[g_reflect_cache.class_index++];
+            ++built;
             Il2CppClass* k = cls.IsValid() ? cls.GetClass() : nullptr;
             if (!class_metadata_readable(k)) continue;
             char name[512];
@@ -255,15 +301,19 @@ static std::shared_ptr<const std::vector<reflect_class_record>> reflect_classes(
             record.name_lower = reflect_lower(record.name);
             record.namespace_lower = reflect_lower(record.namespace_name);
             record.assembly_lower = reflect_lower(record.assembly_name);
-            out->push_back(std::move(record));
+            g_reflect_cache.records.push_back(std::move(record));
         }
     }
-    g_reflect_classes = out;
-    g_reflect_image_count = images.size();
-    return g_reflect_classes;
+
+    has_more = g_reflect_cache.image_index < g_reflect_cache.images.size() ||
+               g_reflect_cache.class_index < g_reflect_cache.active_classes.size();
+    return &g_reflect_cache.records;
 }
 
 static reflect_result reflect_search(const reflect_query& query) {
+    il2cpp_thread_scope thread_scope;
+    if (!BNM::CurrentIl2CppThread()) return {};
+    std::lock_guard<std::mutex> cache_lock(g_reflect_mutex);
     reflect_result result;
     std::string member_part = reflect_lower(query.text);
     std::string class_part;
@@ -280,68 +330,99 @@ static reflect_result reflect_search(const reflect_query& query) {
     const bool qualified = !class_part.empty();
     const auto path_parts = reflect_split_path(query.path);
 
+    bool cache_has_more = false;
+    const auto* class_records = reflect_classes(query.scan_limit, cache_has_more);
+    const size_t class_count = class_records->size();
+    size_t cursor_class = 0;
+    uint32_t cursor_hit = 0;
+    reflect_unpack_cursor(query.cursor, cursor_class, cursor_hit);
+    cursor_class = std::min(cursor_class, class_count);
+    size_t scanned = 0;
+    size_t active_class_index = cursor_class;
+    uint32_t active_hit_index = 0;
+
     auto push = [&](reflect_hit&& hit) {
+        const uint32_t current_hit_index = active_hit_index++;
+        if (active_class_index == cursor_class && current_hit_index < cursor_hit) return true;
         if (result.hits.size() >= query.limit) {
             result.truncated = true;
+            result.has_more = true;
+            result.next_cursor = reflect_pack_cursor(active_class_index, current_hit_index);
             return false;
         }
         result.hits.push_back(std::move(hit));
         return true;
     };
 
-    auto class_records = reflect_classes();
-    for (const auto& record : *class_records) {
+    for (size_t class_index = cursor_class; class_index < class_count; ++class_index) {
+        if (scanned >= std::max<size_t>(1, query.scan_limit)) {
+            result.has_more = true;
+            result.next_cursor = reflect_pack_cursor(class_index, 0);
+            break;
+        }
+        active_class_index = class_index;
+        active_hit_index = 0;
+        const auto& record = (*class_records)[class_index];
         Il2CppClass* k = record.klass;
+        ++scanned;
+        ++result.scanned;
         if (!class_metadata_readable(k)) continue;
         if (record.name.empty() || !reflect_path_match_lower(record.assembly_lower, record.namespace_lower, record.name_lower, path_parts)) continue;
         if (qualified && !reflect_contains_lower(record.name_lower, class_part)) continue;
-        ++result.scanned;
 
         if (!qualified && (query.kinds & reflect_class) && reflect_contains_lower(record.name_lower, member_part)) {
             reflect_hit hit = reflect_make_hit(k, "class", record.name);
             hit.type = reflect_class_kind(k);
             if (!push(std::move(hit))) return result;
         }
-        if (member_part.empty()) continue;
-
-        if ((query.kinds & reflect_method) && k->methods && k->method_count <= 8192 &&
-            address_plausible((uintptr_t)k->methods) && is_readable_bytes(k->methods, (size_t)k->method_count * sizeof(MethodInfo*))) {
-            for (uint16_t i = 0; i < k->method_count; ++i) {
-                MethodInfo* mi = nullptr;
-                uintptr_t slot = (uintptr_t)k->methods + (size_t)i * sizeof(MethodInfo*);
-                if (!safe_copy_bytes((const void*)slot, &mi, sizeof(mi)) || !method_metadata_readable(mi)) continue;
-                std::string name = reflect_safe_string(mi->name);
-                if (name.empty() || !reflect_contains(name, member_part)) continue;
-                if (!push(reflect_method_hit(k, mi))) return result;
+        if (!member_part.empty()) {
+            if ((query.kinds & reflect_method) && k->methods && k->method_count <= 8192 &&
+                address_plausible((uintptr_t)k->methods) && is_readable_bytes(k->methods, (size_t)k->method_count * sizeof(MethodInfo*))) {
+                for (uint16_t i = 0; i < k->method_count; ++i) {
+                    MethodInfo* mi = nullptr;
+                    uintptr_t slot = (uintptr_t)k->methods + (size_t)i * sizeof(MethodInfo*);
+                    if (!safe_copy_bytes((const void*)slot, &mi, sizeof(mi)) || !method_metadata_readable(mi)) continue;
+                    std::string name = reflect_safe_string(mi->name);
+                    if (name.empty() || !reflect_contains(name, member_part)) continue;
+                    if (!push(reflect_method_hit(k, mi))) return result;
+                }
             }
-        }
-        if ((query.kinds & reflect_field) && k->fields && k->field_count <= 8192 &&
-            address_plausible((uintptr_t)k->fields) && is_readable_bytes(k->fields, (size_t)k->field_count * sizeof(FieldInfo))) {
-            for (uint16_t i = 0; i < k->field_count; ++i) {
-                FieldInfo field_copy{};
-                uintptr_t source_address = (uintptr_t)k->fields + (size_t)i * sizeof(FieldInfo);
-                const auto* source = reinterpret_cast<const uint8_t*>(source_address);
-                if (!safe_copy_bytes(source, &field_copy, sizeof(field_copy))) continue;
-                FieldInfo* fi = reinterpret_cast<FieldInfo*>(source_address);
-                if (!field_metadata_readable(fi)) continue;
-                std::string name = reflect_safe_string(field_copy.name);
-                if (name.empty() || !reflect_contains(name, member_part)) continue;
-                if (!push(reflect_field_hit(k, fi))) return result;
+            if ((query.kinds & reflect_field) && k->fields && k->field_count <= 8192 &&
+                address_plausible((uintptr_t)k->fields) && is_readable_bytes(k->fields, (size_t)k->field_count * sizeof(FieldInfo))) {
+                for (uint16_t i = 0; i < k->field_count; ++i) {
+                    FieldInfo field_copy{};
+                    uintptr_t source_address = (uintptr_t)k->fields + (size_t)i * sizeof(FieldInfo);
+                    const auto* source = reinterpret_cast<const uint8_t*>(source_address);
+                    if (!safe_copy_bytes(source, &field_copy, sizeof(field_copy))) continue;
+                    FieldInfo* fi = reinterpret_cast<FieldInfo*>(source_address);
+                    if (!field_metadata_readable(fi)) continue;
+                    std::string name = reflect_safe_string(field_copy.name);
+                    if (name.empty() || !reflect_contains(name, member_part)) continue;
+                    if (!push(reflect_field_hit(k, fi))) return result;
+                }
             }
-        }
-        if ((query.kinds & reflect_property) && k->properties && k->property_count <= 8192 &&
-            address_plausible((uintptr_t)k->properties) && is_readable_bytes(k->properties, (size_t)k->property_count * sizeof(PropertyInfo))) {
-            for (uint16_t i = 0; i < k->property_count; ++i) {
-                uintptr_t property_address = (uintptr_t)k->properties + (size_t)i * sizeof(PropertyInfo);
-                const PropertyInfo* pi = reinterpret_cast<const PropertyInfo*>(property_address);
-                PropertyInfo property_copy{};
-                if (!safe_copy_bytes(pi, &property_copy, sizeof(property_copy)) || !reflect_property_readable(pi)) continue;
-                std::string name = reflect_safe_string(property_copy.name);
-                if (name.empty() || !reflect_contains(name, member_part)) continue;
-                if (!push(reflect_property_hit(k, pi))) return result;
+            if ((query.kinds & reflect_property) && k->properties && k->property_count <= 8192 &&
+                address_plausible((uintptr_t)k->properties) && is_readable_bytes(k->properties, (size_t)k->property_count * sizeof(PropertyInfo))) {
+                for (uint16_t i = 0; i < k->property_count; ++i) {
+                    uintptr_t property_address = (uintptr_t)k->properties + (size_t)i * sizeof(PropertyInfo);
+                    const PropertyInfo* pi = reinterpret_cast<const PropertyInfo*>(property_address);
+                    PropertyInfo property_copy{};
+                    if (!safe_copy_bytes(pi, &property_copy, sizeof(property_copy)) || !reflect_property_readable(pi)) continue;
+                    std::string name = reflect_safe_string(property_copy.name);
+                    if (name.empty() || !reflect_contains(name, member_part)) continue;
+                    if (!push(reflect_property_hit(k, pi))) return result;
+                }
             }
         }
     }
+    if (!result.has_more && cursor_class + scanned < class_count) {
+        result.has_more = true;
+        result.next_cursor = reflect_pack_cursor(cursor_class + scanned, 0);
+    } else if (!result.has_more && cache_has_more) {
+        result.has_more = true;
+        result.next_cursor = reflect_pack_cursor(class_count, 0);
+    }
+    if (result.has_more) result.truncated = true;
     return result;
 }
 

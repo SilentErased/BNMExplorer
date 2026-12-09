@@ -7,6 +7,9 @@
 #include <thread>
 #include <memory>
 #include <atomic>
+#include <cerrno>
+#include <cstdlib>
+#include <cmath>
 #include <sys/mman.h>
 #include <android/log.h>
 #include "json.hpp"
@@ -22,7 +25,7 @@ namespace BNM_APP_NAMESPACE {
 #endif
 
 static const char* l_http_default_ua = "LuaBNM";
-static std::atomic<bool> g_http_ssl_verify{true};
+static std::atomic<bool> g_http_ssl_verify{false};
 static std::mutex g_http_ca_mtx;
 static std::string g_http_ca_file;
 
@@ -76,7 +79,7 @@ struct l_http_options {
     std::vector<std::pair<std::string, std::string>> headers;
     double timeout = 10.0;
     bool follow = true;
-    bool ssl_verify = true;
+    bool ssl_verify = false;
     std::string ca_file;
 };
 
@@ -811,30 +814,41 @@ static int l_b64_decode_fn(lua_State* L) {
 }
 
 static int l_mem_read_int(lua_State* L, int size, bool floating, bool is_signed) {
-    uintptr_t addr = (uintptr_t)(uint64_t)luaL_checknumber(L, 1);
-    if (!address_plausible(addr) || !is_readable_bytes((const void*)addr, (size_t)size)) {
+    uintptr_t addr = lua_check_address(L, 1);
+    if (!address_plausible(addr)) {
         lua_pushnil(L);
         return 1;
     }
     if (floating && size == 4) {
-        float v;
-        memcpy(&v, (const void*)addr, 4);
-        lua_pushnumber(L, v);
+        float value = 0.0f;
+        if (!safe_copy_bytes(reinterpret_cast<const void*>(addr), &value, sizeof(value))) {
+            lua_pushnil(L);
+            return 1;
+        }
+        lua_pushnumber(L, value);
         return 1;
     }
     if (floating && size == 8) {
-        double v;
-        memcpy(&v, (const void*)addr, 8);
-        lua_pushnumber(L, v);
+        double value = 0.0;
+        if (!safe_copy_bytes(reinterpret_cast<const void*>(addr), &value, sizeof(value))) {
+            lua_pushnil(L);
+            return 1;
+        }
+        lua_pushnumber(L, value);
         return 1;
     }
     uint64_t v = 0;
-    memcpy(&v, (const void*)addr, (size_t)size);
+    if (!safe_copy_bytes(reinterpret_cast<const void*>(addr), &v, static_cast<size_t>(size))) {
+        lua_pushnil(L);
+        return 1;
+    }
     if (is_signed && size < 8) {
         uint64_t sign = 1ULL << (size * 8 - 1);
         if (v & sign) v |= ~((sign << 1) - 1);
     }
-    lua_pushnumber(L, (lua_Number)(int64_t)v);
+    if (size == 8 && is_signed) lua_push_int64_exact(L, static_cast<int64_t>(v));
+    else if (size == 8) lua_push_uint64_exact(L, v);
+    else lua_pushnumber(L, static_cast<lua_Number>(static_cast<int64_t>(v)));
     return 1;
 }
 
@@ -846,43 +860,80 @@ static int l_mem_read_float(lua_State* L) { return l_mem_read_int(L, 4, true, fa
 static int l_mem_read_double(lua_State* L) { return l_mem_read_int(L, 8, true, false); }
 
 static int l_mem_read_bytes(lua_State* L) {
-    uintptr_t addr = (uintptr_t)(uint64_t)luaL_checknumber(L, 1);
+    uintptr_t addr = lua_check_address(L, 1);
     lua_Integer len = (lua_Integer)luaL_checknumber(L, 2);
     if (len < 0 || (size_t)len > 65536) return luaL_error(L, "memory.read_bytes: length must be 0..65536");
-    if (!address_plausible(addr) || !is_readable_bytes((const void*)addr, (size_t)len)) {
+    if (!address_plausible(addr) || addr > UINTPTR_MAX - static_cast<size_t>(len)) {
         lua_pushnil(L);
         return 1;
     }
-    lua_pushlstring(L, (const char*)addr, (size_t)len);
+    std::string data(static_cast<size_t>(len), '\0');
+    size_t offset = 0;
+    while (offset < data.size()) {
+        size_t chunk = std::min<size_t>(256, data.size() - offset);
+        if (!safe_copy_bytes(reinterpret_cast<const void*>(addr + offset), data.data() + offset, chunk)) {
+            lua_pushnil(L);
+            return 1;
+        }
+        offset += chunk;
+    }
+    lua_pushlstring(L, data.data(), data.size());
     return 1;
 }
 
 static int l_mem_read_string(lua_State* L) {
-    uintptr_t addr = (uintptr_t)(uint64_t)luaL_checknumber(L, 1);
+    uintptr_t addr = lua_check_address(L, 1);
     lua_Integer max_len = (lua_Integer)luaL_optnumber(L, 2, 256);
     if (max_len < 0 || (size_t)max_len > 65536) max_len = 65536;
-    if (!address_plausible(addr)) {
+    if (!address_plausible(addr) || addr > UINTPTR_MAX - static_cast<size_t>(max_len)) {
         lua_pushnil(L);
         return 1;
     }
     std::string out;
-    for (lua_Integer i = 0; i < max_len; i++) {
-        if (!is_readable_bytes((const void*)(addr + (size_t)i), 1)) break;
-        char c = *(const char*)(addr + (size_t)i);
-        if (c == '\0') break;
-        out += c;
+    char buffer[256];
+    size_t offset = 0;
+    size_t limit = static_cast<size_t>(max_len);
+    while (offset < limit) {
+        size_t chunk = std::min(sizeof(buffer), limit - offset);
+        if (!safe_copy_bytes(reinterpret_cast<const void*>(addr + offset), buffer, chunk)) break;
+        const void* terminator = memchr(buffer, '\0', chunk);
+        size_t count = terminator ? static_cast<const char*>(terminator) - buffer : chunk;
+        out.append(buffer, count);
+        offset += count;
+        if (terminator) break;
+        offset += chunk - count;
     }
     lua_pushlstring(L, out.data(), out.size());
     return 1;
 }
 
 static void l_mem_write_raw(lua_State* L, uintptr_t addr, const void* data, size_t size) {
-    if (!address_plausible(addr)) luaL_error(L, "memory.write: invalid address");
-    memcpy((void*)addr, data, size);
+    if (!address_plausible(addr) || size > 65536 || addr > UINTPTR_MAX - size ||
+        !safe_write_bytes(reinterpret_cast<void*>(addr), data, size))
+        luaL_error(L, "memory.write: destination range is invalid or not writable");
+}
+
+static bool l_mem_parse_u64(lua_State* L, int index, uint64_t& value) {
+    if (lua_type(L, index) != LUA_TSTRING) return false;
+    const char* text = lua_tostring(L, index);
+    if (!text || !*text) return false;
+    errno = 0;
+    char* end = nullptr;
+    if (*text == '-') {
+        long long parsed = strtoll(text, &end, 10);
+        if (errno == ERANGE || end == text || !end || *end != '\0') return false;
+        value = static_cast<uint64_t>(static_cast<int64_t>(parsed));
+        return true;
+    }
+    int base = text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
+    unsigned long long parsed = strtoull(text, &end, base);
+    if (errno == ERANGE || end == text || !end || *end != '\0') return false;
+    value = static_cast<uint64_t>(parsed);
+    return true;
 }
 
 static int l_mem_write_int(lua_State* L, int size, bool floating) {
-    uintptr_t addr = (uintptr_t)(uint64_t)luaL_checknumber(L, 1);
+    uintptr_t addr = lua_check_address(L, 1);
     if (floating) {
         double n = luaL_checknumber(L, 2);
         if (size == 4) {
@@ -891,6 +942,19 @@ static int l_mem_write_int(lua_State* L, int size, bool floating) {
         } else {
             l_mem_write_raw(L, addr, &n, 8);
         }
+        return 0;
+    }
+    if (size == 8) {
+        uint64_t value = 0;
+        if (lua_type(L, 2) == LUA_TSTRING) {
+            if (!l_mem_parse_u64(L, 2, value)) return luaL_error(L, "memory.write64: expected a valid signed decimal or unsigned decimal/hex string");
+        } else {
+            double number = luaL_checknumber(L, 2);
+            if (!std::isfinite(number) || number < -9223372036854775808.0 || number >= 18446744073709551616.0)
+                return luaL_error(L, "memory.write64: number is outside the 64-bit range; use a string for exact values");
+            value = number < 0.0 ? static_cast<uint64_t>(static_cast<int64_t>(number)) : static_cast<uint64_t>(number);
+        }
+        l_mem_write_raw(L, addr, &value, sizeof(value));
         return 0;
     }
     int64_t n = (int64_t)luaL_checknumber(L, 2);
@@ -906,7 +970,7 @@ static int l_mem_write_float(lua_State* L) { return l_mem_write_int(L, 4, true);
 static int l_mem_write_double(lua_State* L) { return l_mem_write_int(L, 8, true); }
 
 static int l_mem_write_bytes(lua_State* L) {
-    uintptr_t addr = (uintptr_t)(uint64_t)luaL_checknumber(L, 1);
+    uintptr_t addr = lua_check_address(L, 1);
     size_t size = 0;
     const char* data = luaL_checklstring(L, 2, &size);
     if (size > 65536) return luaL_error(L, "memory.write_bytes: data too large");
@@ -916,19 +980,21 @@ static int l_mem_write_bytes(lua_State* L) {
 }
 
 static int l_mem_write_floats(lua_State* L) {
-    uintptr_t addr = (uintptr_t)(uint64_t)luaL_checknumber(L, 1);
+    uintptr_t addr = lua_check_address(L, 1);
     std::vector<float> values;
     if (lua_istable(L, 2)) {
-        int n = (int)lua_objlen(L, 2);
-        values.resize((size_t)n);
-        for (int i = 0; i < n; i++) {
-            lua_rawgeti(L, 2, i + 1);
-            values[(size_t)i] = lua_isnumber(L, -1) ? (float)lua_tonumber(L, -1) : 0.0f;
+        size_t count = lua_objlen(L, 2);
+        if (count > 16384) return luaL_error(L, "memory.write_floats: maximum size is 65536 bytes");
+        values.resize(count);
+        for (size_t i = 0; i < count; ++i) {
+            lua_rawgeti(L, 2, static_cast<int>(i + 1));
+            values[i] = lua_isnumber(L, -1) ? static_cast<float>(lua_tonumber(L, -1)) : 0.0f;
             lua_pop(L, 1);
         }
     } else if (lua_isstring(L, 2)) {
         size_t size = 0;
         const char* data = lua_tolstring(L, 2, &size);
+        if (size > 65536) return luaL_error(L, "memory.write_floats: data too large");
         if (size % 4 != 0) return luaL_error(L, "memory.write_floats: binary string length must be a multiple of 4");
         values.resize(size / 4);
         memcpy(values.data(), data, size);
@@ -939,45 +1005,96 @@ static int l_mem_write_floats(lua_State* L) {
         lua_pushnumber(L, 0);
         return 1;
     }
-    if (!address_plausible(addr) || !address_plausible(addr + values.size() * 4 - 1))
-        luaL_error(L, "memory.write_floats: invalid address");
-    memcpy((void*)addr, values.data(), values.size() * 4);
+    size_t byte_count = values.size() * sizeof(float);
+    if (byte_count > 65536 || !address_plausible(addr) || addr > UINTPTR_MAX - byte_count ||
+        !safe_write_bytes(reinterpret_cast<void*>(addr), values.data(), byte_count))
+        return luaL_error(L, "memory.write_floats: destination range is invalid or not writable");
     lua_pushnumber(L, (double)values.size());
     return 1;
 }
 
 static int l_mem_read_floats(lua_State* L) {
-    uintptr_t addr = (uintptr_t)(uint64_t)luaL_checknumber(L, 1);
-    lua_Integer count = (lua_Integer)luaL_checknumber(L, 2);
-    if (count < 0 || (size_t)count > 1000000) return luaL_error(L, "memory.read_floats: count must be 0..1000000");
-    lua_newtable(L);
-    if (count > 0 && (!address_plausible(addr) || !address_plausible(addr + (size_t)count * 4 - 1))) {
-        lua_pushnil(L);
-        lua_replace(L, -2);
-        return 1;
+    uintptr_t addr = lua_check_address(L, 1);
+    lua_Integer count = static_cast<lua_Integer>(luaL_checknumber(L, 2));
+    if (count < 0 || static_cast<size_t>(count) > 1000000) return luaL_error(L, "memory.read_floats: count must be 0..1000000");
+    size_t byte_count = static_cast<size_t>(count) * sizeof(float);
+    std::vector<float> values(static_cast<size_t>(count));
+    if (count > 0) {
+        if (!address_plausible(addr) || addr > UINTPTR_MAX - byte_count) {
+            lua_pushnil(L);
+            return 1;
+        }
+        size_t offset = 0;
+        while (offset < byte_count) {
+            size_t chunk = std::min<size_t>(256, byte_count - offset);
+            if (!safe_copy_bytes(reinterpret_cast<const void*>(addr + offset), reinterpret_cast<uint8_t*>(values.data()) + offset, chunk)) {
+                lua_pushnil(L);
+                return 1;
+            }
+            offset += chunk;
+        }
     }
-    for (lua_Integer i = 0; i < count; i++) {
-        float v = 0.0f;
-        memcpy(&v, (const void*)(addr + (size_t)i * 4), 4);
-        lua_pushnumber(L, v);
-        lua_rawseti(L, -2, i + 1);
+    lua_newtable(L);
+    for (lua_Integer i = 0; i < count; ++i) {
+        lua_pushnumber(L, values[static_cast<size_t>(i)]);
+        lua_rawseti(L, -2, static_cast<int>(i + 1));
     }
     return 1;
 }
 
+static bool l_mem_query_mapping(uintptr_t range_start, uintptr_t range_end, int& protection) {
+    FILE* maps = fopen("/proc/self/maps", "r");
+    if (!maps) return false;
+    char line[512];
+    bool found = false;
+    while (fgets(line, sizeof(line), maps)) {
+        unsigned long long map_start = 0;
+        unsigned long long map_end = 0;
+        char permissions[5] = {};
+        if (sscanf(line, "%llx-%llx %4s", &map_start, &map_end, permissions) != 3) continue;
+        if (range_start < static_cast<uintptr_t>(map_start) || range_end > static_cast<uintptr_t>(map_end)) continue;
+        protection = 0;
+        if (permissions[0] == 'r') protection |= PROT_READ;
+        if (permissions[1] == 'w') protection |= PROT_WRITE;
+        if (permissions[2] == 'x') protection |= PROT_EXEC;
+        found = (protection & PROT_EXEC) != 0;
+        break;
+    }
+    fclose(maps);
+    return found;
+}
+
 static int l_mem_nop(lua_State* L) {
-    uintptr_t addr = (uintptr_t)(uint64_t)luaL_checknumber(L, 1);
-    lua_Integer len = (lua_Integer)luaL_checknumber(L, 2);
-    if (len <= 0 || len > 1024) return luaL_error(L, "memory.nop: length must be 1..1024");
-    static const uint8_t arm64_nop[4] = {0x1F, 0x20, 0x03, 0xD5};
-    uintptr_t page_start = addr & ~(uintptr_t)(getpagesize() - 1);
-    size_t span = (size_t)(((addr + (size_t)len) - page_start + getpagesize() - 1) / getpagesize()) * getpagesize();
-    if (mprotect((void*)page_start, span, PROT_READ | PROT_WRITE) != 0)
+    uintptr_t addr = lua_check_address(L, 1);
+    lua_Integer len = static_cast<lua_Integer>(luaL_checknumber(L, 2));
+    if (len <= 0 || len > 1024 || len % 4 != 0) return luaL_error(L, "memory.nop: length must be a multiple of 4 within 1..1024");
+    size_t byte_count = static_cast<size_t>(len);
+    if (!address_plausible(addr) || addr % 4 != 0 || addr > UINTPTR_MAX - byte_count) return luaL_error(L, "memory.nop: invalid address range or alignment");
+    long page_size = getpagesize();
+    if (page_size <= 0) return luaL_error(L, "memory.nop: page size unavailable");
+    uintptr_t page_mask = static_cast<uintptr_t>(page_size) - 1;
+    uintptr_t page_start = addr & ~page_mask;
+    uintptr_t range_end = addr + byte_count;
+    if (range_end > UINTPTR_MAX - page_mask) return luaL_error(L, "memory.nop: address range overflow");
+    uintptr_t page_end = (range_end + page_mask) & ~page_mask;
+    if (page_end <= page_start) return luaL_error(L, "memory.nop: invalid page range");
+    int original_protection = 0;
+    if (!l_mem_query_mapping(page_start, page_end, original_protection)) return luaL_error(L, "memory.nop: range is not inside one executable mapping");
+    size_t span = static_cast<size_t>(page_end - page_start);
+    int writable_executable_protection = original_protection | PROT_WRITE;
+    if (mprotect(reinterpret_cast<void*>(page_start), span, writable_executable_protection) != 0)
         return luaL_error(L, "memory.nop: mprotect failed");
-    for (lua_Integer i = 0; i + 4 <= len; i += 4)
-        memcpy((void*)(addr + (size_t)i), arm64_nop, 4);
-    mprotect((void*)page_start, span, PROT_READ | PROT_EXEC);
-    __builtin___clear_cache((char*)addr, (char*)(addr + (size_t)len));
+    static const uint8_t arm64_nop[4] = {0x1F, 0x20, 0x03, 0xD5};
+    bool write_ok = true;
+    for (size_t offset = 0; offset < byte_count; offset += sizeof(arm64_nop)) {
+        if (!safe_write_bytes(reinterpret_cast<void*>(addr + offset), arm64_nop, sizeof(arm64_nop))) {
+            write_ok = false;
+            break;
+        }
+    }
+    int restore_status = mprotect(reinterpret_cast<void*>(page_start), span, original_protection);
+    __builtin___clear_cache(reinterpret_cast<char*>(addr), reinterpret_cast<char*>(range_end));
+    if (!write_ok || restore_status != 0) return luaL_error(L, "memory.nop: patch or protection restoration failed");
     lua_pushboolean(L, 1);
     return 1;
 }
@@ -1012,6 +1129,8 @@ static int l_enum_values(lua_State* L) {
     auto& m = BNM::Internal::il2cppMethods;
     if (!m.il2cpp_field_static_get_value) return luaL_error(L, "static field access is unavailable");
     if (m.il2cpp_runtime_class_init) m.il2cpp_runtime_class_init(klass);
+    value_kind enum_kind = enum_underlying_kind(klass);
+    if (!kind_is_numeric(enum_kind)) return luaL_error(L, "enum underlying type is unsupported");
     lua_newtable(L);
     try {
         Class c(klass);
@@ -1020,9 +1139,9 @@ static int l_enum_values(lua_State* L) {
             if (!field_metadata_readable(fi) || !(fi->type->attrs & 0x10)) continue;
             char field_name[512];
             if (!safe_copy_cstring(fi->name, field_name, sizeof(field_name)) || safe_cstring_equals(field_name, "value__")) continue;
-            int32_t v = 0;
-            m.il2cpp_field_static_get_value(fi, &v);
-            lua_pushnumber(L, v);
+            value_slot value{};
+            m.il2cpp_field_static_get_value(fi, value.bytes);
+            push_from_memory(L, enum_kind, value.bytes);
             lua_setfield(L, -2, field_name);
         }
     } catch (...) {
@@ -1033,7 +1152,9 @@ static int l_enum_values(lua_State* L) {
 static int l_enum_name(lua_State* L) {
     Il2CppClass* klass = class_from_arg(L, 1);
     if (!class_metadata_readable(klass)) return luaL_error(L, "enum class not found or invalid");
-    int32_t wanted = (int32_t)luaL_checknumber(L, 2);
+    lua_Number wanted = luaL_checknumber(L, 2);
+    value_kind enum_kind = enum_underlying_kind(klass);
+    if (!kind_is_numeric(enum_kind)) return luaL_error(L, "enum underlying type is unsupported");
     auto& m = BNM::Internal::il2cppMethods;
     if (!m.il2cpp_field_static_get_value) return luaL_error(L, "static field access is unavailable");
     if (m.il2cpp_runtime_class_init) m.il2cpp_runtime_class_init(klass);
@@ -1044,9 +1165,21 @@ static int l_enum_name(lua_State* L) {
             if (!field_metadata_readable(fi) || !(fi->type->attrs & 0x10)) continue;
             char field_name[512];
             if (!safe_copy_cstring(fi->name, field_name, sizeof(field_name)) || safe_cstring_equals(field_name, "value__")) continue;
-            int32_t v = 0;
-            m.il2cpp_field_static_get_value(fi, &v);
-            if (v == wanted) {
+            value_slot value{};
+            m.il2cpp_field_static_get_value(fi, value.bytes);
+            double current = 0.0;
+            switch (enum_kind) {
+                case value_kind::int8: current = *(int8_t*)value.bytes; break;
+                case value_kind::uint8: current = *(uint8_t*)value.bytes; break;
+                case value_kind::int16: current = *(int16_t*)value.bytes; break;
+                case value_kind::uint16: current = *(uint16_t*)value.bytes; break;
+                case value_kind::int32: current = *(int32_t*)value.bytes; break;
+                case value_kind::uint32: current = *(uint32_t*)value.bytes; break;
+                case value_kind::int64: current = (double)*(int64_t*)value.bytes; break;
+                case value_kind::uint64: current = (double)*(uint64_t*)value.bytes; break;
+                default: break;
+            }
+            if (current == (double)wanted) {
                 lua_pushstring(L, field_name);
                 return 1;
             }
@@ -1212,6 +1345,7 @@ static bool l_array_view_init(Il2CppObject* obj, l_array_view& view) {
     view.elem_is_string = elem_class == find_class_cached("System.String", "");
     view.elem_is_value = bnm_type_is_value_type(elem_type);
     view.elem_kind = view.elem_is_value ? kind_from_type(elem_type) : value_kind::object;
+    if (view.elem_kind == value_kind::enumeration) view.elem_kind = enum_underlying_kind(elem_type);
     return true;
 }
 
@@ -1241,7 +1375,8 @@ static void l_array_fill_element(lua_State* L, l_array_view& view, int table_ind
             memcpy(slot, &num, 8);
         } else if (kind_is_vector(view.elem_kind)) {
             float f = (float)num;
-            for (size_t c = 0; c < kind_components(view.elem_kind) && c * 4 < view.elem_size; c++)
+            size_t component_count = static_cast<size_t>(kind_components(view.elem_kind));
+            for (size_t c = 0; c < component_count && c * 4 < view.elem_size; c++)
                 memcpy(slot + c * 4, &f, 4);
         } else {
             int64_t v = (int64_t)num;
@@ -1268,13 +1403,18 @@ static void l_array_fill_element(lua_State* L, l_array_view& view, int table_ind
         if (view.elem_is_value) {
             const uint8_t* src = nullptr;
             if (auto* r = (lua_ref*)test_udata(L, -1, mt_ref)) {
-                if (r->inst && address_plausible(r->inst)) src = (const uint8_t*)r->inst + sizeof(Il2CppObject);
+                if (r->inst && address_plausible(r->inst) && r->klass == view.elem_class && class_metadata_readable(r->klass)) {
+                    size_t boxed_size = static_cast<size_t>(r->klass->instance_size);
+                    if (boxed_size >= sizeof(Il2CppObject) && view.elem_size <= boxed_size - sizeof(Il2CppObject) &&
+                        is_readable_bytes((const void*)r->inst, boxed_size))
+                        src = (const uint8_t*)r->inst + sizeof(Il2CppObject);
+                }
             } else if (target && address_plausible(target)) {
                 src = (const uint8_t*)target;
             }
             if (!src || !is_readable_bytes(src, view.elem_size)) {
                 lua_pop(L, 1);
-                luaL_error(L, "array element %d is not a boxed struct", index);
+                luaL_error(L, "array element %d does not match the expected value type or storage size", index);
                 return;
             }
             memcpy(slot, src, view.elem_size);
@@ -1758,6 +1898,13 @@ static int l_dev_guard(lua_State* L) {
     for (int i = 2; i <= base; i++) lua_pushvalue(L, i);
     lua_xmove(L, co, base);
     int status = lua_resume(co, base - 1);
+    if (lua_gettimeout(co)) {
+        luaL_unref(L, LUA_REGISTRYINDEX, co_ref);
+        lua_settimeout(L, 1);
+        lua_settop(L, base);
+        lua_pushliteral(L, "script timeout");
+        return lua_error(L);
+    }
     if (status == 0) {
         int count = lua_gettop(co);
         if (count > 0) lua_xmove(co, L, count);

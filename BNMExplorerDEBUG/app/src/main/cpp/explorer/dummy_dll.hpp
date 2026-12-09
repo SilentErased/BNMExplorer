@@ -1580,20 +1580,28 @@ static void dummy_collect_runtime_values(const std::unordered_set<const Il2CppIm
     }
 
     std::vector<Il2CppObject*> indexed_components;
+    std::vector<std::shared_ptr<const component_index_entry>> component_roots;
     try {
         std::lock_guard<std::mutex> lock(g_component_index_mutex);
         double cache_age = now_seconds() - g_component_index_updated;
         if (g_component_index_updated > 0.0 && cache_age >= 0.0 && cache_age < 8.0) {
             indexed_components.reserve(std::min<size_t>(2000, g_component_index.size() * 4));
+            component_roots.reserve(g_component_index.size());
+            auto& il2cpp_methods = BNM::Internal::il2cppMethods;
             for (const auto& entry : g_component_index) {
-                for (Il2CppObject* component : entry.second) {
+                if (!entry.second || !il2cpp_methods.il2cpp_gchandle_get_target) continue;
+                component_roots.push_back(entry.second);
+                for (Il2CppGCHandle handle : entry.second->component_handles) {
                     if (indexed_components.size() >= 2000) break;
-                    indexed_components.push_back(component);
+                    Il2CppObject* component = il2cpp_methods.il2cpp_gchandle_get_target(handle);
+                    if (component && is_valid_pointer(component) && is_object_alive(component)) indexed_components.push_back(component);
                 }
                 if (indexed_components.size() >= 2000) break;
             }
         }
     } catch (...) {
+        indexed_components.clear();
+        component_roots.clear();
     }
 
     const auto object_scan_started = std::chrono::steady_clock::now();
@@ -2143,7 +2151,9 @@ static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, d
     out << indent << "}\n";
 }
 
-static std::string dummy_build_dump_cs(Il2CppImage* image, bool advanced = false, const dummy_runtime_snapshot_context* runtime_values = nullptr) {
+static std::string dummy_build_dump_cs(Il2CppImage* image, bool advanced = false, const dummy_runtime_snapshot_context* runtime_values = nullptr,
+                                       std::string* error_out = nullptr) {
+    if (error_out) error_out->clear();
     std::ostringstream out;
     try {
         BNM::Image source(image);
@@ -2152,42 +2162,87 @@ static std::string dummy_build_dump_cs(Il2CppImage* image, bool advanced = false
         arm64_analysis_context arm64_context;
         arm64_context.method_limit = 32;
         if (advanced) {
+            size_t skipped_symbol_classes = 0;
+            size_t skipped_symbol_methods = 0;
             for (auto& item : all_classes) {
-                Il2CppClass* symbol_class = item.IsValid() ? item.GetClass() : nullptr;
-                if (!symbol_class || !is_valid_pointer(symbol_class) || !is_readable(symbol_class, sizeof(Il2CppClass)) ||
-                    !symbol_class->name || !is_valid_pointer(symbol_class->name) || !symbol_class->methods ||
-                    !is_valid_pointer(symbol_class->methods)) continue;
-                std::string namespace_name = dummy_dll_builder::safe_cstr(symbol_class->namespaze);
-                std::string type_name_value = dummy_dll_builder::safe_cstr(symbol_class->name);
-                if (type_name_value.empty()) continue;
-                std::string type_prefix = namespace_name.empty() ? type_name_value : namespace_name + "." + type_name_value;
-                for (uint16_t method_index = 0; method_index < symbol_class->method_count; ++method_index) {
-                    if (!is_readable(&symbol_class->methods[method_index], sizeof(MethodInfo*))) break;
-                    const MethodInfo* symbol_method = symbol_class->methods[method_index];
-                    if (!symbol_method || !is_valid_pointer(symbol_method) || !is_readable(symbol_method, sizeof(MethodInfo)) ||
-                        !symbol_method->methodPointer || !is_valid_pointer(reinterpret_cast<const void*>(symbol_method->methodPointer)) ||
-                        !symbol_method->name || !is_valid_pointer(symbol_method->name)) continue;
-                    uintptr_t method_address = arm64_canonical_address(reinterpret_cast<uintptr_t>(symbol_method->methodPointer));
-                    arm64_method_symbol symbol;
-                    symbol.qualified_name = type_prefix + "." + dummy_dll_builder::safe_cstr(symbol_method->name);
-                    symbol.parameter_count = symbol_method->parameters_count;
-                    symbol.is_static = (symbol_method->flags & 0x10u) != 0;
-                    symbol.returns_void = type_name(symbol_method->return_type) == "void";
-                    arm64_context.method_symbols.emplace(method_address, std::move(symbol));
+                try {
+                    Il2CppClass* symbol_class = item.IsValid() ? item.GetClass() : nullptr;
+                    if (!symbol_class || !is_valid_pointer(symbol_class) || !is_readable(symbol_class, sizeof(Il2CppClass)) ||
+                        !symbol_class->name || !is_valid_pointer(symbol_class->name) || !symbol_class->methods ||
+                        !is_valid_pointer(symbol_class->methods)) continue;
+                    std::string namespace_name = dummy_dll_builder::safe_cstr(symbol_class->namespaze);
+                    std::string type_name_value = dummy_dll_builder::safe_cstr(symbol_class->name);
+                    if (type_name_value.empty()) continue;
+                    std::string type_prefix = namespace_name.empty() ? type_name_value : namespace_name + "." + type_name_value;
+                    for (uint16_t method_index = 0; method_index < symbol_class->method_count; ++method_index) {
+                        try {
+                            if (!is_readable(&symbol_class->methods[method_index], sizeof(MethodInfo*))) break;
+                            const MethodInfo* symbol_method = symbol_class->methods[method_index];
+                            if (!symbol_method || !is_valid_pointer(symbol_method) || !is_readable(symbol_method, sizeof(MethodInfo)) ||
+                                !symbol_method->methodPointer || !is_valid_pointer(reinterpret_cast<const void*>(symbol_method->methodPointer)) ||
+                                !symbol_method->name || !is_valid_pointer(symbol_method->name)) continue;
+                            uintptr_t method_address = arm64_canonical_address(reinterpret_cast<uintptr_t>(symbol_method->methodPointer));
+                            arm64_method_symbol symbol;
+                            symbol.qualified_name = type_prefix + "." + dummy_dll_builder::safe_cstr(symbol_method->name);
+                            symbol.parameter_count = symbol_method->parameters_count;
+                            symbol.is_static = (symbol_method->flags & 0x10u) != 0;
+                            symbol.returns_void = type_name(symbol_method->return_type) == "void";
+                            arm64_context.method_symbols.emplace(method_address, std::move(symbol));
+                        } catch (...) {
+                            ++skipped_symbol_methods;
+                        }
+                    }
+                } catch (...) {
+                    ++skipped_symbol_classes;
                 }
+            }
+            if (error_out && (skipped_symbol_classes || skipped_symbol_methods)) {
+                *error_out = "advanced ARM64 symbol scan skipped " + std::to_string(skipped_symbol_classes) +
+                             " class(es) and " + std::to_string(skipped_symbol_methods) + " method(s)";
             }
         }
         std::unordered_set<Il2CppClass*> visited;
+        size_t skipped_classes = 0;
         for (auto& item : all_classes) {
-            Il2CppClass* klass = item.IsValid() ? item.GetClass() : nullptr;
-            if (!klass || !is_valid_pointer(klass) || !is_readable(klass, sizeof(Il2CppClass)) || !klass->name || !is_valid_pointer(klass->name) || klass->declaringType) continue;
-            std::string ns = dummy_dll_builder::safe_cstr(klass->namespaze);
-            if (!ns.empty()) out << "namespace " << ns << "\n{\n";
-            dummy_dump_class_body(out, klass, types, ns.empty() ? 0 : 1, visited, advanced, runtime_values, advanced ? &arm64_context : nullptr);
-            if (!ns.empty()) out << "}\n";
+            try {
+                Il2CppClass* klass = item.IsValid() ? item.GetClass() : nullptr;
+                if (!klass || !is_valid_pointer(klass) || !is_readable(klass, sizeof(Il2CppClass)) ||
+                    !klass->name || !is_valid_pointer(klass->name) || klass->declaringType) continue;
+                std::string ns = dummy_dll_builder::safe_cstr(klass->namespaze);
+                std::ostringstream class_output;
+                if (!ns.empty()) class_output << "namespace " << ns << "\n{\n";
+                dummy_dump_class_body(class_output, klass, types, ns.empty() ? 0 : 1, visited, advanced, runtime_values,
+                                      advanced ? &arm64_context : nullptr);
+                if (!ns.empty()) class_output << "}\n";
+                out << class_output.str();
+            } catch (const std::exception& error) {
+                ++skipped_classes;
+                if (error_out && error_out->size() < 8192) {
+                    if (!error_out->empty()) error_out->append("; ");
+                    error_out->append("class export skipped: ");
+                    error_out->append(error.what() ? error.what() : "unknown error");
+                }
+            } catch (...) {
+                ++skipped_classes;
+                if (error_out && error_out->size() < 8192) {
+                    if (!error_out->empty()) error_out->append("; ");
+                    error_out->append("class export skipped: unknown error");
+                }
+            }
         }
+        if (skipped_classes > 0) {
+            if (error_out && error_out->size() < 8192) {
+                if (!error_out->empty()) error_out->append("; ");
+                error_out->append(std::to_string(skipped_classes));
+                error_out->append(" class(es) skipped");
+            }
+        }
+    } catch (const std::exception& error) {
+        if (error_out) *error_out = error.what() ? error.what() : "assembly dump failed";
+        return {};
     } catch (...) {
-        out << "namespace BNMExplorerDump\n{\n    class DumpFailed {}\n}\n";
+        if (error_out) *error_out = "unknown assembly dump failure";
+        return {};
     }
     return out.str();
 }
@@ -2227,10 +2282,23 @@ static std::vector<uint8_t> dummy_build_zip(const std::vector<std::pair<std::str
         uint32_t size = 0;
         uint32_t offset = 0;
     };
-    std::vector<uint8_t> out;
-    std::vector<central_entry> central;
+    constexpr size_t max_archive_bytes = 128u * 1024u * 1024u;
+    if (files.size() > 65535) throw std::runtime_error("too many entries for a standard ZIP archive");
+    size_t estimated_size = 22;
     for (const auto& file : files) {
-        if (file.first.empty() || file.first.size() > 65535 || file.second.size() > 0xffffffffu) continue;
+        if (file.first.empty() || file.first.size() > 65535 || file.second.size() > 0xffffffffu)
+            throw std::runtime_error("invalid ZIP entry name or size");
+        const size_t overhead = 30u + file.first.size() + 46u + file.first.size();
+        if (file.second.size() > max_archive_bytes || estimated_size > max_archive_bytes - overhead ||
+            estimated_size + overhead > max_archive_bytes - file.second.size())
+            throw std::runtime_error("DummyDll archive exceeds the 128 MiB safe-mode limit");
+        estimated_size += overhead + file.second.size();
+    }
+    std::vector<uint8_t> out;
+    out.reserve(estimated_size);
+    std::vector<central_entry> central;
+    central.reserve(files.size());
+    for (const auto& file : files) {
         central_entry entry;
         entry.name = file.first;
         entry.crc = dummy_crc32(file.second.data(), file.second.size());
