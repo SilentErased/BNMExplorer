@@ -1,6 +1,6 @@
 # Unity Spatial UI and Transform Rules
 
-> Read this before creating or moving VR menus, world-space canvases, text, pointers, or hitboxes. Do not guess coordinate spaces. Trace the complete Transform hierarchy and calculate world/local conversions explicitly. Before calling a layout finished: build it from one shared rect model (section 12), run it through the overlap checker (section 13), and apply the spacing rules in section 14. Do not eyeball positions, and do not claim a panel is collision-free without actually running the checker.
+> Read this before creating or moving VR menus, world-space canvases, text, pointers, or hitboxes. Do not guess coordinate spaces. Trace the complete Transform hierarchy and calculate world/local conversions explicitly. Before calling a layout finished: build it from one shared rect model (section 12), run it through the overlap checker (section 13), and apply the spacing rules in section 14. When the task is to copy an existing design from a screenshot, follow section 15 before writing a single position. Sections 16–18 cover how to make the result look designed rather than generated. Do not eyeball positions, and do not claim a panel is collision-free without actually running the checker.
 
 ## 1. Coordinate spaces
 
@@ -141,6 +141,8 @@ Do not mix world and local rotation values. A value that looks correct while the
 
 Set the Canvas world rotation first. Then set the Text rotation in the intended space. Verify the resulting world rotation after the hierarchy is complete.
 
+When text sits on a sub-plane that is rotated relative to the menu root (a hinged tray, section 16), take both its anchor position and its rotation from that sub-plane's Transform, not from the menu root.
+
 ## 8. Primitive colliders and UI hitboxes
 
 `GameObject.CreatePrimitive` creates a Collider with the primitive.
@@ -177,6 +179,8 @@ Track the currently hovered hitbox:
 - A cooldown can still be used to protect against jitter at hitbox edges.
 
 The hit test should be performed in the menu's local space. The pointer position should be converted with `InverseTransformPoint`.
+
+A hitbox also needs a depth window, not only an X/Y rectangle. Accept the pointer only between a small distance in front of the button's front face and a press depth behind it (for example 6 units in front, 24 units behind, in the units of section 12). Without a depth window, a finger passing far behind the panel still presses buttons.
 
 This logic assumes hitboxes themselves do not overlap each other. If two hitboxes overlap, "the currently hovered hitbox" is ambiguous and the wrong button can fire. Verify hitboxes are collision-free with the checker in section 13 before relying on single-hitbox hover logic.
 
@@ -222,6 +226,7 @@ Fix this by writing down the complete layout as one explicit list before creatin
 - `local center` — `(x, y[, z])`.
 - `half-extents` — half width, half height, and, for a 3D hit volume, half depth.
 - for interactive elements, a separate `hitbox half-extents`, smaller than the visual half-extents (section 14).
+- `color` — a palette role name, never a raw color (section 17).
 
 Derive every position from one formula, never by typing independent numbers for each slot. The grid/pitch pattern below works whether the local space is LuaBNM's meter-based `localPosition` or a Canvas RectTransform's pixel space:
 
@@ -237,7 +242,9 @@ end
 - Compute the panel size *from* the grid: `panel_width = cols * pitch_x + 2 * padding`, `panel_height = rows * pitch_y + 2 * padding`. Never pick a panel size first and then fit a grid inside it by eye — that is exactly how a last row ends up overflowing the panel's visible edge.
 - `top_y = panel_height / 2 - padding - element_height / 2`.
 
-Once the rect list exists, everything downstream reads from it: the overlap checker in section 13 consumes it directly, and the final Unity/Lua code that actually creates the objects should set every position and size from the same numbers, not from a second, independently-typed set of coordinates.
+Work in abstract layout units (for example, one unit = one pixel of the reference image, section 15) and convert to metres in exactly one place with a single `meters_per_unit` constant. Then the whole panel is resized by changing one number, and the layout units stay readable integers.
+
+Once the rect list exists, everything downstream reads from it: the overlap checker in section 13 consumes it directly, and the final Unity/Lua code that actually creates the objects should set every position and size from the same numbers, not from a second, independently-typed set of coordinates. The most reliable way to guarantee this is to generate the Lua layout data file from the same script that runs the checker, instead of copying numbers by hand.
 
 If you need to change a gap or a button size, change the formula in one place and every position updates consistently, instead of nudging ten numbers and hoping nothing now overlaps.
 
@@ -245,7 +252,7 @@ If you need to change a gap or a button size, change the formula in one place an
 
 Lua 5.1 inside LuaBNM has no layout solver, and checking geometry by reading source code is unreliable once a layout has more than a handful of elements. Before translating the rect list from section 12 into Unity/Lua calls, run it through a short, disposable Python script as a design-time pre-flight check. This script never ships with the mod — it has nothing to do with the game or with `os`/`io`, which LuaBNM strips anyway — it is a tool you, the assistant, run in your own sandbox against the abstract numbers, the same numbers that will become `localPosition` and size values a moment later.
 
-The check assumes every level between two compared elements and their shared parent contributes no rotation and no non-uniform scale, which holds for the `panel_root` → buttons local-position pattern used throughout this file, and for a RectTransform's children. If an element sits under a rotated or independently scaled sub-group, convert both elements to a common space first (`TransformPoint`, or a RectTransform's world corners) and feed those numbers to the checker instead of raw `localPosition` values.
+The check assumes every level between two compared elements and their shared parent contributes no rotation and no non-uniform scale, which holds for the `panel_root` → buttons local-position pattern used throughout this file, and for a RectTransform's children. If an element sits under a rotated or independently scaled sub-group, convert both elements to a common space first (`TransformPoint`, or a RectTransform's world corners) and feed those numbers to the checker instead of raw `localPosition` values. Elements on different planes (a main panel and a hinged tray, section 16) never share a hit test, so compare hitboxes only within the same plane.
 
 ```python
 from dataclasses import dataclass
@@ -321,6 +328,15 @@ def find_overflow(parent, children):
     return problems
 
 
+def find_off_grid(rects, base_unit):
+    problems = []
+    for r in rects:
+        values = (r.cx, r.cy, 2 * r.hx, 2 * r.hy)
+        if any(abs(v / base_unit - round(v / base_unit)) > 1e-6 for v in values):
+            problems.append(r.id)
+    return problems
+
+
 if __name__ == "__main__":
     panel = Rect("panel", None, "panel", 0, 0, 0.14, 0.09)
     buttons = [
@@ -343,7 +359,9 @@ if __name__ == "__main__":
 
 Running this reports no bounding-box collisions at all for the sample layout — proof that "no overlap" alone is not the same thing as "correct." It still flags two real problems: `btn_1_1` has zero hitbox padding (its hitbox exactly matches its visual bounds), and the bottom row's gap between `btn_1_0` and `btn_1_1` is 0.12 instead of the 0.08 pitch every other gap uses, meaning that button drifted off the shared grid in section 12 even though it doesn't visually collide with anything. Both are exactly the kind of defect that reading the Lua source will not catch, and both are the kind of thing that makes a generated panel look generated rather than designed.
 
-Treat a layout as unfinished until `find_overlaps` returns empty for both the visual and hitbox passes, `find_hitbox_padding_violations` returns empty, `find_grid_gaps` returns empty for every row and column that is supposed to share a pitch, and `find_overflow` returns empty for every parent panel. Only then translate the rect list into the Unity/Lua calls that actually build the menu.
+`find_off_grid` catches a quieter defect: an element width that makes its center land between base units. When three equal tabs are snapped to the grid one by one, an odd width makes one of the pitches come out different from the others. Fix the width or the gap in the formula; do not snap each center independently.
+
+Treat a layout as unfinished until `find_overlaps` returns empty for both the visual and hitbox passes, `find_hitbox_padding_violations` returns empty, `find_grid_gaps` returns empty for every row and column that is supposed to share a pitch, `find_overflow` returns empty for every parent panel, and `find_off_grid` returns empty. Only then translate the rect list into the Unity/Lua calls that actually build the menu.
 
 ## 14. Alignment and spacing rules for a result that reads as designed, not generated
 
@@ -353,10 +371,171 @@ A layout with zero collisions can still look sloppy. These rules are what the ch
 - Keep padding around text inside a button consistent across every button in the menu, not tuned per-button to make each label fit.
 - Shrink every interactive hitbox's half-extents below its visual half-extents by at least one base unit of margin (the `min_margin` argument to `find_hitbox_padding_violations` in section 13). Two buttons whose decorative edges touch should still have a small dead zone between their hit volumes, so a pointer near the shared edge resolves to exactly one button, not a tie.
 - Give every element in the same row the same center on the cross axis (same `y` for a horizontal row, same `x` for a vertical column). Do not nudge one element a few units off that shared line to "fit" — change the grid formula in section 12 instead, so the whole row moves together.
+- Align edges, not only centers. When one group ends where another begins (a tab row above a preview screen, a column of cells beside it), make the shared edge an explicit formula term such as `tab_left = preview_left + preview_width - tabs_span`, so the two edges can never drift apart.
 - Keep corner treatment, outline thickness, icon size, and button height consistent within one menu unless a difference is deliberately communicating a hierarchy (a primary action versus a secondary one, for instance). Mixing sizes without a reason reads as accidental, not intentional.
 - Favor a small, consistent palette — one or two accent colors against a neutral background — over many saturated colors or a continuous hue shift across elements. A narrower palette with clear contrast between interactive and decorative elements usually reads as more polished than a wider one.
 
-## 15. Required verification before claiming a spatial fix
+## 15. Replicating an existing design from a reference image
+
+Models are bad at "copy this UI from the screenshot" because they look at the picture once, guess every offset independently, and then mix those guesses with invented numbers. The result has roughly the right parts in roughly the wrong places. Replication is a measurement task, not a drawing task. Do it in this order and do not skip steps.
+
+1. **Get the frontal image.** Use the highest-resolution screenshot available. Decide which surfaces lie in the main plane. If the panel is rotated in the shot, rectify it first with a homography from four corners whose real shape is known (a rectangular preview screen is ideal). Parts that sit on another plane, such as a tray tilted toward the viewer, are measured separately: their heights appear multiplied by `cos(tilt)`.
+2. **Measure, do not estimate.** Upscale the image 2x with nearest-neighbour filtering, draw a pixel grid over it every 10 or 20 source pixels, and read the edges of every element. Write them into a table `reference_boxes = { id: (x0, y0, x1, y1) }` in source-image pixels. Measure only edges that are clearly visible; mark occluded edges as unknown instead of guessing.
+3. **Sample colors.** Read pixels from flat areas of each element, away from text, edges, and gradients. Group near-identical values into palette roles (section 17).
+4. **Find the intent behind the numbers.** Before building anything, list which edges are shared: rows with a common top, groups right-aligned to another group's edge, equal heights, equal gaps. These relationships become the formulas of section 12. Raw pixel values only tune the parameters of those formulas. A tab row that starts 18 px inside the preview's left edge but ends exactly at its right edge is "right-aligned to the preview", not "inset by 18".
+5. **Build the rect model** from those formulas, in layout units equal to reference pixels, snapped to the base unit.
+6. **Fit and measure the error.** Fit the model to the reference with a per-axis least-squares scale and offset, then report the residual of every measured edge. The target is a maximum residual of about 1% of the panel width. A larger residual means a structural misreading (wrong alignment rule, wrong count, wrong order), so fix the formula, never the single number.
+7. **Render an overlay.** Draw the fitted model outlines on top of the upscaled reference in one color and the measured boxes in another. Look at it. This is the only check that catches "everything fits, but the third tab belongs on the other side".
+8. **Run the section 13 checker** on the final model.
+9. **Generate the engine data** (the Lua layout table) from the same script. Never retype the numbers.
+10. **Verify in game** with a screenshot taken from roughly the same angle as the reference, placed side by side with it.
+
+```python
+from PIL import Image, ImageDraw
+
+
+def fit_axis(pairs):
+    n = len(pairs)
+    mean_model = sum(p[0] for p in pairs) / n
+    mean_image = sum(p[1] for p in pairs) / n
+    variance = sum((p[0] - mean_model) ** 2 for p in pairs)
+    scale = sum((p[0] - mean_model) * (p[1] - mean_image) for p in pairs) / variance
+    return scale, mean_image - scale * mean_model
+
+
+def fit_to_reference(rects_by_id, reference_boxes):
+    xs, ys = [], []
+    for rid, (x0, y0, x1, y1) in reference_boxes.items():
+        r = rects_by_id[rid]
+        xs += [(r.cx - r.hx, x0), (r.cx + r.hx, x1)]
+        ys += [(r.cy + r.hy, y0), (r.cy - r.hy, y1)]
+    kx, bx = fit_axis(xs)
+    ky, by = fit_axis(ys)
+    residuals = {}
+    for rid, box in reference_boxes.items():
+        r = rects_by_id[rid]
+        projected = (
+            kx * (r.cx - r.hx) + bx,
+            ky * (r.cy + r.hy) + by,
+            kx * (r.cx + r.hx) + bx,
+            ky * (r.cy - r.hy) + by,
+        )
+        residuals[rid] = [round(p - m, 1) for p, m in zip(projected, box)]
+    return (kx, bx, ky, by), residuals
+
+
+def render_overlay(image_path, rects, reference_boxes, fit, out_path, zoom=2):
+    kx, bx, ky, by = fit
+    base = Image.open(image_path).convert("RGB")
+    img = base.resize((base.width * zoom, base.height * zoom), Image.LANCZOS)
+    draw = ImageDraw.Draw(img)
+    for r in rects:
+        x0, y0 = (kx * (r.cx - r.hx) + bx) * zoom, (ky * (r.cy + r.hy) + by) * zoom
+        x1, y1 = (kx * (r.cx + r.hx) + bx) * zoom, (ky * (r.cy - r.hy) + by) * zoom
+        draw.rectangle((min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)), outline=(0, 255, 140), width=2)
+    for x0, y0, x1, y1 in reference_boxes.values():
+        draw.rectangle((x0 * zoom, y0 * zoom, x1 * zoom, y1 * zoom), outline=(255, 60, 60), width=1)
+    img.save(out_path)
+```
+
+The model uses `y` up and the image uses `y` down, so `ky` comes out negative; that is expected. A `kx` or `|ky|` far from 1 when layout units equal reference pixels means the model's overall proportions are wrong.
+
+Report the residual table to the user together with the overlay image. "Looks close" is not a result; "maximum edge error 4 px on an 800 px reference" is.
+
+## 16. Building a 3D world-space panel that looks finished
+
+A flat stack of same-depth quads reads as a placeholder. Real in-game panels have visible thickness and clear layers.
+
+**Depth stack.** Define one front direction for the whole panel (for example, the front face points toward local `-z`) and keep it in one constant. Assign every layer an explicit depth range in layout units, for example:
+
+| Layer | Front face (z) | Thickness |
+| --- | --- | --- |
+| Frame | -12 | 24 |
+| Inner plate | -13 | 4 |
+| Screen / preview | -14 | 1 |
+| Selected outline | -20 | 7 |
+| Buttons | -21 | 8 |
+| Small controls on buttons | -25 | 4 |
+| Text | 0.25 in front of the face it sits on | — |
+
+- Never leave two differently colored faces coplanar; separate them by at least 0.5–1 unit or they z-fight and flicker.
+- Buttons protruding from the plate give the panel its physical look. Keep the protrusion the same for every button of the same role.
+- Put text a fixed small distance in front of the face it labels, computed from that element's `z - hz`, never as a typed constant.
+
+**Selected state.** Draw the selection as an outline box slightly larger than the button (one base unit on each side) placed behind the button's front face, so only a ring shows. Create it once and move it between items with `localPosition`; do not recreate it on every selection change.
+
+**Hover and press feedback.** Change the button color by one palette step on hover and optionally push the button a few units back while pressed. Restore both on exit. Feedback should be subtle and identical for all buttons.
+
+**Chamfered corners without meshes.** Primitives cannot subtract, so build a chamfer additively: a main box shortened by the chamfer size `c` at the chamfered end, a cap strip covering the remaining width, and a cube with side `c * sqrt(2)` rotated 45° around `z` and centered on the inner corner of the chamfer, `(outer_x - c, outer_y - c)`. Its diagonal exactly fills the missing triangle, and the rest of it hides inside the other two boxes.
+
+**Holes and see-through slots.** Do not try to cut a hole. Compose the frame from bars around it: an outer bar, an inner rail, and top and bottom bridges whose heights come from `(frame_height - slot_height) / 2`.
+
+**Hinged sub-panels.** A tray or flap at an angle gets its own Transform placed at the hinge line and rotated there (`localRotation` from an axis angle). All of its children are defined in that plane's local coordinates, its hit tests use that Transform's `InverseTransformPoint`, and its text takes position and rotation from that Transform. Never fake a tilt by offsetting children's `y` and `z`.
+
+**Icons.** Use textures on quads. Do not rely on font glyphs for icons; most game fonts do not contain them and the fallback renders as boxes. Until real icon textures exist, use short uppercase text labels as placeholders and say so.
+
+**Live screens.** A camera preview is a `RenderTexture` on the screen element's material. Keep the render texture's aspect ratio equal to the screen element's aspect ratio so the image is not stretched.
+
+## 17. Palette and typography
+
+**Palette by role.** Store colors in the layout data under role names and reference them by role from every rect:
+
+- `frame` — outer body.
+- `plate` — the surface controls sit on.
+- `button` — primary controls.
+- `small_button` — secondary controls placed on top of buttons or cells.
+- `selected` — selection outline or active state.
+- `text` — labels.
+- one optional `accent` for a single meaning (recording active, destructive action).
+
+Never write a raw color inline in builder code. Changing the theme must mean editing one table.
+
+**Contrast.** Neighboring layers differ by a small but clearly visible lightness step, for example `#141414` plate, `#303030` button, `#4a4a4a` small control. Text is near-white on all of them. Use at most one saturated accent, and only where it carries meaning; a bright red button on a neutral panel reads as an alert, not as decoration.
+
+**Typography.**
+
+- One font family per panel. Bold geometric sans serif with uppercase labels reads as modern game UI. The engine's default font is a placeholder, not a final choice; load the intended font.
+- Measure label cap heights on the reference instead of guessing them. When there is no reference, start from these ratios: button label ≈ 20% of button height, section label inside a cell ≈ 16% of cell height, numeric value ≈ 20–25%, `+`/`-` symbols ≈ 50% of their small button's height.
+- One text size per role, not per button. If a label does not fit, shorten the label or change the role size for every button of that role.
+- Text box width is the element width minus twice the padding. Long labels must never spill over a neighbor.
+- For crisp world-space text, set a large `fontSize` (for example 64) and scale the text object down with `localScale = text_height_meters / font_pixels`. A tiny `fontSize` with a large scale renders blurry.
+
+## 18. Code structure for a panel
+
+Keep three separate pieces:
+
+1. **Layout data module** — generated from the section 15 script: `meters_per_unit`, palette, hinge parameters, and the rect list. No logic.
+2. **Panel class** — metatable OOP with `new`, `build`, `sync`, `hit_test`, `update`, `destroy`. It reads only the layout data and holds the interaction state (selected item, values, hovered hitbox, last fire time). Value changes go through a rules table (`step`, `min`, `max`) instead of scattered `if` branches.
+3. **Engine bridge** — the only file that calls engine API functions: create an empty object, create a box, create a canvas, create text, set text, destroy. Everything else talks to the bridge. When an API name differs between environments, only the bridge changes.
+
+```lua
+local panel = {}
+panel.__index = panel
+
+function panel.new(bridge, layout, options)
+    local self = setmetatable({}, panel)
+    self.bridge = bridge
+    self.layout = layout
+    self.unit = layout.meters_per_unit
+    self.on_action = options and options.on_action
+    self.hitboxes = {}
+    self.texts = {}
+    self.hovered = nil
+    self.last_fire = -1
+    return self
+end
+
+function panel:to_local(x, y, z)
+    local u = self.unit
+    return vec3(x * u, y * u, z * u)
+end
+
+return panel
+```
+
+Test the panel logic outside the game before shipping: load the modules into a Lua 5.1 runtime with stubbed `vec3`, `quat`, and Transform objects that implement `TransformPoint` and `InverseTransformPoint`, then simulate a pointer entering, staying in, and leaving each hitbox. Confirm that each action fires exactly once per entry, that values clamp at their limits, and that hitboxes on tilted sub-planes respond at their tilted world positions.
+
+## 19. Required verification before claiming a spatial fix
 
 For every menu or world-space UI change, verify:
 
@@ -370,11 +549,15 @@ For every menu or world-space UI change, verify:
 - whether a pointer hovering in one hitbox executes the action more than once;
 - that every sibling group's rects from section 12 have been run through the section 13 checker with zero flagged pairs, for both visual bounds and hitboxes;
 - that every panel's bounds actually contain every one of its children's bounds (`find_overflow` reports nothing);
-- that gaps between same-row or same-column elements are a consistent multiple of the chosen base unit (section 14).
+- that gaps between same-row or same-column elements are a consistent multiple of the chosen base unit (section 14);
+- when copying a design: the residual table and the overlay image from section 15, with the maximum residual stated;
+- that no two differently colored faces are coplanar (section 16);
+- that every color in the builder comes from a palette role (section 17);
+- that text renders in the intended font and stays inside its element.
 
 Do not claim the layout is fixed from source inspection alone. A runtime dump or in-game test must confirm the resulting world positions, and the section 13 checker must confirm the layout math before that.
 
-## 16. Failure patterns to avoid
+## 20. Failure patterns to avoid
 
 - Assuming `localPosition` is a world position.
 - Assuming `SetParent(parent)` preserves local coordinates.
@@ -384,6 +567,7 @@ Do not claim the layout is fixed from source inspection alone. A runtime dump or
 - Using a world rotation where a local rotation is required, or the reverse.
 - Leaving primitive colliders on decorative UI geometry.
 - Triggering a button continuously while the pointer remains inside its hitbox.
+- Hit testing only in X/Y with no depth window.
 - Recreating Canvas/Text objects every frame.
 - Assuming a method exists without checking the actual class method.
 - Testing only one hand orientation and assuming the mirrored layout is correct.
@@ -392,8 +576,15 @@ Do not claim the layout is fixed from source inspection alone. A runtime dump or
 - Sizing a hitbox to exactly match its visual bounds, so two adjacent buttons' hit volumes touch or tie at the shared edge.
 - Giving sibling Canvas elements different Z offsets to control draw order instead of sibling index, which breaks UI batching and can still render out of the intended order.
 - Skipping the section 13 checker and asserting a layout is collision-free from source code alone.
+- Copying a design from a screenshot by looking at it instead of measuring it, or reporting "it looks close" without a residual table and overlay (section 15).
+- Copying raw pixel offsets instead of the alignment rule behind them.
+- Faking a tilted sub-panel with offsets instead of a hinge Transform.
+- Coplanar faces of different colors, causing z-fighting.
+- Raw colors scattered through builder code instead of palette roles.
+- Per-button font sizes, labels spilling over neighbors, or font glyphs used as icons.
+- Engine API calls spread across the panel logic instead of one bridge module.
 
-## 17. Official Unity references
+## 21. Official Unity references
 
 - Transform.SetParent: https://docs.unity3d.com/ScriptReference/Transform.SetParent.html
 - Transform.localPosition: https://docs.unity3d.com/ScriptReference/Transform-localPosition.html
@@ -404,3 +595,5 @@ Do not claim the layout is fixed from source inspection alone. A runtime dump or
 - Canvas.renderMode: https://docs.unity3d.com/ScriptReference/Canvas-renderMode.html
 - Canvas: https://docs.unity3d.com/ScriptReference/Canvas.html
 - RectTransform: https://docs.unity3d.com/ScriptReference/RectTransform.html
+- RenderTexture: https://docs.unity3d.com/ScriptReference/RenderTexture.html
+- UI.Text: https://docs.unity3d.com/Packages/com.unity.ugui@1.0/api/UnityEngine.UI.Text.html
