@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <exception>
 #include <fstream>
+#include <mutex>
 #include <string>
 #include <sstream>
 #include <vector>
@@ -16,6 +17,7 @@
 
 #include "Include/autodetect/unity_version.hpp"
 #include "Include/autodetect/il2cpp_runtime.hpp"
+#include "explorer/runtime_info.hpp"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BNMExplorer", __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "BNMExplorer", __VA_ARGS__)
@@ -48,6 +50,9 @@ using init_function = jint (*)(JavaVM*, void*);
 
 namespace {
 std::atomic<bool> g_bnm_late_init_detected{false};
+std::mutex g_runtime_info_mutex;
+std::string g_runtime_unity_version = "Unavailable";
+std::string g_runtime_unity_variant = "Unavailable";
 }
 
 extern "C" void BNMExplorerMarkLateInit() noexcept {
@@ -62,6 +67,7 @@ namespace {
 
     std::atomic<bool> initialization_started{false};
     std::atomic<bool> initialization_claimed{false};
+    std::atomic<bool> initialization_complete{false};
 
     struct pending_initialization {
         JavaVM* vm = nullptr;
@@ -79,7 +85,7 @@ namespace {
     constexpr auto NAME_MAP_RETRY_LIMIT = std::chrono::milliseconds(3000);
     constexpr auto NAME_MAP_RETRY_INTERVAL = std::chrono::milliseconds(20);
 
-    static void run_initialization(JavaVM* vm, init_function initializer, std::string variant, std::string engine_version, int unity_header_version, bool wait_for_module);
+    static bool run_initialization(JavaVM* vm, init_function initializer, std::string variant, std::string engine_version, int unity_header_version, bool wait_for_module);
 
     static void* hooked_dlopen_ext(const char* name, int flags, const void* info) {
         void* handle = g_original_dlopen_ext ? g_original_dlopen_ext(name, flags, info) : nullptr;
@@ -89,6 +95,7 @@ namespace {
                 run_initialization(g_pending.vm, g_pending.initializer, g_pending.variant, g_pending.engine_version, g_pending.header_version, false);
             } catch (...) {
                 LOGE("Synchronous BNM initialization threw an exception.");
+                initialization_claimed.store(false);
             }
             LOGI("Releasing the thread that loaded libunity.so.");
         }
@@ -242,7 +249,7 @@ namespace {
         }
     }
 
-    static void run_initialization(JavaVM* vm, init_function initializer, std::string variant, std::string engine_version, int unity_header_version, bool wait_for_module) {
+    static bool run_initialization(JavaVM* vm, init_function initializer, std::string variant, std::string engine_version, int unity_header_version, bool wait_for_module) {
         bool module_seen = !wait_for_module;
         const auto module_deadline = std::chrono::steady_clock::now() + UNITY_MODULE_WAIT_LIMIT;
 
@@ -256,10 +263,10 @@ namespace {
 
         if (!module_seen) {
             LOGE("Timed out waiting for libunity.so; BNM initialization was skipped to avoid loading with unresolved IL2CPP names.");
-            return;
+            return false;
         }
 
-        if (initialization_claimed.exchange(true)) return;
+        if (initialization_claimed.exchange(true)) return initialization_complete.load(std::memory_order_acquire);
         LOGI("Scanning libunity.so executable mappings before BNM initialization (wait_for_module=%d).", wait_for_module ? 1 : 0);
         const auto scan_deadline = std::chrono::steady_clock::now() + NAME_MAP_RETRY_LIMIT;
         il2cpp_autodetect::runtime_fingerprint last_result;
@@ -315,7 +322,8 @@ namespace {
 
         if (attach_result != JNI_OK || !env) {
             LOGE("Could not get a JNIEnv for BNM initialization: %d", attach_result);
-            return;
+            initialization_claimed.store(false, std::memory_order_release);
+            return false;
         }
 
         struct jni_thread_detacher {
@@ -326,11 +334,24 @@ namespace {
         LOGI("Starting BNM runtime adapter: %s for Unity %s", variant.c_str(), engine_version.c_str());
         const jint init_result = initializer(vm, nullptr);
         if (init_result == JNI_ERR) {
-            LOGE("BNM runtime adapter initialization returned JNI_ERR; the polling thread may retry.");
-            initialization_claimed.store(false);
+            LOGE("BNM runtime adapter initialization returned JNI_ERR; initialization will be retried.");
+            initialization_claimed.store(false, std::memory_order_release);
+            return false;
         }
-        else LOGI("BNM runtime adapter entry completed; this does not yet mean BNM has finished loading.");
+        LOGI("BNM runtime adapter entry completed; this does not yet mean BNM has finished loading.");
+        initialization_complete.store(true, std::memory_order_release);
+        return true;
     }
+}
+
+std::string bnm_explorer_unity_version() {
+    std::lock_guard<std::mutex> lock(g_runtime_info_mutex);
+    return g_runtime_unity_version;
+}
+
+std::string bnm_explorer_unity_variant() {
+    std::lock_guard<std::mutex> lock(g_runtime_info_mutex);
+    return g_runtime_unity_variant;
 }
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
@@ -346,6 +367,12 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
     if (!unity_autodetect::detect_unity_version(package_name, configured_path ? configured_path : "", version)) {
         LOGE("Unity version was not found. BNM initialization was skipped.");
         return JNI_VERSION_1_6;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_runtime_info_mutex);
+        g_runtime_unity_version = version.engine_version;
+        g_runtime_unity_variant = unity_autodetect::variant_name_for_version(version);
     }
 
     LOGI("Unity engine=%s player=%s header=%s variant=%s source=%s kind=%s",
@@ -385,14 +412,17 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void* reserved) {
 
     try {
         std::thread([vm, initializer, variant, engine_version, header_version = version.bnm_unity_ver]() noexcept {
-            try {
-                run_initialization(vm, initializer, variant, engine_version, header_version, true);
-            } catch (const std::exception& error) {
-                LOGE("Deferred BNM initialization exception: %s", error.what());
-                initialization_started.store(false);
-            } catch (...) {
-                LOGE("Deferred BNM initialization exception: unknown native exception");
-                initialization_started.store(false);
+            while (!initialization_complete.load(std::memory_order_acquire)) {
+                try {
+                    if (run_initialization(vm, initializer, variant, engine_version, header_version, true)) break;
+                } catch (const std::exception& error) {
+                    LOGE("Deferred BNM initialization exception: %s", error.what());
+                    initialization_claimed.store(false, std::memory_order_release);
+                } catch (...) {
+                    LOGE("Deferred BNM initialization exception: unknown native exception");
+                    initialization_claimed.store(false, std::memory_order_release);
+                }
+                std::this_thread::sleep_for(std::chrono::seconds(1));
             }
         }).detach();
     } catch (const std::exception& error) {

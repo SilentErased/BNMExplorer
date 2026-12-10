@@ -91,7 +91,6 @@ static void manager_config_load() {
 static void manager_set_hold(bool on) {
     std::lock_guard<std::mutex> lk(g_mgr.cfg_mtx);
     g_mgr.hold.store(on);
-    if (!on) g_mgr.last_hold_seconds.store(0.0);
     manager_config_save_locked();
 }
 
@@ -107,7 +106,11 @@ static void manager_set_options(bool auto_lua, const std::string& path, int time
 }
 
 static void manager_run_auto_lua() {
-    std::string path = g_mgr.auto_lua_path.empty() ? "main.lua" : g_mgr.auto_lua_path;
+    std::string path;
+    {
+        std::lock_guard<std::mutex> lk(g_mgr.cfg_mtx);
+        path = g_mgr.auto_lua_path.empty() ? "main.lua" : g_mgr.auto_lua_path;
+    }
     mgr_logi("[Manager] Auto Lua running workspace file: %s", path.c_str());
     std::string out = execute_lua_workspace(path);
     {
@@ -158,9 +161,14 @@ static void manager_prepare() {
 static void manager_boot(bool late) {
     manager_prepare();
     g_mgr.boot_count.fetch_add(1);
+    std::string auto_lua_path;
+    {
+        std::lock_guard<std::mutex> lk(g_mgr.cfg_mtx);
+        auto_lua_path = g_mgr.auto_lua_path;
+    }
     mgr_logi("[Manager] boot #%d late=%d hold=%d auto_lua=%d path=%s timeout=%ds",
          g_mgr.boot_count.load(), late ? 1 : 0, g_mgr.hold.load() ? 1 : 0, g_mgr.auto_lua.load() ? 1 : 0,
-         g_mgr.auto_lua_path.c_str(), g_mgr.hold_timeout.load());
+         auto_lua_path.c_str(), g_mgr.hold_timeout.load());
     if (g_mgr.hold.load() && !late) {
         manager_hold_enter();
         mgr_logi("[Manager] Game startup is frozen inside the il2cpp_init hook. Open the web UI and press Resume.");
@@ -221,7 +229,12 @@ static void register_manager_routes(httplib::Server& svr) {
         if (body.contains("hold") && body["hold"].is_boolean()) manager_set_hold(body["hold"].get<bool>());
         if (body.contains("auto_lua") || body.contains("auto_lua_path") || body.contains("hold_timeout")) {
             bool auto_lua = body.contains("auto_lua") && body["auto_lua"].is_boolean() ? body["auto_lua"].get<bool>() : g_mgr.auto_lua.load();
-            std::string path = body.contains("auto_lua_path") && body["auto_lua_path"].is_string() ? body["auto_lua_path"].get<std::string>() : g_mgr.auto_lua_path;
+            std::string current_path;
+            {
+                std::lock_guard<std::mutex> lk(g_mgr.cfg_mtx);
+                current_path = g_mgr.auto_lua_path;
+            }
+            std::string path = body.contains("auto_lua_path") && body["auto_lua_path"].is_string() ? body["auto_lua_path"].get<std::string>() : current_path;
             int timeout = body.contains("hold_timeout") && body["hold_timeout"].is_number_integer() ? body["hold_timeout"].get<int>() : g_mgr.hold_timeout.load();
             manager_set_options(auto_lua, path, timeout);
         }
@@ -255,7 +268,10 @@ static void register_manager_routes(httplib::Server& svr) {
         {
             std::lock_guard<std::mutex> lk(g_mgr.cfg_mtx);
             path = g_mgr.auto_lua_path.empty() ? "main.lua" : g_mgr.auto_lua_path;
-            out = execute_lua_workspace(path);
+        }
+        out = execute_lua_workspace(path);
+        {
+            std::lock_guard<std::mutex> lk(g_mgr.cfg_mtx);
             g_mgr.last_output = out;
         }
         nlohmann::json j;

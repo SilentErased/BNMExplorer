@@ -356,6 +356,10 @@ static void audio_destroy_source(Il2CppObject* src, Il2CppObject* go, char* err,
 }
 
 static bool audio_route_mic(Il2CppObject* clip, bool loop, bool restore, char* err, size_t err_size) {
+    if (!restore && (!clip || !unity_object_alive(clip))) {
+        snprintf(err, err_size, "audio clip is invalid");
+        return false;
+    }
     Il2CppClass* tagger = find_class_cached("GorillaTagger", "");
     if (!tagger) {
         snprintf(err, err_size, "GorillaTagger not found in this game");
@@ -382,8 +386,12 @@ static bool audio_route_mic(Il2CppObject* clip, bool loop, bool restore, char* e
             memcpy(&instance, slot, sizeof(instance));
         }
     }
-    if (!instance || !address_plausible((uintptr_t)instance)) {
+    if (!instance || !unity_object_alive(instance)) {
         snprintf(err, err_size, "GorillaTagger.Instance is not available");
+        return false;
+    }
+    if (!class_metadata_readable(instance->klass)) {
+        snprintf(err, err_size, "GorillaTagger.Instance metadata is invalid");
         return false;
     }
     Il2CppObject* recorder = nullptr;
@@ -391,11 +399,17 @@ static bool audio_route_mic(Il2CppObject* clip, bool loop, bool restore, char* e
     if (rec_m.getter && rec_m.getter->methodPointer) {
         recorder = (Il2CppObject*)audio_call_raw(rec_m.getter, instance, nullptr, err, err_size);
         err[0] = '\0';
-    } else if (rec_m.field) {
+    } else if (rec_m.field && field_metadata_readable(rec_m.field) && rec_m.field->offset >= 0 &&
+               (size_t)rec_m.field->offset <= (size_t)instance->klass->instance_size &&
+               sizeof(recorder) <= (size_t)instance->klass->instance_size - (size_t)rec_m.field->offset) {
         memcpy(&recorder, (uint8_t*)instance + rec_m.field->offset, sizeof(recorder));
     }
-    if (!recorder || !address_plausible((uintptr_t)recorder)) {
+    if (!recorder || !unity_object_alive(recorder)) {
         snprintf(err, err_size, "GorillaTagger.myRecorder is not available");
+        return false;
+    }
+    if (!class_metadata_readable(recorder->klass)) {
+        snprintf(err, err_size, "GorillaTagger.myRecorder metadata is invalid");
         return false;
     }
     if (restore) {

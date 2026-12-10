@@ -306,33 +306,13 @@ namespace signal_capture {
             return y_size + y_size / 2;
         }
 
-        static int align_up_even(int value, int alignment) {
-            int aligned = ((value + alignment - 1) / alignment) * alignment;
-            return aligned & ~1;
-        }
-
         static bool resolve_input_layout(size_t capacity, int width, int height, int reported_stride, int reported_slice_height, int& stride, int& slice_height) {
-            const int candidates[][2] = {
-                    {reported_stride, reported_slice_height},
-                    {width, height},
-                    {align_up_even(width, 16), align_up_even(height, 16)},
-                    {align_up_even(width, 32), align_up_even(height, 32)},
-                    {width, align_up_even(height, 16)},
-                    {width, align_up_even(height, 32)},
-                    {align_up_even(width, 16), height},
-                    {align_up_even(width, 64), align_up_even(height, 16)}
-            };
-            for (const auto& candidate : candidates) {
-                const int candidate_stride = candidate[0];
-                const int candidate_slice = candidate[1];
-                if (candidate_stride < width || candidate_slice < height) continue;
-                if ((candidate_stride & 1) || (candidate_slice & 1)) continue;
-                if (yuv420_required_size(candidate_stride, candidate_slice) > capacity) continue;
-                stride = candidate_stride;
-                slice_height = candidate_slice;
-                return true;
-            }
-            return false;
+            if (reported_stride < width || reported_slice_height < height) return false;
+            if ((reported_stride & 1) || (reported_slice_height & 1)) return false;
+            if (yuv420_required_size(reported_stride, reported_slice_height) > capacity) return false;
+            stride = reported_stride;
+            slice_height = reported_slice_height;
+            return true;
         }
 
         static bool configure_buffer_encoder(AMediaCodec*& codec, const capture_config& config, int& color_format, int& input_stride, int& input_slice_height, std::string& error) {
@@ -356,6 +336,9 @@ namespace signal_capture {
                 AMediaFormat_setInt32(format, "frame-rate", config.fps);
                 AMediaFormat_setInt32(format, "i-frame-interval", 1);
                 AMediaFormat_setInt32(format, "color-format", candidate);
+                AMediaFormat_setInt32(format, "color-standard", 1);
+                AMediaFormat_setInt32(format, "color-range", 2);
+                AMediaFormat_setInt32(format, "color-transfer", 3);
                 AMediaFormat_setInt32(format, "stride", config.width);
                 AMediaFormat_setInt32(format, "slice-height", config.height);
                 AMediaFormat_setInt32(format, "priority", 0);
@@ -369,22 +352,8 @@ namespace signal_capture {
                 }
                 input_stride = config.width;
                 input_slice_height = config.height;
-                int reported_stride_value = config.width;
-                int reported_slice_value = config.height;
                 using get_input_format_fn = AMediaFormat* (*)(AMediaCodec*);
                 auto get_input_format = reinterpret_cast<get_input_format_fn>(dlsym(RTLD_DEFAULT, "AMediaCodec_getInputFormat"));
-                AMediaFormat* input_format = get_input_format ? get_input_format(codec) : nullptr;
-                if (input_format) {
-                    int32_t reported_stride = 0;
-                    int32_t reported_slice_height = 0;
-                    if (AMediaFormat_getInt32(input_format, "stride", &reported_stride) && reported_stride >= config.width) input_stride = reported_stride;
-                    if (AMediaFormat_getInt32(input_format, "slice-height", &reported_slice_height) && reported_slice_height >= config.height) input_slice_height = reported_slice_height;
-                    AMediaFormat_delete(input_format);
-                }
-                reported_stride_value = input_stride;
-                reported_slice_value = input_slice_height;
-                if ((input_stride & 1) != 0) input_stride = config.width;
-                if ((input_slice_height & 1) != 0) input_slice_height = config.height;
                 media_status_t started = AMediaCodec_start(codec);
                 if (started != AMEDIA_OK) {
                     error = "MediaCodec rejected byte-buffer input while starting the encoder";
@@ -402,14 +371,36 @@ namespace signal_capture {
                 }
                 size_t capacity = 0;
                 uint8_t* input_buffer = AMediaCodec_getInputBuffer(codec, static_cast<size_t>(input_index), &capacity);
-                int resolved_stride = input_stride;
-                int resolved_slice = input_slice_height;
-                const bool layout_found = input_buffer && resolve_input_layout(capacity, config.width, config.height, reported_stride_value, reported_slice_value, resolved_stride, resolved_slice);
+                int reported_stride_value = 0;
+                int reported_slice_value = 0;
+                int reported_color_format = 0;
+                bool has_reported_stride = false;
+                bool has_reported_slice_height = false;
+                AMediaFormat* input_format = get_input_format ? get_input_format(codec) : nullptr;
+                if (input_format) {
+                    has_reported_stride = AMediaFormat_getInt32(input_format, "stride", &reported_stride_value);
+                    has_reported_slice_height = AMediaFormat_getInt32(input_format, "slice-height", &reported_slice_value);
+                    AMediaFormat_getInt32(input_format, "color-format", &reported_color_format);
+                    AMediaFormat_delete(input_format);
+                }
+                const bool color_format_matches = reported_color_format == 0 || reported_color_format == candidate;
+                const bool layout_metadata_available = has_reported_stride && has_reported_slice_height;
+                if (!layout_metadata_available && input_buffer && capacity == yuv420_required_size(config.width, config.height)) {
+                    reported_stride_value = config.width;
+                    reported_slice_value = config.height;
+                }
+                int resolved_stride = 0;
+                int resolved_slice = 0;
+                const bool layout_found = input_buffer && color_format_matches &&
+                        (layout_metadata_available || capacity == yuv420_required_size(config.width, config.height)) &&
+                        resolve_input_layout(capacity, config.width, config.height, reported_stride_value, reported_slice_value, resolved_stride, resolved_slice);
                 if (!layout_found) {
                     std::ostringstream message;
-                    message << "MediaCodec YUV420 input buffer too small for " << (candidate == 21 ? "NV12" : "I420")
+                    message << "MediaCodec YUV420 input layout is invalid for " << (candidate == 21 ? "NV12" : "I420")
                             << ": buffer=" << (input_buffer ? "valid" : "null") << ", capacity=" << capacity
                             << ", reported_stride=" << reported_stride_value << ", reported_slice_height=" << reported_slice_value
+                            << ", reported_color_format=" << reported_color_format
+                            << ", layout_metadata_available=" << (layout_metadata_available ? "true" : "false")
                             << ", resolution=" << config.width << "x" << config.height;
                     capacity_error = message.str();
                     error = capacity_error;
@@ -423,7 +414,7 @@ namespace signal_capture {
                 const size_t required = yuv420_required_size(input_stride, input_slice_height);
                 color_format = candidate;
                 g_reserved_input_buffer_index.store(input_index, std::memory_order_release);
-                SIGNAL_LOGI("MediaCodec YUV420 input preflight passed: format=%s capacity=%zu required=%zu stride=%d slice_height=%d", candidate == 21 ? "NV12" : "I420", capacity, required, input_stride, input_slice_height);
+                SIGNAL_LOGI("MediaCodec YUV420 input preflight passed: format=%s reported_format=%d capacity=%zu required=%zu stride=%d slice_height=%d", candidate == 21 ? "NV12" : "I420", reported_color_format, capacity, required, input_stride, input_slice_height);
                 return true;
             }
             if (!capacity_error.empty()) error = capacity_error;
@@ -464,7 +455,7 @@ namespace signal_capture {
                     const int r = src[x * 4 + 0];
                     const int g = src[x * 4 + 1];
                     const int b = src[x * 4 + 2];
-                    dst[x] = clamp_byte(((66 * r + 129 * g + 25 * b + 128) >> 8) + 16);
+                    dst[x] = clamp_byte(((187 * r + 629 * g + 64 * b + 512) >> 10) + 16);
                 }
             }
             for (int y = 0; y < height; y += 2) {
@@ -483,8 +474,8 @@ namespace signal_capture {
                     const int r = (r_sum + 2) >> 2;
                     const int g = (g_sum + 2) >> 2;
                     const int b = (b_sum + 2) >> 2;
-                    const uint8_t u = clamp_byte(((-38 * r - 74 * g + 112 * b + 128) >> 8) + 128);
-                    const uint8_t v = clamp_byte(((112 * r - 94 * g - 18 * b + 128) >> 8) + 128);
+                    const uint8_t u = clamp_byte(((-103 * r - 347 * g + 450 * b + 512) >> 10) + 128);
+                    const uint8_t v = clamp_byte(((450 * r - 409 * g - 41 * b + 512) >> 10) + 128);
                     if (color_format == 21) {
                         const size_t offset = static_cast<size_t>(y / 2) * static_cast<size_t>(stride) + static_cast<size_t>(x);
                         uv_plane[offset] = u;
@@ -533,16 +524,6 @@ namespace signal_capture {
                 }
                 int stride = g_input_stride > 0 ? g_input_stride : g_active_width;
                 int slice_height = g_input_slice_height > 0 ? g_input_slice_height : g_active_height;
-                if (capacity < yuv420_required_size(stride, slice_height)) {
-                    int fallback_stride = stride;
-                    int fallback_slice = slice_height;
-                    if (resolve_input_layout(capacity, g_active_width, g_active_height, stride, slice_height, fallback_stride, fallback_slice)) {
-                        stride = fallback_stride;
-                        slice_height = fallback_slice;
-                        g_input_stride = stride;
-                        g_input_slice_height = slice_height;
-                    }
-                }
                 const size_t expected = yuv420_required_size(stride, slice_height);
                 const int color_format = g_input_color_format.load(std::memory_order_acquire);
                 const bool converted = capacity >= expected && convert_rgba_to_yuv420(frame.rgba.data(), frame.rgba.size(), g_active_width, g_active_height, color_format, stride, slice_height, buffer, capacity);
@@ -555,7 +536,8 @@ namespace signal_capture {
                             << ", slice_height=" << slice_height << ", resolution=" << g_active_width << "x" << g_active_height;
                     set_error(message.str());
                     g_dropped_input_frames.fetch_add(1, std::memory_order_relaxed);
-                    AMediaCodec_queueInputBuffer(codec, static_cast<size_t>(index), 0, 0, static_cast<uint64_t>(std::max<int64_t>(1, frame.pts_us)), 0);
+                    const media_status_t released = AMediaCodec_queueInputBuffer(codec, static_cast<size_t>(index), 0, 0, static_cast<uint64_t>(std::max<int64_t>(1, frame.pts_us)), 0);
+                    if (released != AMEDIA_OK) set_error("MediaCodec failed to release an input buffer after YUV420 conversion failed");
                     continue;
                 }
                 int64_t pts = std::max<int64_t>(frame.pts_us, last_pts + 1);
@@ -635,6 +617,9 @@ namespace signal_capture {
                 AMediaFormat_setInt32(format, "frame-rate", config.fps);
                 AMediaFormat_setInt32(format, "i-frame-interval", 1);
                 AMediaFormat_setInt32(format, "color-format", 0x7F000789);
+                AMediaFormat_setInt32(format, "color-standard", 1);
+                AMediaFormat_setInt32(format, "color-range", 2);
+                AMediaFormat_setInt32(format, "color-transfer", 3);
                 AMediaFormat_setInt32(format, "priority", 0);
                 media_status_t configured = AMediaCodec_configure(codec, format, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
                 AMediaFormat_delete(format);

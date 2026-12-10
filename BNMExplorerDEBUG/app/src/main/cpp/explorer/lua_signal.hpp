@@ -90,8 +90,13 @@ namespace BNM_APP_NAMESPACE {
     static Il2CppGCHandle g_signal_capture_object_handle = 0;
     static Il2CppGCHandle g_signal_capture_camera_handle = 0;
     static Il2CppGCHandle g_signal_capture_texture_handle = 0;
+    static BNM::UnityEngine::RenderTexture* g_signal_manual_readback_texture = nullptr;
+    static Il2CppGCHandle g_signal_manual_readback_texture_handle = 0;
+    static bool g_signal_manual_async_readback = false;
     static int g_signal_capture_width = 0;
     static int g_signal_capture_height = 0;
+    static int g_signal_async_readback_width = 0;
+    static int g_signal_async_readback_height = 0;
     static int g_signal_capture_fps = 0;
     static int g_signal_capture_graphics_api = 0;
     static float g_signal_view_yaw = 0.0f;
@@ -384,18 +389,24 @@ namespace BNM_APP_NAMESPACE {
         auto capture_camera_handle = g_signal_capture_camera_handle;
         auto capture_object_handle = g_signal_capture_object_handle;
         auto capture_texture_handle = g_signal_capture_texture_handle;
+        auto manual_readback_texture_handle = g_signal_manual_readback_texture_handle;
         auto* readback_texture = g_signal_readback_texture;
         auto readback_texture_handle = g_signal_readback_texture_handle;
         g_signal_capture_camera = nullptr;
         g_signal_capture_object = nullptr;
         g_signal_capture_texture = nullptr;
+        g_signal_manual_readback_texture = nullptr;
         g_signal_capture_camera_handle = 0;
         g_signal_capture_object_handle = 0;
         g_signal_capture_texture_handle = 0;
+        g_signal_manual_readback_texture_handle = 0;
+        g_signal_manual_async_readback = false;
         g_signal_readback_texture = nullptr;
         g_signal_readback_texture_handle = 0;
         g_signal_capture_width = 0;
         g_signal_capture_height = 0;
+        g_signal_async_readback_width = 0;
+        g_signal_async_readback_height = 0;
         g_signal_capture_fps = 0;
         g_signal_capture_graphics_api = 0;
         g_signal_srp_capture_mode = false;
@@ -432,6 +443,7 @@ namespace BNM_APP_NAMESPACE {
             try { signal_capture::report_error("Signal capture GameObject cleanup failed"); } catch (...) {}
         }
         try { free_handle(readback_texture_handle); } catch (...) {}
+        try { free_handle(manual_readback_texture_handle); } catch (...) {}
         try { free_handle(capture_texture_handle); } catch (...) {}
         try { free_handle(capture_camera_handle); } catch (...) {}
         try { free_handle(capture_object_handle); } catch (...) {}
@@ -553,9 +565,14 @@ namespace BNM_APP_NAMESPACE {
         return false;
     }
 
-    static bool signal_issue_async_readback() {
+    static bool signal_issue_async_readback(void* texture, int width, int height) {
         if (g_signal_sync_readback) return signal_read_pixels_sync();
         if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return false;
+        if (!texture || width <= 0 || height <= 0) {
+            signal_capture::report_error("Signal AsyncGPUReadback received an invalid texture or size");
+            signal_camera_stop_native();
+            return false;
+        }
         try {
             if (!signal_create_async_readback_action()) {
                 signal_capture::report_error("Could not create the Unity AsyncGPUReadback callback delegate");
@@ -578,9 +595,13 @@ namespace BNM_APP_NAMESPACE {
                 return false;
             }
             g_signal_async_readback_pending.store(true, std::memory_order_release);
-            auto request = request_readback((void*)g_signal_capture_texture, 0, 4, (void*)g_signal_async_readback_action);
+            g_signal_async_readback_width = width;
+            g_signal_async_readback_height = height;
+            auto request = request_readback(texture, 0, 4, (void*)g_signal_async_readback_action);
             if (!request.pointer) {
                 g_signal_async_readback_pending.store(false, std::memory_order_release);
+                g_signal_async_readback_width = 0;
+                g_signal_async_readback_height = 0;
                 signal_capture::report_error("Unity AsyncGPUReadback.Request returned an invalid request");
                 signal_camera_stop_native();
                 return false;
@@ -588,10 +609,14 @@ namespace BNM_APP_NAMESPACE {
             return true;
         } catch (const std::exception& error) {
             g_signal_async_readback_pending.store(false, std::memory_order_release);
+            g_signal_async_readback_width = 0;
+            g_signal_async_readback_height = 0;
             try { signal_capture::report_error(std::string("Signal AsyncGPUReadback request failed: ") + (error.what() ? error.what() : "unknown error")); } catch (...) {}
             try { signal_camera_stop_native(); } catch (...) {}
         } catch (...) {
             g_signal_async_readback_pending.store(false, std::memory_order_release);
+            g_signal_async_readback_width = 0;
+            g_signal_async_readback_height = 0;
             try { signal_capture::report_error("Signal AsyncGPUReadback request failed"); } catch (...) {}
             try { signal_camera_stop_native(); } catch (...) {}
         }
@@ -607,7 +632,7 @@ namespace BNM_APP_NAMESPACE {
             const auto interval = std::chrono::microseconds(1000000 / std::max(1, g_signal_capture_fps));
             if (g_signal_last_async_capture.time_since_epoch().count() != 0 && now - g_signal_last_async_capture < interval) return;
             g_signal_last_async_capture = now;
-            signal_issue_async_readback();
+            signal_issue_async_readback((void*)g_signal_capture_texture, g_signal_capture_width, g_signal_capture_height);
         } catch (const std::exception& error) {
             try { signal_capture::report_error(std::string("Signal SRP render callback failed: ") + (error.what() ? error.what() : "unknown error")); } catch (...) {}
             try { signal_camera_stop_native(); } catch (...) {}
@@ -666,14 +691,20 @@ namespace BNM_APP_NAMESPACE {
         }
         void* data = get_data_raw[(void*)&request](0);
         int size = get_layer_data_size[(void*)&request]();
-        const size_t expected = static_cast<size_t>(g_signal_capture_width) * static_cast<size_t>(g_signal_capture_height) * 4;
-        if (!data || size < 0 || static_cast<size_t>(size) < expected || !signal_capture::submit_rgba(static_cast<const uint8_t*>(data), static_cast<size_t>(size), g_signal_capture_width, g_signal_capture_height)) {
+        const int width = g_signal_async_readback_width;
+        const int height = g_signal_async_readback_height;
+        const size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+        if (!data || size < 0 || width <= 0 || height <= 0 || static_cast<size_t>(size) < expected || !signal_capture::submit_rgba(static_cast<const uint8_t*>(data), static_cast<size_t>(size), width, height)) {
             signal_capture::report_error("Unity AsyncGPUReadback returned an invalid RGBA32 buffer");
             g_signal_async_readback_pending.store(false, std::memory_order_release);
+            g_signal_async_readback_width = 0;
+            g_signal_async_readback_height = 0;
             signal_camera_stop_native();
             return;
         }
         g_signal_async_readback_pending.store(false, std::memory_order_release);
+        g_signal_async_readback_width = 0;
+        g_signal_async_readback_height = 0;
         if (g_signal_async_cleanup_pending) {
             g_signal_async_cleanup_pending = false;
             signal_destroy_capture_objects();
@@ -759,7 +790,7 @@ namespace BNM_APP_NAMESPACE {
         g_signal_last_async_capture = now;
         g_signal_capture_camera->SetEnabled(false);
         render[(void*)g_signal_capture_camera]();
-        signal_issue_async_readback();
+        signal_issue_async_readback((void*)g_signal_capture_texture, g_signal_capture_width, g_signal_capture_height);
     }
 
     static void signal_gles_camera_sync_tick() {
@@ -1112,6 +1143,28 @@ namespace BNM_APP_NAMESPACE {
         return false;
     }
 
+    static bool signal_supports_async_gpu_readback() {
+        static auto supports_async_readback = BNM::Class("UnityEngine", "SystemInfo").GetMethod("get_supportsAsyncGPUReadback", 0).cast<bool>();
+        static auto texture_class = BNM::Class("UnityEngine", "Texture");
+        static auto texture_format_class = BNM::Class("UnityEngine", "TextureFormat");
+        static auto request_class = BNM::Class("UnityEngine.Rendering", "AsyncGPUReadbackRequest");
+        if (!supports_async_readback.IsValid() || !texture_class.IsValid() || !texture_format_class.IsValid() || !request_class.IsValid()) return false;
+        static auto action_class = BNM::Class("System", "Action`1").GetGeneric({request_class.GetCompileTimeClass()});
+        if (!action_class.IsValid()) return false;
+        static auto request_readback = BNM::Class("UnityEngine.Rendering", "AsyncGPUReadback").GetMethod("Request", {
+                texture_class.GetCompileTimeClass(),
+                BNM::Defaults::Get<int>(),
+                texture_format_class.GetCompileTimeClass(),
+                action_class.GetCompileTimeClass()
+        }).cast<signal_async_gpu_readback_request>();
+        if (!request_readback.IsValid()) return false;
+        try {
+            return supports_async_readback();
+        } catch (...) {
+            return false;
+        }
+    }
+
     static int l_signal_start_render_texture_encoder(lua_State* L) {
         if (!signal_require_main_thread(L, "signal.start_render_texture_encoder")) return 0;
         auto* reference = (lua_ref*)test_udata(L, 1, mt_ref);
@@ -1127,7 +1180,10 @@ namespace BNM_APP_NAMESPACE {
         bitrate = std::max(1000000, std::min(30000000, bitrate));
         auto* render_texture = reinterpret_cast<BNM::UnityEngine::RenderTexture*>(reference->inst);
         if (!render_texture->IsValid()) return luaL_error(L, "the supplied RenderTexture is no longer valid");
+        if (g_signal_async_readback_pending.load(std::memory_order_acquire))
+            return luaL_error(L, "the previous Unity GPU readback is still completing; retry after one frame");
         const int graphics_api = BNM::UnityEngine::SystemInfo::GetGraphicsDeviceType();
+        const bool use_async_readback = graphics_api != 11 && signal_supports_async_gpu_readback();
         std::string error;
         if (graphics_api == 11) {
             void* native_texture = nullptr;
@@ -1146,7 +1202,42 @@ namespace BNM_APP_NAMESPACE {
         }
         if (!signal_capture::start_buffer(width, height, fps, bitrate, error))
             return luaL_error(L, "Signal H.265 buffer encoder start failed: %s", error.c_str());
-        lua_pushstring(L, "buffer");
+        if (use_async_readback) {
+            auto texture_handle = new_handle((Il2CppObject*)render_texture);
+            if (!texture_handle) {
+                signal_capture::stop();
+                return luaL_error(L, "could not retain the RenderTexture for asynchronous Signal readback");
+            }
+            g_signal_manual_readback_texture = render_texture;
+            g_signal_manual_readback_texture_handle = texture_handle;
+            g_signal_manual_async_readback = true;
+            g_signal_capture_width = width;
+            g_signal_capture_height = height;
+        }
+        lua_pushstring(L, use_async_readback ? "async_buffer" : "buffer");
+        return 1;
+    }
+
+    static int l_signal_request_render_texture_readback(lua_State* L) {
+        if (!signal_require_main_thread(L, "signal.request_render_texture_readback")) return 0;
+        auto* reference = (lua_ref*)test_udata(L, 1, mt_ref);
+        if (!reference || !ref_is_valid(reference) || !reference->inst || !signal_is_render_texture_reference(reference))
+            return luaL_error(L, "signal.request_render_texture_readback expects a valid UnityEngine.RenderTexture object");
+        auto* render_texture = reinterpret_cast<BNM::UnityEngine::RenderTexture*>(reference->inst);
+        if (!g_signal_manual_async_readback || render_texture != g_signal_manual_readback_texture)
+            return luaL_error(L, "the RenderTexture must be the source passed to signal.start_render_texture_encoder in async_buffer mode");
+        if (!render_texture->IsValid()) return luaL_error(L, "the asynchronous Signal RenderTexture is no longer valid");
+        if (!signal_capture::enabled() || !signal_capture::encoder_ready() || !signal_capture::buffer_input_mode()) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        if (g_signal_async_readback_pending.load(std::memory_order_acquire)) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
+        if (!signal_issue_async_readback((void*)render_texture, g_signal_capture_width, g_signal_capture_height))
+            return luaL_error(L, "could not queue asynchronous Signal RenderTexture readback");
+        lua_pushboolean(L, 1);
         return 1;
     }
 
@@ -1185,20 +1276,7 @@ namespace BNM_APP_NAMESPACE {
         if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return luaL_error(L, "the previous Unity GPU readback is still completing; retry after one frame");
 
         const int graphics_api = BNM::UnityEngine::SystemInfo::GetGraphicsDeviceType();
-        bool use_async = false;
-        if (graphics_api != 11) {
-            static auto supports_async_readback = BNM::Class("UnityEngine", "SystemInfo").GetMethod("get_supportsAsyncGPUReadback", 0).cast<bool>();
-            static auto readback_class = BNM::Class("UnityEngine.Rendering", "AsyncGPUReadback");
-            static auto request_class_check = BNM::Class("UnityEngine.Rendering", "AsyncGPUReadbackRequest");
-            use_async = supports_async_readback.IsValid() && readback_class.IsValid() && request_class_check.IsValid();
-            if (use_async) {
-                try {
-                    use_async = supports_async_readback();
-                } catch (...) {
-                    use_async = false;
-                }
-            }
-        }
+        const bool use_async = graphics_api != 11 && signal_supports_async_gpu_readback();
         const bool sync_readback = graphics_api != 11 && !use_async;
         if (sync_readback) {
             auto texture_class = BNM::Class("UnityEngine", "Texture2D");
@@ -1490,6 +1568,8 @@ namespace BNM_APP_NAMESPACE {
         lua_setfield(L, -2, "push_frame");
         lua_pushcfunction(L, l_signal_start_render_texture_encoder);
         lua_setfield(L, -2, "start_render_texture_encoder");
+        lua_pushcfunction(L, l_signal_request_render_texture_readback);
+        lua_setfield(L, -2, "request_render_texture_readback");
         lua_pushcfunction(L, l_signal_push_rgba);
         lua_setfield(L, -2, "push_rgba");
         lua_pushcfunction(L, l_signal_cameras);

@@ -231,7 +231,7 @@ local function create_capture()
         local readback_texture = texture_class:new(config.width, config.height, 4, false)
         if not is_valid(readback_texture) then error("could not create ReadPixels Texture2D") end
         state.readback_texture = readback_texture
-    elseif state.capture_backend ~= "texture" then
+    elseif state.capture_backend ~= "texture" and state.capture_backend ~= "async_buffer" then
         error("unknown encoder input mode: " .. tostring(state.capture_backend))
     end
     print("encoder input", state.capture_backend, "codec", config.codec, "resolution", config.width, config.height, "fps", config.fps, "bitrate", config.bitrate)
@@ -269,7 +269,11 @@ local function capture_frame()
     sync_camera()
     state.capture_camera:Render()
     state.frame_index = state.frame_index + 1
-    if state.capture_backend == "buffer" then capture_buffer_frame() end
+    if state.capture_backend == "buffer" then
+        capture_buffer_frame()
+    elseif state.capture_backend == "async_buffer" then
+        signal.request_render_texture_readback(state.render_texture)
+    end
     local clock = get_time()
     if state.frame_index <= 3 or clock - state.last_diagnose >= 10 then
         state.last_diagnose = clock

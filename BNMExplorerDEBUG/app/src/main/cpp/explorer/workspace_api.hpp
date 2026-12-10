@@ -3,6 +3,10 @@
 #include "json.hpp"
 #include "workspace.hpp"
 #include "luabnm.hpp"
+#include "runtime_info.hpp"
+#include "autodetect/il2cpp_runtime.hpp"
+#include <cstdint>
+#include <limits>
 
 #include "autodetect/variant_namespace.hpp"
 #ifndef BNM_APP_NAMESPACE_OPEN
@@ -65,6 +69,75 @@ static void register_workspace_routes(httplib::Server& svr) {
         for (const auto& dir : g_ws_zips_read) read_dirs.push_back(dir);
         j["zips_read"] = read_dirs;
         j["entry"] = "main.lua";
+        ws_reply(res, j);
+    });
+
+    svr.Get("/api/ws/runtime_info", [](const httplib::Request&, httplib::Response& res) {
+        nlohmann::json j;
+        j["unity_version"] = bnm_explorer_unity_version();
+        j["unity_variant"] = bnm_explorer_unity_variant();
+        j["luabnm_version"] = luabnm_build_version;
+        j["renamed_methods"] = nlohmann::json::array();
+        for (const auto& name : il2cpp_autodetect::runtime_names_snapshot()) {
+            j["renamed_methods"].push_back({
+                {"original", name.original_name},
+                {"runtime", name.runtime_name}
+            });
+        }
+        j["renamed_method_count"] = j["renamed_methods"].size();
+        ws_reply(res, j);
+    });
+
+    svr.Get("/api/lua/tasks", [](const httplib::Request&, httplib::Response& res) {
+        nlohmann::json j;
+        j["tasks"] = nlohmann::json::array();
+        std::lock_guard<std::recursive_mutex> lock(g_rt.mtx);
+        j["runtime_ready"] = g_rt.state != nullptr;
+        for (const auto& task : rt_list_tasks()) {
+            j["tasks"].push_back({
+                {"id", task.id},
+                {"interval", task.interval},
+                {"due_in", task.due_in},
+                {"repeating", task.repeating},
+                {"paused", task.paused},
+                {"game_start", task.game_start}
+            });
+        }
+        ws_reply(res, j);
+    });
+
+    svr.Post("/api/lua/tasks", [](const httplib::Request& req, httplib::Response& res) {
+        nlohmann::json body;
+        if (!ws_parse_body(req, body) || !body.contains("id") || !body["id"].is_number_integer()) {
+            ws_reply_error(res, "invalid task request");
+            return;
+        }
+        int64_t raw_id = 0;
+        if (body["id"].is_number_unsigned()) {
+            const uint64_t unsigned_id = body["id"].get<uint64_t>();
+            if (unsigned_id > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
+                ws_reply_error(res, "invalid task id");
+                return;
+            }
+            raw_id = static_cast<int64_t>(unsigned_id);
+        } else {
+            raw_id = body["id"].get<int64_t>();
+        }
+        const std::string action = ws_json_string(body, "action");
+        if (raw_id <= 0 || raw_id > std::numeric_limits<int>::max()) {
+            ws_reply_error(res, "invalid task id");
+            return;
+        }
+        if (action != "pause" && action != "resume" && action != "cancel") {
+            ws_reply_error(res, "invalid task action");
+            return;
+        }
+        if (!rt_set_task_state(static_cast<int>(raw_id), action)) {
+            ws_reply_error(res, "task not found", 404);
+            return;
+        }
+        nlohmann::json j;
+        j["ok"] = true;
         ws_reply(res, j);
     });
 

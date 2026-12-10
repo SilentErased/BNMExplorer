@@ -38,5 +38,6 @@ namespace il2cpp_autodetect {
     bool detect_il2cpp_runtime(runtime_fingerprint& result);
     bool find_runtime_name(const char* original_name, std::string& runtime_name);
     std::size_t runtime_name_count();
+    std::vector<name_pair> runtime_names_snapshot();
 
 }

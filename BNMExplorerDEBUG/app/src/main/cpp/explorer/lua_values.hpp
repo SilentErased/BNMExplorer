@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cerrno>
+#include <limits>
+#include <type_traits>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -767,6 +769,49 @@ static int l_vec4(lua_State* L) { return make_vec_from_args(L, 4, false, 0.0f); 
 static int l_quat(lua_State* L) { return make_vec_from_args(L, 4, false, 1.0f); }
 static int l_color(lua_State* L) { return make_vec_from_args(L, 4, true, 1.0f); }
 
+template<typename T>
+static T lua_check_integral(lua_State* L, int idx) {
+    const double value = luaL_checknumber(L, idx);
+    bool invalid = !std::isfinite(value) || std::trunc(value) != value;
+    if constexpr (std::is_signed_v<T> && sizeof(T) == sizeof(int64_t)) {
+        invalid = invalid || value < -9223372036854775808.0 || value >= 9223372036854775808.0;
+    } else if constexpr (!std::is_signed_v<T> && sizeof(T) == sizeof(uint64_t)) {
+        invalid = invalid || value < 0.0 || value >= 18446744073709551616.0;
+    } else {
+        invalid = invalid || value < static_cast<double>(std::numeric_limits<T>::lowest()) ||
+                  value > static_cast<double>(std::numeric_limits<T>::max());
+    }
+    if (invalid) luaL_argerror(L, idx, "integer is outside the native parameter range");
+    return static_cast<T>(value);
+}
+
+static int64_t lua_check_int64(lua_State* L, int idx) {
+    if (lua_type(L, idx) != LUA_TSTRING) return lua_check_integral<int64_t>(L, idx);
+    size_t size = 0;
+    const char* text = luaL_checklstring(L, idx, &size);
+    const int base = size > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
+    errno = 0;
+    char* end = nullptr;
+    const long long value = strtoll(text, &end, base);
+    if (size == 0 || errno == ERANGE || end != text + size)
+        luaL_argerror(L, idx, "invalid signed 64-bit integer");
+    return static_cast<int64_t>(value);
+}
+
+static uint64_t lua_check_uint64(lua_State* L, int idx) {
+    if (lua_type(L, idx) != LUA_TSTRING) return lua_check_integral<uint64_t>(L, idx);
+    size_t size = 0;
+    const char* text = luaL_checklstring(L, idx, &size);
+    if (size == 0 || text[0] == '-') luaL_argerror(L, idx, "invalid unsigned 64-bit integer");
+    const int base = size > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
+    errno = 0;
+    char* end = nullptr;
+    const unsigned long long value = strtoull(text, &end, base);
+    if (errno == ERANGE || end != text + size)
+        luaL_argerror(L, idx, "invalid unsigned 64-bit integer");
+    return static_cast<uint64_t>(value);
+}
+
 static void* lua_to_arg(lua_State* L, int idx, value_kind k, value_slot& slot) {
     memset(slot.bytes, 0, sizeof(slot.bytes));
     switch (k) {
@@ -774,57 +819,43 @@ static void* lua_to_arg(lua_State* L, int idx, value_kind k, value_slot& slot) {
             slot.bytes[0] = lua_toboolean(L, idx) ? 1 : 0;
             return slot.bytes;
         case value_kind::int8: {
-            int8_t v = (int8_t)luaL_checknumber(L, idx);
+            int8_t v = lua_check_integral<int8_t>(L, idx);
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }
         case value_kind::uint8: {
-            uint8_t v = (uint8_t)luaL_checknumber(L, idx);
+            uint8_t v = lua_check_integral<uint8_t>(L, idx);
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }
         case value_kind::int16: {
-            int16_t v = (int16_t)luaL_checknumber(L, idx);
+            int16_t v = lua_check_integral<int16_t>(L, idx);
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }
         case value_kind::uint16: {
-            uint16_t v = (uint16_t)luaL_checknumber(L, idx);
+            uint16_t v = lua_check_integral<uint16_t>(L, idx);
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }
         case value_kind::int32:
         case value_kind::enumeration: {
-            int32_t v = (int32_t)luaL_checknumber(L, idx);
+            int32_t v = lua_check_integral<int32_t>(L, idx);
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }
         case value_kind::uint32: {
-            uint32_t v = (uint32_t)luaL_checknumber(L, idx);
+            uint32_t v = lua_check_integral<uint32_t>(L, idx);
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }
         case value_kind::int64: {
-            int64_t v;
-            if (lua_type(L, idx) == LUA_TSTRING) {
-                const char* text = lua_tostring(L, idx);
-                int base = text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
-                v = (int64_t)strtoll(text, nullptr, base);
-            } else {
-                v = (int64_t)luaL_checknumber(L, idx);
-            }
+            int64_t v = lua_check_int64(L, idx);
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }
         case value_kind::uint64: {
-            uint64_t v;
-            if (lua_type(L, idx) == LUA_TSTRING) {
-                const char* text = lua_tostring(L, idx);
-                int base = text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
-                v = strtoull(text, nullptr, base);
-            } else {
-                v = (uint64_t)(int64_t)luaL_checknumber(L, idx);
-            }
+            uint64_t v = lua_check_uint64(L, idx);
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }

@@ -7,7 +7,7 @@
 /signal_stream_ws_h265.lua - Lua Camera/RenderTexture H.265 stream example
 /freecamera_h265.lua - detached Lua Camera/RenderTexture free camera using H.265 encoding
 /freecamera.lua - free-fly Signal camera: WASD + mouse look, detached from the player camera, Lua JPEG capture (Built-in Render Pipeline only)
-
+/LivCamera.zip - ported Liv camera to LuaBNM good example to understand how does signal work
 
 # LuaBNM
 
@@ -361,6 +361,7 @@ All timed callbacks share one task list. Every task has a numeric id.
 - `get_time() -> number` - monotonic seconds, only differences are meaningful
 - `on_game_start(fn) -> id` - waits until the first Unity frame rendered (`Time.frameCount > 0`, checked every 0.25 s) and then runs `fn` once. Use it for code that needs a live scene.
 - `main_thread(fn)` - queues `fn` onto the Unity main thread. The queue is pumped from Unity frames once a frame hook exists; if no frame hook can be installed, registration fails with an explicit error instead of silently running the callback on a worker thread. General method invocation also rejects methods declared on `UnityEngine` namespaces or `UnityEngine.Object` subclasses when the caller is not the captured main thread; custom game/plugin methods that call Unity internally cannot be identified by this metadata-only gate.
+- Console > Tasks lists scheduled Lua callbacks and lets you pause, resume or cancel them. Pausing takes effect between callback runs; it cannot interrupt a callback already executing or control native/game threads.
 
 Pumping:
 
@@ -755,8 +756,9 @@ Bundled Signal scripts:
 ### Encoder functions
 
 - `signal.set_codec("h264" | "h265")` - choose the codec for the next RenderTexture encoder start. H.265 may fall back to H.264 when HEVC is unavailable.
-- `signal.start_render_texture_encoder(render_texture, [width], [height], [fps], [bitrate]) -> "texture" | "buffer"` - start the encoder using a Lua-created RenderTexture. This call must run on the Unity main thread. GLES3 returns `"texture"`; other graphics APIs return `"buffer"`.
-- `signal.push_rgba(data, width, height) -> boolean` - submit exactly `width * height * 4` RGBA bytes for the `"buffer"` mode. Dimensions must be even and within 2x2 through 1920x1080. The worker converts RGBA to the selected YUV420 MediaCodec input format.
+- `signal.start_render_texture_encoder(render_texture, [width], [height], [fps], [bitrate]) -> "texture" | "async_buffer" | "buffer"` - start the encoder using a Lua-created RenderTexture. This call must run on the Unity main thread. GLES3 returns `"texture"`; non-GLES APIs return `"async_buffer"` when Unity supports AsyncGPUReadback, otherwise `"buffer"`.
+- `signal.request_render_texture_readback(render_texture) -> boolean` - queue a native asynchronous RGBA32 readback for the RenderTexture passed to `start_render_texture_encoder`. Call on the Unity main thread after `Camera.Render()` when the selected mode is `"async_buffer"`. Returns `false` if a readback is already pending or the encoder is not ready.
+- `signal.push_rgba(data, width, height) -> boolean` - submit exactly `width * height * 4` RGBA bytes for the synchronous `"buffer"` mode. Dimensions must be even and within 2x2 through 1920x1080. The worker converts RGBA to limited-range BT.709 YUV420.
 - `signal.stop_camera() -> true` - stop the active encoder. Call on the Unity main thread.
 - `signal.camera_status() -> table` - inspect codec, encoder readiness/state, input mode, frame counters and the latest error. Call on the Unity main thread.
 - `signal.push_frame(data, [content_type]) -> frame_id` - submit a complete custom JPEG or PNG frame; this is separate from the H.265 video path.
@@ -764,13 +766,14 @@ Bundled Signal scripts:
 ### Input modes
 
 - `texture`: OpenGL ES 3. The RenderTexture is passed directly to the encoder surface. Lua only renders the capture camera and must not call `ReadPixels` or `signal.push_rgba` for this mode.
-- `buffer`: other graphics APIs. Lua sets `RenderTexture.active`, calls `Texture2D:ReadPixels`, restores the previous active RenderTexture, extracts `GetPixels32()` bytes, and calls `signal.push_rgba`. The encoder worker converts RGBA to the YUV420 layout selected for MediaCodec.
+- `async_buffer`: non-GLES graphics APIs with Unity AsyncGPUReadback support. Lua renders the camera and calls `signal.request_render_texture_readback`; the native callback submits the data without synchronous `ReadPixels` in the Lua frame loop.
+- `buffer`: non-GLES graphics APIs without asynchronous readback support. Lua sets `RenderTexture.active`, calls `Texture2D:ReadPixels`, restores the previous active RenderTexture, extracts `GetPixels32()` bytes, and calls `signal.push_rgba`. The encoder worker converts RGBA to limited-range BT.709 YUV420 and marks the MediaCodec stream as BT.709 SDR.
 
-The `buffer` route avoids JPEG encoding but still performs synchronous GPU readback and CPU-side byte extraction. Increasing resolution or FPS increases this cost.
+`async_buffer` avoids synchronous GPU readback in the Lua frame loop. The `buffer` fallback still performs synchronous GPU readback and CPU-side byte extraction. Increasing resolution or FPS increases fallback cost.
 
 ### Main-thread requirements
 
-`signal.start_render_texture_encoder`, `signal.stop_camera`, and `signal.camera_status` must run on the Unity main thread. Install a valid tick hook and enable the main-thread task pump before starting. The examples install `OVRManager.LateUpdate` when it is available, then call each frame through `main_thread`:
+`signal.start_render_texture_encoder`, `signal.request_render_texture_readback`, `signal.stop_camera`, and `signal.camera_status` must run on the Unity main thread. Install a valid tick hook and enable the main-thread task pump before starting. The examples install `OVRManager.LateUpdate` when it is available, then call each frame through `main_thread`:
 
 ```lua
 if config.tick_class and config.tick_method and not has_tick_hook() then
@@ -781,8 +784,7 @@ pcall(dev.main_tasks, true)
 
 local input_mode = signal.start_render_texture_encoder(render_texture, width, height, fps, bitrate)
 local task_id = every(1 / fps, function()
-  local queued = pcall(main_thread, capture_frame)
-  if not queued then capture_frame() end
+  pcall(main_thread, capture_frame)
 end)
 ```
 
@@ -796,9 +798,9 @@ Choose a valid, regularly called, zero-argument `void` method for the target gam
 
 ### Encoder validation and diagnostics
 
-The byte-buffer encoder checks the first MediaCodec input buffer before accepting frames. It validates capacity against the requested dimensions and codec-reported stride and slice height, tries supported YUV420 layouts such as NV12 and I420, and reports capacity, required size, stride, slice height and color format when no valid layout is available.
+The byte-buffer encoder reads the MediaCodec input format after starting the codec and acquiring its first input buffer. It validates the negotiated color format, stride, slice height, and buffer capacity before accepting frames; it does not infer padded chroma offsets from capacity alone. If stride metadata is unavailable, it accepts only a buffer whose capacity exactly matches the requested unpadded layout. It tries NV12 and I420 only when the codec accepts the requested layout, applies BT.709 limited-range conversion and metadata, and reports the negotiated layout when it cannot be used.
 
-Useful `signal.camera_status()` fields include `running`, `codec`, `encoder_input_mode`, `encoder_ready`, `encoder_state`, `submitted_input_frames`, `dropped_input_frames`, `captured_frames`, `readback_pending`, and `error`. `encoder_input_mode` describes the MediaCodec input (`surface` or `yuv420_byte_buffer`); `signal.start_render_texture_encoder` returns the Lua transfer mode (`texture` or `buffer`).
+Useful `signal.camera_status()` fields include `running`, `codec`, `encoder_input_mode`, `encoder_ready`, `encoder_state`, `submitted_input_frames`, `dropped_input_frames`, `captured_frames`, `readback_pending`, and `error`. `encoder_input_mode` describes the MediaCodec input (`surface` or `yuv420_byte_buffer`); `signal.start_render_texture_encoder` returns the Lua transfer mode (`texture`, `async_buffer` or `buffer`).
 
 ### Signal stream transport
 
@@ -925,7 +927,8 @@ Signal:
 
 - `signal.keyboard(fn_or_nil)`, `signal.mouse_move(fn_or_nil)`, `signal.mouse_down(fn_or_nil)`, `signal.mouse_up(fn_or_nil)`, `signal.mouse_wheel(fn_or_nil)`
 - `signal.set_codec("h264" | "h265")`
-- `signal.start_render_texture_encoder(render_texture, [width], [height], [fps], [bitrate]) -> "texture" | "buffer"`
+- `signal.start_render_texture_encoder(render_texture, [width], [height], [fps], [bitrate]) -> "texture" | "async_buffer" | "buffer"`
+- `signal.request_render_texture_readback(render_texture) -> boolean`
 - `signal.push_rgba(data, width, height) -> boolean`
 - `signal.stop_camera() -> true`, `signal.camera_status() -> table`
 - `signal.push_frame(data, [content_type]) -> frame_id` - complete JPEG/PNG images only
@@ -1192,4 +1195,4 @@ Identity systems must not be mixed: a PlayFab-based gate identifies the player b
 
 ## Signal H.265 guide
 
-See `/luabnm/signal.md` for the full Signal capture guide, including MediaCodec YUV420 input validation, GLES3 texture mode, non-GLES RGBA buffer mode, main-thread rules and stream configuration. Release notes: `/releases/v5.0-signal-h265.md`.
+See `/luabnm/signal.md` for the full Signal capture guide, including MediaCodec YUV420 input validation, GLES3 texture mode, asynchronous and synchronous non-GLES RGBA buffer modes, main-thread rules and stream configuration. Release notes: `/releases/v5.0-signal-h265.md`.

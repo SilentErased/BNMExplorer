@@ -11,12 +11,13 @@ local input_mode = signal.start_render_texture_encoder(render_texture, 640, 360,
 
 `signal.set_codec("h265")` requests HEVC. `signal.set_codec("h264")` requests AVC. The encoder may fall back to AVC if the device cannot configure HEVC; inspect `signal.camera_status().codec` to see the codec that actually started.
 
-`signal.start_render_texture_encoder(render_texture, width, height, fps, bitrate)` requires a valid Lua-created Unity `RenderTexture` and must be called on the Unity main thread. It returns one of two input modes:
+`signal.start_render_texture_encoder(render_texture, width, height, fps, bitrate)` requires a valid Lua-created Unity `RenderTexture` and must be called on the Unity main thread. It returns one of three input modes:
 
 - `texture`: OpenGL ES 3. The RenderTexture is passed directly to the encoder surface. Lua only needs to render the capture camera; do not call `ReadPixels` or `signal.push_rgba` in this mode.
-- `buffer`: other graphics APIs. Lua reads the RenderTexture into a `Texture2D`, extracts RGBA bytes, and submits each frame with `signal.push_rgba(data, width, height)`.
+- `async_buffer`: a non-GLES graphics API with Unity `AsyncGPUReadback` support. After rendering the supplied RenderTexture, call `signal.request_render_texture_readback(render_texture)` on the main thread. It returns `true` when a readback is queued and `false` when an earlier request is still in flight or the encoder is not ready. The native callback submits the RGBA data without blocking Lua on `ReadPixels`.
+- `buffer`: a non-GLES graphics API without asynchronous readback support. Lua reads the RenderTexture into a `Texture2D`, extracts RGBA bytes, and submits each frame with `signal.push_rgba(data, width, height)`.
 
-The `buffer` route avoids JPEG encoding but still performs synchronous `ReadPixels` and CPU-side data extraction. Its performance depends on resolution and frame rate.
+The `async_buffer` route avoids synchronous GPU readback in the Lua frame loop. The fallback `buffer` route still performs synchronous `ReadPixels` and CPU-side data extraction, so its performance depends on resolution and frame rate.
 
 ## RGBA submission
 
@@ -26,13 +27,13 @@ assert(raw and #raw == width * height * 4)
 assert(signal.push_rgba(raw, width, height))
 ```
 
-`signal.push_rgba(data, width, height)` accepts exactly `width * height * 4` bytes. Width and height must be even and within 2×2 through 1920×1080. The encoder input worker converts RGBA to the YUV420 layout selected for the MediaCodec encoder. Unity `GetPixels32()` data is bottom-up; the submission path handles row orientation.
+`signal.push_rgba(data, width, height)` accepts exactly `width * height * 4` bytes. Width and height must be even and within 2×2 through 1920×1080. The encoder input worker converts RGBA to limited-range BT.709 YUV420 and marks the MediaCodec stream as BT.709 SDR. Unity `GetPixels32()` data is bottom-up; the submission path handles row orientation.
 
-For the `buffer` path, create the readback texture with the same dimensions as the RenderTexture, set `RenderTexture.active` to the capture RenderTexture, call `Texture2D:ReadPixels(rect, 0, 0)`, restore the previous active RenderTexture, and then read the raw RGBA bytes. The working example in `freecamera_h265.lua` contains the complete sequence.
+For the `async_buffer` path, call `signal.request_render_texture_readback(render_texture)` after each successful `Camera.Render()` and skip the frame when it returns `false`; only one GPU readback is in flight at a time. For the synchronous `buffer` fallback, create a readback texture with the same dimensions as the RenderTexture, set `RenderTexture.active` to the capture RenderTexture, call `Texture2D:ReadPixels(rect, 0, 0)`, restore the previous active RenderTexture, and then read the raw RGBA bytes. The working examples contain both paths.
 
 ## Main-thread requirements
 
-`signal.start_render_texture_encoder`, `signal.stop_camera`, and `signal.camera_status` call Unity or capture lifecycle APIs and must run on the Unity main thread. Install a valid tick hook before starting the capture, enable main-thread task pumping, and schedule each capture tick through `main_thread`:
+`signal.start_render_texture_encoder`, `signal.request_render_texture_readback`, `signal.stop_camera`, and `signal.camera_status` call Unity or capture lifecycle APIs and must run on the Unity main thread. Install a valid tick hook before starting the capture, enable main-thread task pumping, and schedule each capture tick through `main_thread`:
 
 ```lua
 if config.tick_class and config.tick_method and not has_tick_hook() then
@@ -43,8 +44,7 @@ pcall(dev.main_tasks, true)
 
 local input_mode = signal.start_render_texture_encoder(render_texture, width, height, fps, bitrate)
 local task_id = every(1 / fps, function()
-    local queued = pcall(main_thread, capture_frame)
-    if not queued then capture_frame() end
+    pcall(main_thread, capture_frame)
 end)
 ```
 
@@ -75,7 +75,7 @@ print("error", status.error)
 
 Useful fields include `running`, `codec`, `encoder_input_mode`, `encoder_ready`, `encoder_state`, `submitted_input_frames`, `dropped_input_frames`, `captured_frames`, `readback_pending`, and `error`. `encoder_input_mode` describes the MediaCodec input (`surface` or `yuv420_byte_buffer`); the return value from `signal.start_render_texture_encoder` describes the Lua transfer mode (`texture` or `buffer`).
 
-The byte-buffer encoder validates the MediaCodec input capacity against the requested dimensions and codec-reported stride and slice height. It tries supported YUV420 layouts such as NV12 and I420 and reports capacity, required size, stride, slice height and color format when the input layout cannot be used.
+The byte-buffer encoder reads the MediaCodec input format after starting the codec and acquiring its first input buffer. It validates the negotiated color format, stride, slice height, and buffer capacity before accepting frames; it does not infer padded chroma offsets from capacity alone. If stride metadata is unavailable, it accepts only a buffer whose capacity exactly matches the requested unpadded layout. It tries NV12 and I420 only when the codec accepts the requested layout, uses limited-range BT.709 conversion and metadata, and reports the negotiated layout when it cannot be used.
 
 ## Bundled scripts
 

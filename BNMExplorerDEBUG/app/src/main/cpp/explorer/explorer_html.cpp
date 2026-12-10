@@ -411,6 +411,7 @@ select.inp{padding:0 4px;}
       <div class="tab" onclick="switch_tab('ftrack')" id="tab-ftrack"><svg class=i><use href=#i-snowflake></use></svg> Freeze</div>
       <div class="tab" onclick="switch_tab('mgr')" id="tab-mgr"><svg class=i><use href=#i-pause></use></svg> Manager</div>
       <div class="tab" onclick="switch_tab('signal')" id="tab-signal">Signal</div>
+      <div class="tab" onclick="switch_tab('info')" id="tab-info">Info</div>
     </div>
 
     <div id="boot-banner" style="display:none;background:var(--red);border-bottom:1px solid var(--red2);padding:6px 12px;align-items:center;gap:8px;color:#f0d6b8;font-weight:600;">
@@ -540,9 +541,10 @@ select.inp{padding:0 4px;}
         <div class="ws-side" id="ws-side">
           <div class="ws-stabs">
             <div class="ws-stab active" id="ws-stab-files" onclick="ws_side_tab('files')">Workspace</div>
-            <div class="ws-stab" id="ws-stab-zips" onclick="ws_side_tab('zips')">Device ZIPs</div>
+            <div class="ws-stab" id="ws-stab-zips" onclick="ws_side_tab('zips')">Device</div>
             <div class="ws-stab" id="ws-stab-autorun" onclick="ws_side_tab('autorun')">Autorun</div>
             <div class="ws-stab" id="ws-stab-gfiles" onclick="ws_side_tab('gfiles')">Game</div>
+            <div class="ws-stab" id="ws-stab-tasks" onclick="ws_side_tab('tasks')">Tasks</div>
           </div>
           <div class="ws-pane" id="ws-files-pane">
             <div class="ws-actions">
@@ -583,6 +585,15 @@ select.inp{padding:0 4px;}
               <div class="ws-hint" style="padding:0;">The chosen file from the Workspace tab runs once the game has started. With Freeze armed it runs after Resume.</div>
               <pre id="ar-output" style="margin:0;background:var(--bg);border:1px solid var(--brd);padding:6px 8px;font-family:var(--mono);font-size:11px;white-space:pre-wrap;max-height:160px;overflow:auto;">-</pre>
             </div>
+          </div>
+          <div class="ws-pane" id="ws-tasks-pane" style="display:none;overflow-y:auto;">
+            <div class="ws-actions">
+              <span class="grow">Lua tasks</span>
+              <button class="ws-ibtn" title="Refresh tasks" onclick="ws_tasks_poll()"><svg class=i><use href=#i-refresh-cw></use></svg></button>
+            </div>
+            <div id="ws-tasks-status" class="ws-hint">Open this tab to inspect scheduled Lua callbacks.</div>
+            <div id="ws-task-list" style="padding:6px;display:flex;flex-direction:column;gap:6px;"></div>
+            <div class="ws-hint">Freeze pauses a scheduled callback between runs. Delete cancels that Lua task; it does not stop or freeze native game threads.</div>
           </div>
         </div>
         <div class="ws-main">
@@ -656,6 +667,34 @@ select.inp{padding:0 4px;}
           <button class="btn btn-red" onclick="signal_exit(true)">Exit</button>
         </div>
       </div>
+    </div>
+
+    <div class="panel" id="pnl-info" style="padding:12px;flex-direction:column;gap:8px;overflow:auto;">
+      <div style="display:flex;align-items:center;gap:8px;background:var(--bg3);padding:10px 12px;border:1px solid var(--brd);border-radius:var(--rad-md);">
+        <span style="font-weight:700;">Current build runtime information</span>
+        <span style="flex:1;"></span>
+        <button class="btn" onclick="runtime_info_refresh()">Refresh</button>
+      </div>
+      <div id="runtime-info-status" style="color:var(--fg-dim);font-size:11px;">Not loaded</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div style="flex:1;min-width:180px;background:var(--bg2);padding:10px 12px;border:1px solid var(--brd);border-radius:var(--rad-md);">
+          <div style="color:var(--fg-dim);font-size:10px;text-transform:uppercase;">Unity version</div>
+          <div id="runtime-info-unity" style="font-family:var(--mono);margin-top:5px;">-</div>
+        </div>
+        <div style="flex:1;min-width:180px;background:var(--bg2);padding:10px 12px;border:1px solid var(--brd);border-radius:var(--rad-md);">
+          <div style="color:var(--fg-dim);font-size:10px;text-transform:uppercase;">LuaBNM build</div>
+          <div id="runtime-info-luabnm" style="font-family:var(--mono);margin-top:5px;">-</div>
+        </div>
+        <div style="flex:1;min-width:180px;background:var(--bg2);padding:10px 12px;border:1px solid var(--brd);border-radius:var(--rad-md);">
+          <div style="color:var(--fg-dim);font-size:10px;text-transform:uppercase;">IL2CPP variant</div>
+          <div id="runtime-info-variant" style="font-family:var(--mono);margin-top:5px;">-</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;background:var(--bg3);padding:8px 12px;border:1px solid var(--brd);border-radius:var(--rad-md);">
+        <span style="font-weight:700;">Renamed IL2CPP methods</span>
+        <span id="runtime-info-count" style="color:var(--fg-dim);font-size:11px;">-</span>
+      </div>
+      <div id="runtime-info-methods" style="background:var(--bg2);border:1px solid var(--brd);border-radius:var(--rad-md);overflow:auto;max-height:55vh;"></div>
     </div>
 
   </div>
@@ -1892,10 +1931,71 @@ function ws_side_tab(t){
   document.getElementById('ws-autorun-pane').style.display=t==='autorun'?'flex':'none';
   document.getElementById('ws-stab-gfiles').classList.toggle('active',t==='gfiles');
   document.getElementById('ws-gfiles-pane').style.display=t==='gfiles'?'flex':'none';
+  document.getElementById('ws-stab-tasks').classList.toggle('active',t==='tasks');
+  document.getElementById('ws-tasks-pane').style.display=t==='tasks'?'flex':'none';
   if(t==='zips')ws_refresh_zips();
   if(t==='autorun')autorun_refresh();
   if(t==='gfiles'&&!document.getElementById('gf-path').value)gf_load('');
+  if(t==='tasks')ws_tasks_poll();
 }
+
+async function ws_tasks_poll(){
+  const status=document.getElementById('ws-tasks-status');
+  const list=document.getElementById('ws-task-list');
+  try{
+    const response=await fetch('/api/lua/tasks',{cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||'request failed');
+    list.replaceChildren();
+    if(!data.runtime_ready){
+      status.textContent='Lua runtime is not initialized.';
+      return;
+    }
+    status.textContent=data.tasks.length+' active Lua task'+(data.tasks.length===1?'':'s');
+    if(!data.tasks.length){
+      list.textContent='No scheduled Lua tasks.';
+      return;
+    }
+    for(const task of data.tasks){
+      const row=document.createElement('div');
+      row.style.cssText='display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:7px;background:var(--bg);border:1px solid var(--brd);border-radius:var(--rad-md);';
+      const description=document.createElement('span');
+      description.style.cssText='flex:1;min-width:110px;font-family:var(--mono);font-size:11px;';
+      description.textContent='#'+task.id+' · '+(task.paused?'Frozen':'Active')+' · '+(task.repeating?'repeat':'once')+' · '+(task.game_start?'wait for game start':'due '+Number(task.due_in||0).toFixed(2)+'s');
+      const toggle=document.createElement('button');
+      toggle.className='btn '+(task.paused?'btn-grn':'btn-org');
+      toggle.textContent=task.paused?'Resume':'Freeze';
+      toggle.onclick=()=>ws_task_action(task.id,task.paused?'resume':'pause');
+      const remove=document.createElement('button');
+      remove.className='btn btn-red';
+      remove.textContent='Delete';
+      remove.onclick=()=>ws_task_action(task.id,'cancel');
+      row.append(description,toggle,remove);
+      list.appendChild(row);
+    }
+  }catch(error){
+    status.textContent='Could not load Lua tasks: '+error.message;
+  }
+}
+
+async function ws_task_action(id,action){
+  if(action==='cancel'){
+    const result=await ws_dialog({title:'Delete Lua task',message:'Cancel scheduled Lua task #'+id+'?',ok:'Delete',danger:true});
+    if(!result.ok)return;
+  }
+  try{
+    const response=await fetch('/api/lua/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw new Error(data.error||'request failed');
+    await ws_tasks_poll();
+  }catch(error){
+    document.getElementById('ws-tasks-status').textContent='Task action failed: '+error.message;
+  }
+}
+
+setInterval(()=>{
+  if(document.getElementById('tab-lua').classList.contains('active')&&ws.side==='tasks')ws_tasks_poll();
+},2000);
 
 let gf_cur='';
 async function gf_load(path){
@@ -2263,7 +2363,7 @@ async function ws_delete(path,is_dir){
 
 let ws_run_main=true;
 async function ws_run(path){
-  path=path||'main.lua';
+  path=path||(ws.active&&/\.lua$/i.test(ws.active)?ws.active:'main.lua');
   if(!(await ws_save_all()))return;
   ws_log('> Running '+path+(ws_run_main?' (main thread)':''));
   try{
@@ -3312,6 +3412,39 @@ function switch_tab(id){
   if(id==='lua')ws_on_show();
   if(id==='ftrack')ftrack_on_show();
   if(id==='mgr')mgr_on_show();
+  if(id==='info')runtime_info_refresh();
+}
+
+async function runtime_info_refresh(){
+  const status=document.getElementById('runtime-info-status');
+  try{
+    const response=await fetch('/api/ws/runtime_info',{cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||'request failed');
+    document.getElementById('runtime-info-unity').textContent=data.unity_version||'Unavailable';
+    document.getElementById('runtime-info-luabnm').textContent=data.luabnm_version||'Unavailable';
+    document.getElementById('runtime-info-variant').textContent=data.unity_variant||'Unavailable';
+    document.getElementById('runtime-info-count').textContent=(data.renamed_method_count||0)+' mapped methods';
+    const list=document.getElementById('runtime-info-methods');
+    list.replaceChildren();
+    if(!data.renamed_methods.length){
+      list.textContent='No renamed-method map is available for this build.';
+    }else{
+      for(const method of data.renamed_methods){
+        const row=document.createElement('div');
+        row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;padding:5px 8px;border-bottom:1px solid var(--brd);font-family:var(--mono);font-size:10px;';
+        const original=document.createElement('span');
+        original.textContent=method.original;
+        const runtime=document.createElement('span');
+        runtime.textContent=method.runtime;
+        row.append(original,runtime);
+        list.appendChild(row);
+      }
+    }
+    status.textContent='Loaded from the running native build.';
+  }catch(error){
+    status.textContent='Runtime information unavailable: '+error.message;
+  }
 }
 
 const signal_stage=document.getElementById('signal-stage');

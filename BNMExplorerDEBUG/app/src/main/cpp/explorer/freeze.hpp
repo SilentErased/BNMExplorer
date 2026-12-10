@@ -824,6 +824,7 @@ static void register_freeze_routes(httplib::Server& svr) {
     svr.Get("/api/freeze", [](const httplib::Request&, httplib::Response& res) {
         nlohmann::json j;
         j["frozen"] = g_freeze.load();
+        std::lock_guard<std::mutex> state_lock(g_fz_mtx);
         j["hooks"] = g_fz_hook_count;
         {
             std::lock_guard<std::mutex> lk(g_fz_sym_mtx);
@@ -856,6 +857,7 @@ static void register_freeze_routes(httplib::Server& svr) {
         g_freeze.store(on);
         j["ok"] = true;
         j["frozen"] = on;
+        std::lock_guard<std::mutex> state_lock(g_fz_mtx);
         j["hooks"] = g_fz_hook_count;
         {
             std::lock_guard<std::mutex> lk(g_fz_sym_mtx);

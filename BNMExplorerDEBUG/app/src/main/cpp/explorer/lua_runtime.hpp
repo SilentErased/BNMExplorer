@@ -30,6 +30,17 @@ struct lua_task {
     bool repeating;
     bool dead;
     bool game_start = false;
+    bool paused = false;
+    double paused_at = 0.0;
+};
+
+struct lua_task_snapshot {
+    int id;
+    double interval;
+    double due_in;
+    bool repeating;
+    bool paused;
+    bool game_start;
 };
 
 struct rt_deferred_cb {
@@ -98,7 +109,8 @@ static std::string rt_resolve_log_path() {
         FILE* f = fopen(candidate, "a");
         if (f) {
             fclose(f);
-            return candidate;
+            g_rt_log_path = candidate;
+            return g_rt_log_path;
         }
     }
     return "";
@@ -342,6 +354,45 @@ static lua_task* rt_find_task(int id) {
     return nullptr;
 }
 
+static std::vector<lua_task_snapshot> rt_list_tasks() {
+    std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
+    std::vector<lua_task_snapshot> result;
+    const double now = rt_now();
+    result.reserve(g_rt.tasks.size());
+    for (const auto& task : g_rt.tasks) {
+        if (task.dead) continue;
+        result.push_back({task.id, task.interval, task.paused ? 0.0 : std::max(0.0, task.next_time - now),
+                          task.repeating, task.paused, task.game_start});
+    }
+    return result;
+}
+
+static bool rt_set_task_state(int id, const std::string& action) {
+    std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
+    lua_task* task = rt_find_task(id);
+    if (!task || task->dead) return false;
+    if (action == "pause") {
+        if (!task->paused) {
+            task->paused = true;
+            task->paused_at = rt_now();
+        }
+        return true;
+    }
+    if (action == "resume") {
+        if (task->paused) {
+            task->next_time += std::max(0.0, rt_now() - task->paused_at);
+            task->paused = false;
+            task->paused_at = 0.0;
+        }
+        return true;
+    }
+    if (action == "cancel") {
+        task->dead = true;
+        return true;
+    }
+    return false;
+}
+
 static bool rt_frame_count_ready() {
     static MethodInfo* mi = nullptr;
     static bool searched = false;
@@ -440,7 +491,7 @@ static void rt_pump_locked() {
     double now = rt_now();
     std::vector<int> due;
     for (auto& t : g_rt.tasks)
-        if (!t.dead && now >= t.next_time) due.push_back(t.id);
+        if (!t.dead && !t.paused && now >= t.next_time) due.push_back(t.id);
     for (int id : due) rt_run_task(L, id);
     for (size_t i = 0; i < g_rt.tasks.size();) {
         if (g_rt.tasks[i].dead) {
@@ -540,6 +591,7 @@ static void tick_trampoline(void* self) noexcept {
 
 static int add_task(lua_State* L, double delay, double interval, bool repeating, bool game_start = false) {
     luaL_checktype(L, -1, LUA_TFUNCTION);
+    if (g_rt.tasks.size() >= 128) return luaL_error(L, "Lua task limit reached");
     lua_task t;
     t.id = g_rt.next_id++;
     t.ref = luaL_ref(L, LUA_REGISTRYINDEX);

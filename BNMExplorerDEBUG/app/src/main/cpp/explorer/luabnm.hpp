@@ -19,6 +19,7 @@ namespace BNM_APP_NAMESPACE {
 #define BNM_APP_NAMESPACE_CLOSE
 #endif
 
+static constexpr const char* luabnm_build_version = "2026-12-09d";
 static const char* lua_prelude_source = R"lua(
 luabnm_build = "2026-12-09d"
 game_object = find_class("UnityEngine.GameObject")
@@ -81,7 +82,7 @@ end
 
 static int l_luabnm_capabilities(lua_State* L) {
     lua_newtable(L);
-    lua_pushstring(L, "2026-12-09d");
+    lua_pushstring(L, luabnm_build_version);
     lua_setfield(L, -2, "version");
     lua_pushstring(L, "arm64-il2cpp");
     lua_setfield(L, -2, "runtime");

@@ -605,6 +605,17 @@ namespace il2cpp_autodetect {
         return runtime_names.size();
     }
 
+    std::vector<name_pair> runtime_names_snapshot() {
+        std::lock_guard<std::mutex> lock(runtime_names_mutex);
+        std::vector<name_pair> result;
+        result.reserve(runtime_names.size());
+        for (const auto& item : runtime_names) result.push_back({item.first, item.second});
+        std::sort(result.begin(), result.end(), [](const name_pair& left, const name_pair& right) {
+            return left.original_name < right.original_name;
+        });
+        return result;
+    }
+
     bool find_runtime_name(const char* original_name, std::string& runtime_name) {
         if (!original_name || !*original_name) return false;
         std::lock_guard<std::mutex> lock(runtime_names_mutex);
