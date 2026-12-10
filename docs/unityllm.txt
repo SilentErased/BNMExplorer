@@ -1,6 +1,6 @@
 # Unity Spatial UI and Transform Rules
 
-> Read this before creating or moving VR menus, world-space canvases, text, pointers, or hitboxes. Do not guess coordinate spaces. Trace the complete Transform hierarchy and calculate world/local conversions explicitly. Before calling a layout finished: build it from one shared rect model (section 12), run it through the overlap checker (section 13), and apply the spacing rules in section 14. When the task is to copy an existing design from a screenshot, follow section 15 before writing a single position. Sections 16–18 cover how to make the result look designed rather than generated. Do not eyeball positions, and do not claim a panel is collision-free without actually running the checker.
+> Read this before creating or moving VR menus, world-space canvases, text, pointers, or hitboxes. Do not guess coordinate spaces. Trace the complete Transform hierarchy and calculate world/local conversions explicitly. Before calling a layout finished: build it from one shared rect model (section 12), run it through the overlap checker (section 13), and apply the spacing rules in section 14. When the task is to copy an existing design from a screenshot, follow section 15 before writing a single position. Sections 16–18 cover depth, color, and size in detail, and section 19 covers the code structure. Do not eyeball positions, and do not claim a panel is collision-free without actually running the checker.
 
 ## 1. Coordinate spaces
 
@@ -442,65 +442,261 @@ The model uses `y` up and the image uses `y` down, so `ky` comes out negative; t
 
 Report the residual table to the user together with the overlay image. "Looks close" is not a result; "maximum edge error 4 px on an 800 px reference" is.
 
-## 16. Building a 3D world-space panel that looks finished
+## 16. Depth: thickness, layers, separation, and shading
 
-A flat stack of same-depth quads reads as a placeholder. Real in-game panels have visible thickness and clear layers.
+A flat stack of same-depth quads reads as a placeholder. Real in-game panels have visible thickness and clear layers. Depth is chosen with the same discipline as X/Y: from ratios and explicit numbers, never by feel.
 
-**Depth stack.** Define one front direction for the whole panel (for example, the front face points toward local `-z`) and keep it in one constant. Assign every layer an explicit depth range in layout units, for example:
+### 16.1 One front direction and one depth table
 
-| Layer | Front face (z) | Thickness |
-| --- | --- | --- |
-| Frame | -12 | 24 |
-| Inner plate | -13 | 4 |
-| Screen / preview | -14 | 1 |
-| Selected outline | -20 | 7 |
-| Buttons | -21 | 8 |
-| Small controls on buttons | -25 | 4 |
-| Text | 0.25 in front of the face it sits on | — |
+Define one front direction for the whole panel (for example, the front face points toward local `-z`) and keep it in one constant. Then write every layer into one depth table in layout units before building anything. Store `front` (the z of the face the user sees) and `thickness`; the box center is `front + thickness / 2` toward the back.
 
-- Never leave two differently colored faces coplanar; separate them by at least 0.5–1 unit or they z-fight and flicker.
-- Buttons protruding from the plate give the panel its physical look. Keep the protrusion the same for every button of the same role.
-- Put text a fixed small distance in front of the face it labels, computed from that element's `z - hz`, never as a typed constant.
+Reference values from a replicated LCK-style camera panel, where one layout unit is 0.65 mm and the frame is 228 units tall:
+
+| Layer | Front (z) | Thickness | Rule it follows |
+| --- | --- | --- | --- |
+| Frame | -12 | 24 | ≈ 10% of frame height |
+| Inner plate | -13 | 4 | 1 unit in front of the frame |
+| Screen / preview | -14 | 1 | 1 unit in front of the plate |
+| Selected outline | -20 | 7 | 1 unit behind the button front |
+| Buttons | -21 | 8 | protrusion ≈ 18% of button height |
+| Small controls on buttons | -25 | 4 | protrusion ≈ 17% of control size |
+| Text | face − 0.25 | — | fixed offset from its own face |
+
+### 16.2 Ratios for choosing thickness
+
+Pick depth relative to the element's short side, so the panel keeps its proportions at any `meters_per_unit`:
+
+- **Outer frame thickness:** 8–12% of frame height. Below about 5% the panel reads as paper; above 15% it reads as a brick.
+- **Button protrusion above its surface:** 15–20% of button height. Every button of the same role gets the same protrusion.
+- **Secondary controls sitting on a button or cell:** 15–20% of their own size, never more than the protrusion of the element they sit on.
+- **Recessed elements (screens, inset wells):** 0.5–1 base unit in front of their surface, or 1–2 units behind it when they should look sunken. Do not mix raised and sunken screens in one panel.
+- **Outline or selection ring:** depth equal to the element's protrusion minus one unit, so the ring is visible from the front and from oblique angles but never covers the element's face.
+
+A raised element is more important than a flat one. Depth is a hierarchy tool: primary actions protrude most, secondary controls less, decorative surfaces least.
+
+### 16.3 Minimum separation between faces
+
+Never leave two differently colored faces coplanar: they z-fight and flicker as the head moves. The required gap has a geometric limit and a practical limit:
+
+- Depth buffer resolution near distance `d` is roughly `d² / (near × 2^bits)`. At 0.4 m with a 0.01 m near plane and a 24-bit buffer this is about 0.001 mm; with a 0.1 m near plane and a 16-bit buffer it is about 0.025 mm.
+- Precision is lower far from the world origin and on some mobile GPUs, so use a practical minimum of **0.3 mm** between any two parallel faces at hand distance, and at least **0.5 units** in layout units. Text sits **0.15–0.25 mm** in front of its face; it is rendered by a different system and only needs to avoid touching it.
+
+Check the depth table with a script, not by reading it:
+
+```python
+def check_depth_stack(layers, min_gap_units, meters_per_unit, min_gap_m):
+    problems = []
+    fronts = sorted(layers, key=lambda l: l["front"], reverse=True)
+    for i in range(1, len(fronts)):
+        gap = fronts[i - 1]["front"] - fronts[i]["front"]
+        if gap < min_gap_units or gap * meters_per_unit < min_gap_m:
+            problems.append((fronts[i - 1]["id"], fronts[i]["id"], gap))
+    return problems
+```
+
+Only compare layers that can overlap in X/Y; two buttons side by side may share the same front.
+
+### 16.4 Shading decides whether depth is visible at all
+
+Depth only reads if the side faces look different from the front faces.
+
+- With a **lit shader**, side faces darken automatically. Light direction matters: a panel held in a dark area of the map loses its relief. Check it in the brightest and the darkest place the player can be.
+- With an **unlit shader**, every face of a cube has the same color and the extrusion becomes invisible from the front. Fake the edge instead: put a box one unit larger on each side and one step darker (section 17) behind every raised element. It reads as a bevel shadow.
+- Primitives created at runtime can receive a shader that the game build has stripped, which renders pink or invisible. Take the shader from a material that already exists in the game scene instead of assuming a built-in shader name exists.
+
+### 16.5 Construction techniques
 
 **Selected state.** Draw the selection as an outline box slightly larger than the button (one base unit on each side) placed behind the button's front face, so only a ring shows. Create it once and move it between items with `localPosition`; do not recreate it on every selection change.
 
-**Hover and press feedback.** Change the button color by one palette step on hover and optionally push the button a few units back while pressed. Restore both on exit. Feedback should be subtle and identical for all buttons.
+**Hover and press feedback.** On hover, move the button color one step up the ramp (section 17). On press, push the button back by 40–60% of its protrusion and move the color one step down. Restore both on exit. Feedback is identical for every button of the same role.
 
-**Chamfered corners without meshes.** Primitives cannot subtract, so build a chamfer additively: a main box shortened by the chamfer size `c` at the chamfered end, a cap strip covering the remaining width, and a cube with side `c * sqrt(2)` rotated 45° around `z` and centered on the inner corner of the chamfer, `(outer_x - c, outer_y - c)`. Its diagonal exactly fills the missing triangle, and the rest of it hides inside the other two boxes.
+**Chamfered corners without meshes.** Primitives cannot subtract, so build a chamfer additively: a main box shortened by the chamfer size `c` at the chamfered end, a cap strip covering the remaining width, and a cube with side `c * sqrt(2)` rotated 45° around `z` and centered on the inner corner of the chamfer, `(outer_x - c, outer_y - c)`. Its diagonal exactly fills the missing triangle, and the rest of it hides inside the other two boxes. Pick `c` between 25% and 35% of the bar width; smaller chamfers disappear at arm's length.
 
 **Holes and see-through slots.** Do not try to cut a hole. Compose the frame from bars around it: an outer bar, an inner rail, and top and bottom bridges whose heights come from `(frame_height - slot_height) / 2`.
 
-**Hinged sub-panels.** A tray or flap at an angle gets its own Transform placed at the hinge line and rotated there (`localRotation` from an axis angle). All of its children are defined in that plane's local coordinates, its hit tests use that Transform's `InverseTransformPoint`, and its text takes position and rotation from that Transform. Never fake a tilt by offsetting children's `y` and `z`.
+**Hinged sub-panels.** A tray or flap at an angle gets its own Transform placed at the hinge line and rotated there (`localRotation` from an axis angle). All of its children are defined in that plane's local coordinates, its hit tests use that Transform's `InverseTransformPoint`, and its text takes position and rotation from that Transform. Never fake a tilt by offsetting children's `y` and `z`. Tilt angles between 25° and 45° toward the user read as a keyboard or tray; above 60° the face becomes hard to read and press.
 
-**Icons.** Use textures on quads. Do not rely on font glyphs for icons; most game fonts do not contain them and the fallback renders as boxes. Until real icon textures exist, use short uppercase text labels as placeholders and say so.
+**Icons.** Use textures on quads. Do not rely on font glyphs for icons; most game fonts do not contain them and the fallback renders as boxes. Until real icon textures exist, use short uppercase text labels as placeholders and say so. Icon size is 45–60% of its button's short side.
 
 **Live screens.** A camera preview is a `RenderTexture` on the screen element's material. Keep the render texture's aspect ratio equal to the screen element's aspect ratio so the image is not stretched.
 
-## 17. Palette and typography
+## 17. Color: sampling, ramps, contrast, and states
 
-**Palette by role.** Store colors in the layout data under role names and reference them by role from every rect:
+### 17.1 Palette by role
+
+Store colors in the layout data under role names and reference them by role from every rect:
 
 - `frame` — outer body.
 - `plate` — the surface controls sit on.
 - `button` — primary controls.
 - `small_button` — secondary controls placed on top of buttons or cells.
+- `hover`, `pressed` — state colors derived from the ramp, not invented.
 - `selected` — selection outline or active state.
-- `text` — labels.
+- `text`, `text_muted` — labels and secondary labels.
 - one optional `accent` for a single meaning (recording active, destructive action).
 
 Never write a raw color inline in builder code. Changing the theme must mean editing one table.
 
-**Contrast.** Neighboring layers differ by a small but clearly visible lightness step, for example `#141414` plate, `#303030` button, `#4a4a4a` small control. Text is near-white on all of them. Use at most one saturated accent, and only where it carries meaning; a bright red button on a neutral panel reads as an alert, not as decoration.
+### 17.2 Sampling colors from a reference
 
-**Typography.**
+- Sample the **median of a 5×5 patch** from a flat area of each element, away from text, edges, glows, and gradients. A single pixel picks up compression noise.
+- Sample the **front faces**, not side faces; sides are darkened by lighting.
+- A screenshot shows the color **after lighting**. If you build with an unlit shader, use the sampled value directly. If you build with a lit shader, estimate the lighting factor from an element whose true color is known (white text, a pure white outline) and divide the sampled colors by it, or the result will come out darker than the reference.
+- Group values that differ by less than about 0.02 in OKLab lightness into one role. Five near-identical grays in a reference are usually one gray plus noise.
+- Unity's `Color` values set on `Material.color` are sRGB (gamma) values, the same as a hex code from a screenshot. Unity converts them when the project uses linear color space. Do not linearize them yourself.
 
-- One font family per panel. Bold geometric sans serif with uppercase labels reads as modern game UI. The engine's default font is a placeholder, not a final choice; load the intended font.
-- Measure label cap heights on the reference instead of guessing them. When there is no reference, start from these ratios: button label ≈ 20% of button height, section label inside a cell ≈ 16% of cell height, numeric value ≈ 20–25%, `+`/`-` symbols ≈ 50% of their small button's height.
-- One text size per role, not per button. If a label does not fit, shorten the label or change the role size for every button of that role.
-- Text box width is the element width minus twice the padding. Long labels must never spill over a neighbor.
-- For crisp world-space text, set a large `fontSize` (for example 64) and scale the text object down with `localScale = text_height_meters / font_pixels`. A tiny `fontSize` with a large scale renders blurry.
+### 17.3 Building a ramp instead of picking colors
 
-## 18. Code structure for a panel
+Choose surface colors as evenly spaced steps in **perceived lightness**, not in raw RGB. OKLab lightness `L` is a good scale. Typical dark panel values:
+
+- Steps between adjacent surfaces of **0.08–0.12 L**. The replicated LCK panel uses `#141414 → #303030 → #4a4a4a`, steps of 0.118 and 0.100.
+- Darkest surface around L 0.15–0.20. Avoid pure `#000000` on large areas; it loses all edge definition in a headset and looks like a hole.
+- Brightest text around L 0.95–0.97 (`#f0f0f0`–`#f5f5f5`). Pure `#ffffff` on large areas glows in VR.
+- `hover` = one step up from the element's base color; `pressed` = one step down; `disabled` = base color with text moved to `text_muted`.
+- A **tinted neutral** (a dark color with a slight hue, like a deep teal frame) uses a chroma of 0.02–0.04 in OKLab. The LCK frame `#02151e` has L 0.184 at hue about 230° with chroma 0.033. Keep tint on the frame only and keep controls neutral, so the frame reads as material and the controls read as UI.
+
+```python
+import math
+
+
+def srgb_to_linear(c):
+    c = c / 255
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def linear_to_srgb(c):
+    c = max(0.0, min(1.0, c))
+    v = 12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055
+    return round(v * 255)
+
+
+def rgb_to_oklab(rgb):
+    r, g, b = (srgb_to_linear(c) for c in rgb)
+    l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+    l, m, s = (math.copysign(abs(v) ** (1 / 3), v) for v in (l, m, s))
+    return (
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    )
+
+
+def oklab_to_rgb(lab):
+    lightness, a, b = lab
+    l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
+    m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
+    s = (lightness - 0.0894841775 * a - 1.2914855480 * b) ** 3
+    r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s
+    g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s
+    bb = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+    return tuple(linear_to_srgb(v) for v in (r, g, bb))
+
+
+def ramp(start_l, step_l, count, hue_degrees=0, chroma=0.0):
+    a = chroma * math.cos(math.radians(hue_degrees))
+    b = chroma * math.sin(math.radians(hue_degrees))
+    return ["#%02x%02x%02x" % oklab_to_rgb((start_l + i * step_l, a, b)) for i in range(count)]
+
+
+def relative_luminance(rgb):
+    r, g, b = (srgb_to_linear(c) for c in rgb)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def contrast_ratio(a, b):
+    high, low = sorted((relative_luminance(a), relative_luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+```
+
+`ramp(0.18, 0.08, 5)` gives `#121212 #242424 #383838 #4d4d4d #636363`. `ramp(0.16, 0.08, 4, 230, 0.025)` gives a teal-tinted frame ramp `#030f16 #122229 #26353d #3a4a53`.
+
+### 17.4 Contrast targets
+
+Check every text/background pair and every pair of touching surfaces with `contrast_ratio`:
+
+- **Small labels:** at least 7:1. VR panels are seen through lenses with blur and chromatic aberration, so use the stricter value, not the 4.5:1 desktop minimum. Near-white text on `#141414`, `#303030` and `#4a4a4a` gives 16.9, 12.1 and 8.1.
+- **Large text, icons, and the selection ring:** at least 4.5:1 against what surrounds them.
+- **Adjacent surfaces** (button on plate, plate in frame): between about 1.3:1 and 2:1. LCK button on plate is 1.4:1. Below 1.2:1 the layers merge; above about 2.5:1 the panel looks noisy.
+- **Muted text** (`text_muted`) still needs 4.5:1; muted means less prominent, not unreadable.
+
+### 17.5 Accent color
+
+- One accent hue per panel, used for one meaning only.
+- OKLab lightness 0.60–0.70 and chroma 0.12–0.20 reads clearly against dark surfaces without glowing.
+- The accent never fills more than about 10% of the panel area. A full saturated red button among neutral ones reads as an error message, not as the main action, unless it represents a live state like "recording".
+- Do not encode meaning in hue alone; pair the accent with a label or icon change.
+
+## 18. Size: physical scale, readability, touch targets, and proportions
+
+Size is derived in a fixed order, from the user's eyes and fingers to the grid. Never start from "the panel should be about this big".
+
+### 18.1 Viewing distance and angular size
+
+A hand-held VR panel is usually seen from 0.3–0.5 m; a world-anchored panel from 1–2 m. Readability depends on angular size, not on meters:
+
+```python
+def angular_size_degrees(size_m, distance_m):
+    return math.degrees(2 * math.atan(size_m / (2 * distance_m)))
+
+
+def size_for_angle(angle_degrees, distance_m):
+    return 2 * distance_m * math.tan(math.radians(angle_degrees) / 2)
+```
+
+Starting values for label cap height:
+
+| Text role | Angular height | At 0.4 m |
+| --- | --- | --- |
+| Smallest allowed label | 0.7° | 4.9 mm |
+| Normal button label | 0.85–1.0° | 6–7 mm |
+| Values and titles | 1.2–1.5° | 8.4–10.5 mm |
+
+The replicated LCK labels are 9 units × 0.65 mm = 5.9 mm, which is 0.85° at 0.4 m. Treat these as starting values and confirm on the actual headset, where lens sharpness drops toward the edges of the view.
+
+### 18.2 Touch targets
+
+A fingertip press is far less precise than a mouse click:
+
+- Primary buttons: at least **25 mm** on the short side. The LCK tabs are 60 × 29 mm.
+- Secondary controls (small `+`/`-`): at least **15 mm**. The LCK small buttons are 15.6 mm, which is at the limit; do not go smaller.
+- Dead zone between neighboring hitboxes: at least **3 mm** (section 14). With 4-unit gaps and a 4-unit hitbox inset this is 2.6 mm + 2 × 2.6 mm.
+- Press depth window: about **15 mm** behind the front face and **4 mm** in front of it (section 9).
+- If the fingertip collider of the game is larger than 15 mm, raise the secondary control size to at least the collider diameter.
+
+### 18.3 Deriving element sizes from text
+
+Once text heights are known, element sizes follow:
+
+- Button height = label cap height × 3.5–5. LCK tabs: 44 / 9 ≈ 4.9.
+- Text padding inside a button = at least 1.5 × cap height on the sides.
+- Button width for a text tab = label width + 2 × side padding, rounded up to the grid, and then the **same width for every tab in the row** (use the widest label).
+- Small control size ≈ 0.5 × the height of the element it sits on.
+- A cell that holds a label band and a control row: label band ≈ 1/3 of the cell height, control row ≈ 1/2, the rest is padding.
+
+### 18.4 Spacing and line widths
+
+Everything is a multiple of the base unit (section 14). Typical relations:
+
+- Gap between elements in one group = 1 base unit (tight clusters such as a tab row) to 2 units (loose groups).
+- Gap between groups ≥ 2× the gap inside a group. If groups and items use the same gap, nothing reads as grouped.
+- Padding between a surface edge and its content ≥ the gap inside that surface.
+- Outline / selection ring thickness = 1 base unit, but never below about 1 mm in physical size; thinner lines shimmer in a headset.
+- Frame border around the inner plate = 1–2 units; side handles or grips = 10–15% of total panel width each.
+
+### 18.5 Panel proportions and total size
+
+- Derive the panel size from the grid (section 12), then check it physically: a hand-held panel should stay within about **0.30–0.40 m** wide and **0.15–0.25 m** tall. Larger panels block the view and fall out of reach of the other hand. The LCK panel is 552 × 228 units = 0.36 × 0.15 m.
+- If the panel comes out too large, reduce the number of elements or move secondary controls to a second page or a hinged tray. Do not shrink text below section 18.1 or targets below section 18.2 to make it fit.
+- Screens follow their content's aspect ratio. A camera preview stays close to 16:9 (LCK: 296 × 164 = 1.80).
+- Keep `meters_per_unit` as the only conversion. When the user says "make it bigger", change that one value and re-run the readability and touch-target checks.
+
+### 18.6 Size report
+
+Before calling a panel finished, print a short table from the layout script: for each role, the physical size in mm, the angular size at the intended distance, and the contrast ratio of its text. Every row must pass sections 17.4, 18.1 and 18.2.
+
+## 19. Code structure for a panel
 
 Keep three separate pieces:
 
@@ -535,7 +731,7 @@ return panel
 
 Test the panel logic outside the game before shipping: load the modules into a Lua 5.1 runtime with stubbed `vec3`, `quat`, and Transform objects that implement `TransformPoint` and `InverseTransformPoint`, then simulate a pointer entering, staying in, and leaving each hitbox. Confirm that each action fires exactly once per entry, that values clamp at their limits, and that hitboxes on tilted sub-planes respond at their tilted world positions.
 
-## 19. Required verification before claiming a spatial fix
+## 20. Required verification before claiming a spatial fix
 
 For every menu or world-space UI change, verify:
 
@@ -553,11 +749,14 @@ For every menu or world-space UI change, verify:
 - when copying a design: the residual table and the overlay image from section 15, with the maximum residual stated;
 - that no two differently colored faces are coplanar (section 16);
 - that every color in the builder comes from a palette role (section 17);
-- that text renders in the intended font and stays inside its element.
+- that text renders in the intended font and stays inside its element;
+- that `check_depth_stack` reports no layer pair closer than the minimum gap (section 16.3);
+- that every text/background pair and every pair of touching surfaces meets the contrast targets (section 17.4);
+- the size report from section 18.6: text angular size, touch target size, and dead zone for every role.
 
 Do not claim the layout is fixed from source inspection alone. A runtime dump or in-game test must confirm the resulting world positions, and the section 13 checker must confirm the layout math before that.
 
-## 20. Failure patterns to avoid
+## 21. Failure patterns to avoid
 
 - Assuming `localPosition` is a world position.
 - Assuming `SetParent(parent)` preserves local coordinates.
@@ -583,8 +782,14 @@ Do not claim the layout is fixed from source inspection alone. A runtime dump or
 - Raw colors scattered through builder code instead of palette roles.
 - Per-button font sizes, labels spilling over neighbors, or font glyphs used as icons.
 - Engine API calls spread across the panel logic instead of one bridge module.
+- Choosing thickness, protrusion, or gaps by feel instead of the ratios in section 16.2 and section 18.
+- Using an unlit shader and expecting extrusion to be visible from the front.
+- Picking surface colors in raw RGB instead of even lightness steps, or using pure black and pure white on large areas.
+- Taking colors from single pixels or from lit side faces of a screenshot.
+- Sizing text in meters without checking its angular size at the real viewing distance.
+- Shrinking text or touch targets to make an oversized panel fit, instead of removing or moving controls.
 
-## 21. Official Unity references
+## 22. Official Unity references
 
 - Transform.SetParent: https://docs.unity3d.com/ScriptReference/Transform.SetParent.html
 - Transform.localPosition: https://docs.unity3d.com/ScriptReference/Transform-localPosition.html
@@ -596,4 +801,6 @@ Do not claim the layout is fixed from source inspection alone. A runtime dump or
 - Canvas: https://docs.unity3d.com/ScriptReference/Canvas.html
 - RectTransform: https://docs.unity3d.com/ScriptReference/RectTransform.html
 - RenderTexture: https://docs.unity3d.com/ScriptReference/RenderTexture.html
+- Material.color: https://docs.unity3d.com/ScriptReference/Material-color.html
+- Color: https://docs.unity3d.com/ScriptReference/Color.html
 - UI.Text: https://docs.unity3d.com/Packages/com.unity.ugui@1.0/api/UnityEngine.UI.Text.html
