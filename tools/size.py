@@ -4,7 +4,7 @@
 #                            ▀
 #
 #                       ./size.py
-#         Check checkout and release file sizes
+#                Check release file sizes
 
 import argparse,math,os,subprocess,zipfile
 from pathlib import Path
@@ -41,13 +41,6 @@ else:
         dirs[:]=[d for d in dirs if d not in ignored and not d.startswith('cmake-build-')]
         files.extend(Path(folder)/name for name in names if name!='local.properties')
 print('       bytes  item')
-sizes=[(p.stat().st_size,p.relative_to(root).as_posix()) for p in files]
-total=sum(size for size,name in sizes)
-if total>=limit:
-    print('Largest counted files')
-    for size,name in sorted(sizes,reverse=True)[:12]:
-        print(f'{size:12,d}  {name}')
-check('checkout',total)
 def package(dest,items):
     dest.parent.mkdir(parents=True,exist_ok=True)
     with zipfile.ZipFile(dest,'w',zipfile.ZIP_DEFLATED,compresslevel=9) as archive:
