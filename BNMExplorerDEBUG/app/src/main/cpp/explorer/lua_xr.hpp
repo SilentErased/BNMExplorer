@@ -82,9 +82,12 @@ static int xr_side_from_arg(lua_State* L, int idx) {
 }
 
 static bool xr_get_device(int side, uint64_t& device_id) {
-    Class input_devices("UnityEngine.XR", "InputDevices");
-    if (!input_devices.IsValid()) return false;
-    Method<xr_input_device> get_device = input_devices.GetMethod("GetDeviceAtXRNode", 1);
+    static thread_local Method<xr_input_device> get_device;
+    if (!get_device.IsValid()) {
+        Class input_devices("UnityEngine.XR", "InputDevices");
+        if (!input_devices.IsValid()) return false;
+        get_device = Method<xr_input_device>(input_devices.GetMethod("GetDeviceAtXRNode", 1));
+    }
     if (!get_device.IsValid()) return false;
     xr_input_device dev = get_device(side == 0 ? 4 : 5);
     device_id = dev.device_id;
@@ -93,11 +96,18 @@ static bool xr_get_device(int side, uint64_t& device_id) {
 
 template <typename T>
 static bool xr_try_get(const char* method_name, const char* extern_name, uint64_t device_id, const char* usage, T* out) {
-    Class input_devices("UnityEngine.XR", "InputDevices");
-    if (!input_devices.IsValid()) return false;
-    Method<bool> method = input_devices.GetMethod(method_name, 3);
+    using feature_fn = bool (*)(uint64_t, BNM::Structures::Mono::String*, T*);
+    static thread_local Method<bool> method;
+    static thread_local feature_fn fn = nullptr;
+    static thread_local const char* cached_name = nullptr;
+    if (cached_name != method_name || (!method.IsValid() && !fn)) {
+        Class input_devices("UnityEngine.XR", "InputDevices");
+        if (!input_devices.IsValid()) return false;
+        method = Method<bool>(input_devices.GetMethod(method_name, 3));
+        fn = method.IsValid() ? nullptr : (feature_fn)BNM::GetExternMethod(extern_name);
+        cached_name = method_name;
+    }
     if (method.IsValid()) return method(device_id, CreateMonoString(usage), out);
-    auto fn = (bool (*)(uint64_t, BNM::Structures::Mono::String*, T*))BNM::GetExternMethod(extern_name);
     if (!fn) return false;
     return fn(device_id, CreateMonoString(usage), out);
 }

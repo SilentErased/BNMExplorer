@@ -66,8 +66,9 @@ static void symbols_build_impl() {
             if (!cls.IsValid()) continue;
             for (auto& m : cls.GetMethods(false)) {
                 auto* mi = m.GetInfo();
-                if (method_metadata_readable(mi) && mi->methodPointer && !mi->is_generic)
-                    out.push_back({symbol_strip((uintptr_t)mi->methodPointer), mi});
+                MethodInfo snapshot{};
+                if (mi && safe_copy_bytes(mi,&snapshot,sizeof(snapshot)) && snapshot.methodPointer && !snapshot.is_generic)
+                    out.push_back({symbol_strip((uintptr_t)snapshot.methodPointer), mi});
             }
         }
     }
@@ -126,7 +127,8 @@ static std::string symbols_describe(uintptr_t raw) {
         char buf[32];
         snprintf(buf, sizeof(buf), "+0x%llX", (unsigned long long)(address - e->address));
         char method_name[512] = "?";
-        if (method_metadata_readable(e->method)) safe_copy_cstring(e->method->name, method_name, sizeof(method_name));
+        if (!method_metadata_readable(e->method)) return symbols_module_offset(address);
+        safe_copy_cstring(e->method->name, method_name, sizeof(method_name));
         return symbol_class_name(bnm_method_class(e->method)) + "::" + method_name + (address == e->address ? "" : buf);
     }
     return symbols_module_offset(address);

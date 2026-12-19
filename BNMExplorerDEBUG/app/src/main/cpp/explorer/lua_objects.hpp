@@ -157,6 +157,34 @@ static bool lua_struct_table_read(lua_State* L, int idx, const Il2CppType* type,
     return data_matches;
 }
 
+static void* il2cpp_name_map_finder(const char*, void*);
+
+static bool managed_argument_fits(Il2CppObject* object, Il2CppClass* expected) {
+    if (!class_metadata_readable(expected) || !unity_object_alive(object)) return false;
+    Il2CppClass* actual = nullptr;
+    if (!safe_copy_bytes(object, &actual, sizeof(actual)) || !class_metadata_readable(actual)) return false;
+    if (actual == expected) return true;
+    using check_type = bool (*)(Il2CppClass*, Il2CppClass*);
+    static auto compatible = reinterpret_cast<check_type>(il2cpp_name_map_finder("il2cpp_class_is_assignable_from", nullptr));
+    if (compatible) return compatible(expected, actual);
+    for (unsigned depth = 0; depth < 128 && class_metadata_readable(actual); ++depth) {
+        if (actual == expected) return true;
+        if (expected->flags & 0x20) {
+            using next_type = Il2CppClass* (*)(Il2CppClass*, void**);
+            static auto next = reinterpret_cast<next_type>(il2cpp_name_map_finder("il2cpp_class_get_interfaces", nullptr));
+            if (!next) return false;
+            void* iterator = nullptr;
+            for (unsigned i = 0; i < 4096; ++i) {
+                auto* iface = next(actual, &iterator);
+                if (!iface) break;
+                if (iface == expected) return true;
+            }
+        }
+        actual = actual->parent;
+    }
+    return false;
+}
+
 static void* lua_to_arg_shaped(lua_State* L, int idx, const Il2CppType* t, value_slot& slot) {
     memset(slot.bytes, 0, sizeof(slot.bytes));
     arg_shape shape = arg_shape_of(t);
@@ -220,7 +248,18 @@ static void* lua_to_arg_shaped(lua_State* L, int idx, const Il2CppType* t, value
     }
     value_kind argument_kind = kind_from_type(t);
     if (argument_kind == value_kind::enumeration) argument_kind = enum_underlying_kind(t);
-    return lua_to_arg(L, idx, argument_kind, slot);
+    void* arg = lua_to_arg(L, idx, argument_kind, slot);
+    if (argument_kind == value_kind::object && !lua_isnil(L, idx)) {
+        auto* ref = (lua_ref*)test_udata(L, idx, mt_ref);
+        if (!arg && (ref || lua_type(L, idx) == LUA_TSTRING))
+            luaL_error(L, "argument %d: missing object instance, use nil for null", idx);
+        if (arg) {
+            Class expected(t);
+            if (!expected.IsValid() || !managed_argument_fits((Il2CppObject*)arg, expected.GetClass()))
+                luaL_error(L, "argument %d: invalid object or incompatible managed type", idx);
+        }
+    }
+    return arg;
 }
 
 static Il2CppObject* box_struct_value(Il2CppClass* klass, const void* data) {
@@ -338,8 +377,7 @@ static bool method_metadata_readable(const MethodInfo* method) {
     return true;
 }
 
-static bool is_unity_object_class(Il2CppClass* k) {
-    if (!class_metadata_readable(k)) return false;
+static bool unity_class_checked(Il2CppClass* k) {
     static std::unordered_map<Il2CppClass*, bool> cache;
     static std::mutex cache_mtx;
     {
@@ -380,32 +418,40 @@ static int unity_cached_ptr_offset() {
     return offset == -2 ? (int)sizeof(Il2CppObject) : offset;
 }
 
-static bool unity_object_alive(Il2CppObject* o) {
-    if (!o || !address_plausible((uintptr_t)o) || !is_readable_bytes(o, sizeof(Il2CppObject))) return false;
-    Il2CppClass* klass = nullptr;
-    if (!safe_copy_bytes(o, &klass, sizeof(klass)) || !class_metadata_readable(klass)) return false;
-    if (!is_unity_object_class(klass)) return true;
+static bool is_unity_object_class(Il2CppClass* k) {
+    return class_metadata_readable(k) && unity_class_checked(k);
+}
+
+static bool unity_alive_checked(Il2CppObject* o, Il2CppClass* declared) {
+    Il2CppObject header{};
+    if (!safe_copy_bytes(o, &header, sizeof(header))) return false;
+    auto* klass = header.klass;
+    if (declared && declared != klass && !class_metadata_readable(declared)) return false;
+    Il2CppClass snapshot{};
+    if (!safe_copy_bytes(klass, &snapshot, sizeof(snapshot))) return false;
+    if (!unity_class_checked(klass)) return true;
     int off = unity_cached_ptr_offset();
     if (off < 0) return false;
-    uint32_t instance_size = 0;
-    if (!safe_copy_bytes(&klass->instance_size, &instance_size, sizeof(instance_size))) return false;
+    uint32_t instance_size = snapshot.instance_size;
     size_t object_size = instance_size > 0 ? static_cast<size_t>(instance_size) : 0;
     size_t offset = static_cast<size_t>(off);
     if (object_size < sizeof(Il2CppObject) || offset > object_size || sizeof(void*) > object_size - offset) return false;
     uintptr_t base = (uintptr_t)o;
     if (base > UINTPTR_MAX - offset) return false;
     const void* cached_ptr = (const void*)(base + offset);
-    if (!is_readable_bytes(cached_ptr, sizeof(void*))) return false;
     void* cached = nullptr;
     if (!safe_copy_bytes(cached_ptr, &cached, sizeof(cached))) return false;
     return cached != nullptr;
 }
 
+static bool unity_object_alive(Il2CppObject* o) {
+    return unity_alive_checked(o, nullptr);
+}
+
 static bool ref_is_valid(const lua_ref* r) {
-    if (!r || !class_metadata_readable(r->klass)) return false;
-    if (!r->inst) return true;
-    if (!address_plausible(r->inst)) return false;
-    return unity_object_alive((Il2CppObject*)r->inst);
+    if (!r || !r->klass) return false;
+    if (!r->inst) return class_metadata_readable(r->klass);
+    return unity_alive_checked((Il2CppObject*)r->inst, r->klass);
 }
 
 static const std::vector<MethodInfo*>& find_candidates(Il2CppClass* klass, const char* name, int argc) {
@@ -954,7 +1000,9 @@ static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_
     }
     value_slot arg_slot;
     value_slot store_slot;
-    void* arg = lua_to_arg(L, value_idx, k, arg_slot);
+    void* arg = k == value_kind::object && !fi->type->byref
+        ? lua_to_arg_shaped(L, value_idx, fi->type, arg_slot)
+        : lua_to_arg(L, value_idx, k, arg_slot);
     void* src = slot_source(k, arg, store_slot);
     if (is_static) {
         if (m.il2cpp_runtime_class_init && fi->parent) m.il2cpp_runtime_class_init(fi->parent);

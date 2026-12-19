@@ -47,7 +47,7 @@ struct call_entry {
     nlohmann::json schema=nlohmann::json::array();
     std::string target;
     bool is_static = false;
-    bool dead = false;
+    std::atomic<bool> dead{false};
     int param_count = 0;
     value_kind kinds[16];
     Il2CppClass* expected[17]{};
@@ -290,12 +290,18 @@ static std::string calls_format_object(uint64_t ptr) {
     uint64_t klass = 0;
     if (!calls_safe_read((uintptr_t)ptr, &klass, sizeof(klass))) return addr_buf;
     uint64_t name_ptr = 0;
-    uint64_t ns_ptr = 0;
     if (!calls_safe_read((uintptr_t)klass + offsetof(Il2CppClass, name), &name_ptr, sizeof(name_ptr))) return addr_buf;
-    if (!calls_safe_read((uintptr_t)klass + offsetof(Il2CppClass, namespaze), &ns_ptr, sizeof(ns_ptr))) ns_ptr = 0;
-    std::string name;
-    if (!name_ptr || !calls_read_cstring((uintptr_t)name_ptr, name, 80)) return addr_buf;
-    return name + "@" + addr_buf;
+    struct name_slot { uint64_t ptr{}; std::string text; };
+    static thread_local name_slot names[16];
+    if (!name_ptr) return addr_buf;
+    auto& slot = names[(klass >> 4) & 15];
+    if (slot.ptr != name_ptr) {
+        std::string name;
+        if (!calls_read_cstring((uintptr_t)name_ptr, name, 80)) return addr_buf;
+        slot.text = std::move(name);
+        slot.ptr = name_ptr;
+    }
+    return slot.text + "@" + addr_buf;
 }
 #pragma GCC diagnostic pop
 
@@ -438,6 +444,30 @@ static void calls_capture_stack(DobbyRegisterContext* ctx, uint64_t* out) {
 
 static std::atomic<uint64_t> call_busy{0}, call_reentered{0};
 
+static std::atomic<int> calls_total_limit{800};
+static std::atomic<uint64_t> calls_throttled{0};
+static std::atomic<int64_t> calls_next_us{0};
+
+static bool calls_admit(int64_t now_ms, int limit) {
+    if (limit <= 0) return true;
+    const int64_t now = now_ms * 1000;
+    const int64_t step = (1000000 + limit - 1) / limit;
+    const int64_t floor = now - (std::max(1, limit / 40) - 1) * step;
+    auto due = calls_next_us.load(std::memory_order_relaxed);
+    while (due <= now) {
+        if (calls_next_us.compare_exchange_weak(due, std::max(due, floor) + step, std::memory_order_relaxed)) return true;
+    }
+    return false;
+}
+
+static bool calls_full() {
+    std::shared_lock lock(g_call_mtx);
+    if (g_call_by_addr.size() < 64) return false;
+    for (auto& pair : g_call_by_addr)
+        if (pair.second->dead.load(std::memory_order_relaxed)) return false;
+    return true;
+}
+
 static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
     static thread_local bool in_callback = false;
     if (in_callback) { ++call_reentered; return; }
@@ -447,17 +477,19 @@ static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
         bool& value;
         ~callback_scope() { value = false; }
     } scope{in_callback};
-    call_entry* entry = nullptr;
+    static thread_local call_entry* hot[64]{};
+    auto index = ((uintptr_t)address >> 4) & 63;
+    call_entry* entry = hot[index];
     try {
-        {
+        if (!entry || entry->address != address) {
             std::shared_lock<std::shared_mutex> lock(g_call_mtx, std::try_to_lock);
             if (!lock.owns_lock()) { ++call_busy; return; }
             auto it = g_call_by_addr.find(address);
             if (it == g_call_by_addr.end()) return;
             entry = it->second;
-            if (entry && entry->dead) return;
+            hot[index] = entry;
         }
-        if (!entry) return;
+        if (!entry || entry->dead.load(std::memory_order_acquire)) return;
         entry->count.fetch_add(1, std::memory_order_relaxed);
         if (g_call_paused.load(std::memory_order_relaxed) || entry->ignored.load(std::memory_order_relaxed)) { ++entry->muted; return; }
         int64_t now = calls_now_ms();
@@ -467,13 +499,23 @@ static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
             entry->window_recorded.store(0, std::memory_order_relaxed);
         }
         int limit = g_call_rate_limit.load(std::memory_order_relaxed);
+        if (limit > 0 && entry->window_recorded.load(std::memory_order_relaxed) >= limit) {
+            entry->dropped.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        if (!calls_admit(now, calls_total_limit.load(std::memory_order_relaxed))) {
+            calls_throttled.fetch_add(1, std::memory_order_relaxed);
+            entry->dropped.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
         if (limit > 0 && entry->window_recorded.fetch_add(1, std::memory_order_relaxed) >= limit) {
             entry->dropped.fetch_add(1, std::memory_order_relaxed);
             return;
         }
         call_record record{};
         record.t_ms = now;
-        record.tid = (int)syscall(SYS_gettid);
+        static thread_local const int thread_id = (int)syscall(SYS_gettid);
+        record.tid = thread_id;
         record.entry_id = entry->id;
         record.self = 0;
 #if defined(__aarch64__)
@@ -522,7 +564,7 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const
         if (existing != g_call_by_addr.end()) {
             auto* prior = existing->second;
             if (!prior->dead || prior->cls != cls_full || prior->name != method_name) return false;
-            prior->dead = false;
+
             prior->count.store(0);
             prior->recorded.store(0);
             prior->muted.store(0);
@@ -530,6 +572,7 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const
             prior->window_recorded.store(0);
             prior->ignored.store(false);
             prior->failures.store(0);
+            prior->dead.store(false, std::memory_order_release);
             out_id = prior->id;
             return true;
         }
@@ -559,7 +602,8 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const
     entry->param_count = (int)mi->parameters_count;
     for (int i = 0; i < entry->param_count; i++) {
         const Il2CppType* parameter_type = bnm_method_parameter_type(mi, static_cast<uint32_t>(i));
-        entry->kinds[i] = kind_from_type(parameter_type);
+        entry->kinds[i] = !parameter_type || parameter_type->byref || parameter_type->type == IL2CPP_TYPE_BYREF
+            ? value_kind::unsupported : kind_from_type(parameter_type);
         if (entry->kinds[i] == value_kind::enumeration) entry->kinds[i] = enum_underlying_kind(parameter_type);
         const auto kind=entry->kinds[i];
         const char* editor="number";
@@ -621,10 +665,9 @@ static const char* calls_skip_names[] = {
 };
 
 static bool calls_name_skipped(const char* n) {
-    char local[512];
-    if (!safe_copy_cstring(n, local, sizeof(local))) return true;
+
     for (auto** s = calls_skip_names; *s; s++)
-        if (strcmp(local, *s) == 0) return true;
+        if (strcmp(n, *s) == 0) return true;
     return false;
 }
 
@@ -654,7 +697,8 @@ static bool calls_class_is_engine(Il2CppClass* k) {
            strcmp(class_name, "Object") == 0 || strcmp(class_name, "ScriptableObject") == 0;
 }
 
-static void calls_collect_class(Class& cls, std::vector<std::pair<MethodInfo*, std::string>>& out) {
+static auto scene_class_match(const std::string&, const std::string&) -> bool;
+static void calls_collect_class(Class& cls, std::vector<std::pair<MethodInfo*, std::string>>& out, const std::string* filter=nullptr) {
     auto* k = cls.IsValid() ? cls.GetClass() : nullptr;
     if (!class_metadata_readable(k)) return;
     char class_name[512];
@@ -663,6 +707,7 @@ static void calls_collect_class(Class& cls, std::vector<std::pair<MethodInfo*, s
     std::string full = class_name;
     if (k->namespaze && safe_copy_cstring(k->namespaze, namespace_name, sizeof(namespace_name)) && namespace_name[0] != '\0')
         full = std::string(namespace_name) + "." + full;
+    if (filter && !scene_class_match(full,*filter)) return;
     for (auto& m : cls.GetMethods(false)) {
         auto* mi = m.GetInfo();
         if (calls_method_allowed(mi)) out.push_back({mi, full});
@@ -682,6 +727,12 @@ static Class calls_resolve_class(const std::string& asm_name, const std::string&
 
 static void calls_run_watch_job_impl(std::string asm_name, std::string ns, std::string cls_name) {
     il2cpp_thread_scope thread_scope;
+    if (calls_full()) {
+        std::lock_guard lk(g_call_job.mtx);
+        g_call_job.error = "All 64 slots are active";
+        g_call_job.running = false;
+        return;
+    }
     std::vector<std::pair<MethodInfo*, std::string>> methods;
     std::string label;
     try {
@@ -717,6 +768,7 @@ static void calls_run_watch_job_impl(std::string asm_name, std::string ns, std::
             std::lock_guard<std::mutex> lk(g_call_job.mtx);
             if (g_call_job.cancel) break;
         }
+        if ((i & 15) == 0 && calls_full()) { failed += (int)(methods.size() - i); break; }
         int id = -1;
         try {
             if (calls_hook_method(methods[i].first, methods[i].second, label, id)) {
@@ -813,12 +865,12 @@ struct scene_watch_state {
 
 static scene_watch_state g_scene_watch;
 
-static void calls_scene_new_classes(std::unordered_set<Il2CppClass*>& seen, std::vector<Il2CppClass*>& out) {
+static Array<Il2CppObject*>* calls_scene_array() {
     Il2CppObject* mono_type = nullptr;
     Class mc("UnityEngine", "MonoBehaviour");
     if (mc.IsValid()) mono_type = (Il2CppObject*)mc.GetMonoType();
     if (!mono_type) mono_type = sys_type_of("UnityEngine.MonoBehaviour, UnityEngine.CoreModule");
-    if (!mono_type) return;
+    if (!mono_type) return nullptr;
     Array<Il2CppObject*>* arr = nullptr;
     auto with_inactive = find_objs_method_inactive();
     if (with_inactive.IsValid()) {
@@ -838,20 +890,60 @@ static void calls_scene_new_classes(std::unordered_set<Il2CppClass*>& seen, std:
             }
         }
     }
-    if (!arr) return;
-    std::vector<Il2CppObject*> entries;
-    if (!scene_copy_object_array(arr,entries)) return;
-    for (auto* object : entries) {
-        Il2CppObject snapshot{};
-        if (!object || !safe_copy_bytes(object,&snapshot,sizeof(snapshot))) continue;
-        size_t depth = 0;
-        for (auto* cur = snapshot.klass; depth++ < 64 && class_metadata_readable(cur); cur = cur->parent) {
-            if (calls_class_is_engine(cur)) break;
-            if (!seen.insert(cur).second) break;
-            out.push_back(cur);
-        }
-    }
+    return arr;
 }
+
+struct calls_scene_cursor {
+    Il2CppGCHandle handle{};
+    size_t cursor = 0;
+    ~calls_scene_cursor() { free_handle(handle); }
+    bool advance(std::unordered_set<Il2CppClass*>& seen, std::vector<Il2CppClass*>& out,
+                 std::chrono::steady_clock::time_point deadline) {
+        auto visit = [&](Il2CppObject* object) {
+            Il2CppObject snapshot{};
+            if (!object || !safe_copy_bytes(object,&snapshot,sizeof(snapshot))) return;
+            if (seen.contains(snapshot.klass)) return;
+            size_t depth = 0;
+            for (auto* cur = snapshot.klass; depth++ < 64 && class_metadata_readable(cur); cur = cur->parent) {
+                if (calls_class_is_engine(cur)) break;
+                if (!seen.insert(cur).second) break;
+                out.push_back(cur);
+            }
+        };
+        auto& api = BNM::Internal::il2cppMethods;
+        auto* arr = handle ? reinterpret_cast<Array<Il2CppObject*>*>(api.il2cpp_gchandle_get_target(handle)) : calls_scene_array();
+        if (arr && !handle) {
+            cursor = 0;
+            if (api.il2cpp_gchandle_get_target && api.il2cpp_gchandle_free)
+                handle = new_handle(reinterpret_cast<Il2CppObject*>(arr));
+            if (!handle) {
+                std::vector<Il2CppObject*> objects;
+                if (scene_copy_object_array(arr, objects)) for (auto* object : objects) visit(object);
+                return true;
+            }
+        }
+        struct header_t {
+            Il2CppObject object;
+            decltype(arr->bounds) bounds;
+            decltype(arr->capacity) capacity;
+        } header{};
+        if (arr && safe_copy_bytes(arr,&header,sizeof(header)) && header.capacity < 250000) {
+            while (cursor < size_t(header.capacity)) {
+                if (std::chrono::steady_clock::now() >= deadline) return false;
+                Il2CppObject* block[32]{};
+                size_t count = std::min<size_t>(32, size_t(header.capacity)-cursor);
+                size_t offset = sizeof(header) + cursor * sizeof(void*);
+                if (uintptr_t(arr) > UINTPTR_MAX-offset ||
+                    !safe_copy_bytes((void*)(uintptr_t(arr)+offset),block,count*sizeof(void*))) break;
+                for (size_t i=0; i<count; ++i) visit(block[i]);
+                cursor += count;
+            }
+        }
+        free_handle(handle);
+        handle = {};
+        return true;
+    }
+};
 
 static void calls_target_add(int target_id, int entry_id) {
     std::unique_lock<std::shared_mutex> lk(g_call_mtx);
@@ -904,49 +996,69 @@ static void calls_start_scene_watch(bool auto_new, std::string filter) {
     }
     g_scene_watch.target_id.store(tid);
     auto seen = std::make_shared<std::unordered_set<Il2CppClass*>>();
-    auto queue = std::make_shared<std::deque<std::pair<MethodInfo*, std::string>>>();
+    using candidate = std::pair<MethodInfo*, std::string>;
+    struct scene_work {
+        calls_scene_cursor scan;
+        std::vector<Il2CppClass*> fresh;
+        size_t cursor = 0;
+        std::deque<std::deque<candidate>> buckets;
+        int remaining = 0;
+    };
+    auto work = std::make_shared<scene_work>();
     auto last_scan = std::make_shared<int64_t>(-1);
     bool queued = mt_post([=]() -> bool {
         if (!g_scene_watch.on.load() || g_scene_watch.generation.load() != gen) return true;
         int64_t now = calls_now_ms();
-        bool first = *last_scan < 0;
-        if (queue->empty() && (first || (auto_new && now - *last_scan >= 1500))) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(900);
+        auto& w = *work;
+        if (!w.scan.handle && w.cursor == w.fresh.size() && w.buckets.empty()) {
+            if (*last_scan >= 0 && (!auto_new || now - *last_scan < 1500)) return !auto_new;
             *last_scan = now;
-            std::vector<Il2CppClass*> fresh;
-            calls_scene_new_classes(*seen, fresh);
-            using candidate = std::pair<MethodInfo*, std::string>;
-            std::vector<std::deque<candidate>> buckets;
-            for (auto* k : fresh) {
-                Class cls(k);
-                std::vector<candidate> found;
-                calls_collect_class(cls, found);
-                if (found.empty() || !scene_class_match(found.front().second,filter)) continue;
-                ++g_scene_watch.matched;
-                std::deque<candidate> normal, accessors;
-                for (auto& f : found) {
-                    int priority = scene_method_priority(f.first);
-                    if (priority == 2) { ++g_scene_watch.excluded; continue; }
-                    (priority ? accessors : normal).push_back(std::move(f));
-                }
-                while (!accessors.empty()) {
-                    normal.push_back(std::move(accessors.front()));
-                    accessors.pop_front();
-                }
-                if (!normal.empty()) buckets.push_back(std::move(normal));
-            }
-            while (!buckets.empty()) {
-                for (auto& bucket : buckets) {
-                    queue->push_back(std::move(bucket.front()));
-                    bucket.pop_front();
-                }
-                std::erase_if(buckets,[](const auto& b){return b.empty();});
-            }
+            if (calls_full()) return !auto_new;
+            w.fresh.clear();
+            w.cursor = 0;
+        }
+        if (w.scan.handle || (w.fresh.empty() && w.buckets.empty())) {
+            if (!w.scan.advance(*seen, w.fresh, deadline)) return false;
             g_scene_watch.classes.store((int)seen->size());
         }
-        auto t0 = std::chrono::steady_clock::now();
-        while (!queue->empty()) {
-            auto item = queue->front();
-            queue->pop_front();
+        while (w.cursor < w.fresh.size()) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                g_scene_watch.queued.store(w.remaining);
+                return false;
+            }
+            Class cls(w.fresh[w.cursor++]);
+            std::vector<candidate> found;
+            calls_collect_class(cls, found, &filter);
+            if (found.empty()) continue;
+            ++g_scene_watch.matched;
+            std::deque<candidate> normal, accessors;
+            for (auto& f : found) {
+                int priority = scene_method_priority(f.first);
+                if (priority == 2) { ++g_scene_watch.excluded; continue; }
+                (priority ? accessors : normal).push_back(std::move(f));
+            }
+            while (!accessors.empty()) {
+                normal.push_back(std::move(accessors.front()));
+                accessors.pop_front();
+            }
+            w.remaining += (int)normal.size();
+            if (!normal.empty()) w.buckets.push_back(std::move(normal));
+        }
+        while (!w.buckets.empty()) {
+            if (std::chrono::steady_clock::now() >= deadline) break;
+            auto& bucket = w.buckets.front();
+            if (calls_full()) {
+                w.remaining -= (int)bucket.size();
+                g_scene_watch.failed.fetch_add((int)bucket.size());
+                w.buckets.pop_front();
+                continue;
+            }
+            auto item = std::move(bucket.front());
+            bucket.pop_front();
+            --w.remaining;
+            if (!bucket.empty()) w.buckets.push_back(std::move(bucket));
+            w.buckets.pop_front();
             int id = -1;
             bool ok = false;
             try {
@@ -960,11 +1072,12 @@ static void calls_start_scene_watch(bool auto_new, std::string filter) {
             } else {
                 g_scene_watch.failed.fetch_add(1);
             }
-            if (std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count() > 2000) break;
         }
-        g_scene_watch.queued.store((int)queue->size());
-        if (!auto_new && queue->empty()) return true;
-
+        g_scene_watch.queued.store(w.remaining);
+        if (w.buckets.empty()) {
+            *last_scan = calls_now_ms();
+            if (!auto_new) return true;
+        }
         return false;
     }, false);
     if (!queued) {
@@ -1033,6 +1146,7 @@ static void register_calls_routes(httplib::Server& svr) {
                 targets.push_back(item);
             }
         }
+        j["throttled"] = calls_throttled.load();
         j["callback_errors"] = g_call_callback_errors.load();
         j["busy"] = call_busy.load();
         j["reentered"] = call_reentered.load();
@@ -1060,6 +1174,7 @@ static void register_calls_routes(httplib::Server& svr) {
         j["targets"] = targets;
         j["paused"] = g_call_paused.load();
         j["limit"] = g_call_rate_limit.load();
+        j["total_limit"] = calls_total_limit.load();
         j["max_log"] = g_call_max_log.load();
         {
             std::lock_guard<std::mutex> lk(g_call_log_mtx);
@@ -1081,38 +1196,53 @@ static void register_calls_routes(httplib::Server& svr) {
     });
 
     svr.Get("/api/calls/log", [](const httplib::Request& req, httplib::Response& res) {
-        symbols_ensure();
+        const bool compact = req.get_param_value("compact") == "1";
+        nlohmann::json methods = nlohmann::json::object();
         uint64_t since = strtoull(req.get_param_value("since").c_str(), nullptr, 10);
         std::vector<call_record> batch;
         uint64_t last = 0;
         {
             std::lock_guard<std::mutex> lk(g_call_log_mtx);
             last = g_call_seq;
-            for (auto& r : g_call_log) {
-                if (r.seq > since) batch.push_back(r);
-                if (batch.size() >= 800) break;
+            if (last > since) {
+                auto from = std::upper_bound(g_call_log.begin(), g_call_log.end(), since,
+                    [](uint64_t seq, const call_record& row){return seq < row.seq;});
+                batch.assign(from, from + std::min<size_t>(800, g_call_log.end() - from));
             }
         }
         nlohmann::json items = nlohmann::json::array();
         {
-            std::shared_lock<std::shared_mutex> lk(g_call_mtx);
+            if (!batch.empty()) symbols_ensure();
+            std::vector<const call_entry*> entries(batch.size());
+            if (!batch.empty()) {
+                std::shared_lock lk(g_call_mtx);
+                for (size_t i=0;i<batch.size();++i) {
+                    const auto id = batch[i].entry_id;
+                    if (id >= 0 && size_t(id)<g_call_entries.size()) entries[i]=g_call_entries[id].get();
+                }
+            }
+            std::unordered_map<uintptr_t,std::string> symbols;
+            size_t index=0;
             for (auto& r : batch) {
                 nlohmann::json item;
                 item["s"] = r.seq;
                 item["t"] = r.t_ms;
                 item["th"] = r.tid;
                 item["m"] = r.entry_id;
-                if (r.entry_id >= 0 && r.entry_id < (int)g_call_entries.size()) {
-                    const call_entry* e = g_call_entries[r.entry_id].get();
-                    item["c"] = e->cls;
-                    item["f"] = e->name;
-                    item["st"] = e->is_static;
-                    item["owner"]=e->owner;
-                    item["assembly"]=e->assembly;
-                    item["blocked"]=e->replay_error;
-                    item["schema"]=e->schema;
-                    item["session"]=calls_session;
-                    item["void"]=e->returns_void;
+                if (auto* e = entries[index++]) {
+                    const auto key = compact ? std::to_string(r.entry_id) : std::string{};
+                    if (!compact || !methods.contains(key)) {
+                        auto& meta = compact ? methods[key] : item;
+                        meta["c"] = e->cls;
+                        meta["f"] = e->name;
+                        meta["st"] = e->is_static;
+                        meta["owner"]=e->owner;
+                        meta["assembly"]=e->assembly;
+                        meta["blocked"]=e->replay_error;
+                        meta["schema"]=e->schema;
+                        meta["session"]=calls_session;
+                        meta["void"]=e->returns_void;
+                    }
                     auto& slots=item["refs"]=nlohmann::json::array();
                     for(auto& ref:r.references) slots.push_back(ref->slot);
                     auto& values=item["values"]=nlohmann::json::array();
@@ -1130,13 +1260,18 @@ static void register_calls_routes(httplib::Server& svr) {
                 if (r.self) item["i"] = self_buf;
                 item["a"] = r.args;
                 nlohmann::json callers = nlohmann::json::array();
-                for (int d = 0; d < call_stack_depth && r.stack[d]; d++) callers.push_back(symbols_describe(r.stack[d]));
-                item["cb"] = callers;
-                items.push_back(item);
+                for (int d = 0; d < call_stack_depth && r.stack[d]; d++) {
+                    auto [it, fresh] = symbols.try_emplace(r.stack[d]);
+                    if (fresh) it->second = symbols_describe(r.stack[d]);
+                    callers.push_back(it->second);
+                }
+                item["cb"] = std::move(callers);
+                items.push_back(std::move(item));
             }
         }
         nlohmann::json j;
-        j["items"] = items;
+        j["items"] = std::move(items);
+        if (compact) j["methods"] = std::move(methods);
         j["seq"] = batch.empty() ? last : batch.back().seq;
         j["latest"] = last;
         calls_reply(res, j);
@@ -1417,6 +1552,7 @@ static void register_calls_routes(httplib::Server& svr) {
         {
             std::lock_guard<std::mutex> lk(g_call_log_mtx);
             g_call_log.clear();
+            calls_throttled.store(0);
             call_busy.store(0);
             call_reentered.store(0);
         }
@@ -1438,11 +1574,18 @@ static void register_calls_routes(httplib::Server& svr) {
         nlohmann::json body = nlohmann::json::parse(req.body, nullptr, false);
         if (body.is_object()) {
             if (body.contains("limit") && body["limit"].is_number_integer()) g_call_rate_limit.store(std::max(0, std::min(100000, body["limit"].get<int>())));
-            if (body.contains("max_log") && body["max_log"].is_number_integer()) g_call_max_log.store((size_t)std::max(100, std::min(50000, body["max_log"].get<int>())));
+            if (body.contains("total_limit") && body["total_limit"].is_number_integer()) { calls_total_limit.store(std::clamp(body["total_limit"].get<int>(),0,100000)); calls_next_us.store(0); }
+            if (body.contains("max_log") && body["max_log"].is_number_integer()) {
+                const auto cap = size_t(std::clamp(body["max_log"].get<int>(),100,50000));
+                std::lock_guard lock(g_call_log_mtx);
+                g_call_max_log.store(cap);
+                while (g_call_log.size() > cap) g_call_log.pop_front();
+            }
         }
         nlohmann::json j;
         j["ok"] = true;
         j["limit"] = g_call_rate_limit.load();
+        j["total_limit"] = calls_total_limit.load();
         j["max_log"] = g_call_max_log.load();
         calls_reply(res, j);
     });

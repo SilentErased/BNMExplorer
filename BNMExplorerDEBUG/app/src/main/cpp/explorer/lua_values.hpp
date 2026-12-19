@@ -151,8 +151,8 @@ static value_kind kind_from_name(const std::string& n) {
         {"System.UInt32", value_kind::uint32},
         {"System.Int64", value_kind::int64},
         {"System.UInt64", value_kind::uint64},
-        {"System.IntPtr", value_kind::uint64},
-        {"System.UIntPtr", value_kind::uint64},
+        {"System.IntPtr", sizeof(void*) == 4 ? value_kind::uint32 : value_kind::uint64},
+        {"System.UIntPtr", sizeof(void*) == 4 ? value_kind::uint32 : value_kind::uint64},
         {"System.Single", value_kind::float32},
         {"System.Double", value_kind::float64},
         {"System.String", value_kind::string},
@@ -200,7 +200,7 @@ static value_kind kind_from_type(const Il2CppType* t) {
         case IL2CPP_TYPE_PTR:
         case IL2CPP_TYPE_FNPTR:
         case IL2CPP_TYPE_I:
-        case IL2CPP_TYPE_U: k = value_kind::uint64; break;
+        case IL2CPP_TYPE_U: k = sizeof(void*) == 4 ? value_kind::uint32 : value_kind::uint64; break;
         case IL2CPP_TYPE_ARRAY:
         case IL2CPP_TYPE_SZARRAY:
         case IL2CPP_TYPE_CLASS:
@@ -275,9 +275,9 @@ static size_t kind_size(value_kind k) {
         case value_kind::int64:
         case value_kind::uint64:
         case value_kind::float64:
-        case value_kind::string:
-        case value_kind::object:
         case value_kind::vec2: return 8;
+        case value_kind::string:
+        case value_kind::object: return sizeof(void*);
         case value_kind::vec3: return 12;
         case value_kind::vec4:
         case value_kind::color: return 16;
@@ -859,7 +859,12 @@ static void* lua_to_arg(lua_State* L, int idx, value_kind k, value_slot& slot) {
             return slot.bytes;
         }
         case value_kind::uint32: {
-            uint32_t v = lua_check_integral<uint32_t>(L, idx);
+            uint32_t v = 0;
+            if (sizeof(void*) == 4 && (as_pointer(L, idx) || lua_type(L, idx) == LUA_TSTRING)) {
+                uint64_t raw = lua_check_uint64(L, idx);
+                if (raw > UINT32_MAX) luaL_argerror(L, idx, "unsigned 32-bit integer out of range");
+                v = static_cast<uint32_t>(raw);
+            } else v = lua_check_integral<uint32_t>(L, idx);
             memcpy(slot.bytes, &v, sizeof(v));
             return slot.bytes;
         }
@@ -992,6 +997,7 @@ static void push_return(lua_State* L, value_kind k, void* ret) {
 static bool lua_matches_kind(lua_State* L, int idx, value_kind k, bool strict) {
     int t = lua_type(L, idx);
     if (k == value_kind::boolean) return t == LUA_TBOOLEAN;
+    if (sizeof(void*) == 4 && k == value_kind::uint32 && (as_pointer(L,idx) || (!strict && t == LUA_TSTRING))) return true;
     if (kind_is_numeric(k)) return t == LUA_TNUMBER || (k == value_kind::uint64 && as_pointer(L, idx)) || (!strict && t == LUA_TSTRING && (k == value_kind::uint64 || k == value_kind::int64));
     if (kind_is_vector(k)) return t == LUA_TTABLE;
     if (k == value_kind::string) return t == LUA_TSTRING || t == LUA_TNIL;

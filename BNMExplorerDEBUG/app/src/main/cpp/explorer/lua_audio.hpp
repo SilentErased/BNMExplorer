@@ -136,7 +136,11 @@ static Il2CppObject* audio_create_clip(const char* name, long frames, int channe
     }
     MethodInfo* mi = nullptr;
     for (auto* m : find_candidates(clip_klass, "Create", 5)) {
-        if (method_metadata_readable(m) && (m->flags & 0x10) && m->methodPointer && type_full_name(bnm_method_parameter_type(m, 0)) == "System.String") {
+        if (method_metadata_readable(m) && (m->flags & 0x10) && m->methodPointer && type_full_name(bnm_method_parameter_type(m, 0)) == "System.String" &&
+            type_full_name(bnm_method_parameter_type(m, 1)) == "System.Int32" &&
+            type_full_name(bnm_method_parameter_type(m, 2)) == "System.Int32" &&
+            type_full_name(bnm_method_parameter_type(m, 3)) == "System.Int32" &&
+            type_full_name(bnm_method_parameter_type(m, 4)) == "System.Boolean") {
             mi = m;
             break;
         }
@@ -154,7 +158,7 @@ static Il2CppObject* audio_create_clip(const char* name, long frames, int channe
     int32_t c = (int32_t)channels;
     int32_t r = (int32_t)rate;
     uint8_t stream[1] = {0};
-    void* args[5] = {&str, &f, &c, &r, stream};
+    void* args[5] = {str, &f, &c, &r, stream};
     auto* ret = (Il2CppObject*)audio_call_raw(mi, nullptr, args, err, err_size);
     return ret;
 }
@@ -201,17 +205,17 @@ static bool audio_fill_clip(Il2CppObject* clip, const float* pcm, long count, lo
     for (auto* cand : candidates) {
         if (!method_metadata_readable(cand) || !cand->methodPointer) continue;
         std::string param = type_full_name(bnm_method_parameter_type(cand, 0));
-        if (param.find("Single[]") != std::string::npos) {
+        if (!(cand->flags & 0x10) && param == "System.Single[]" && type_full_name(bnm_method_parameter_type(cand, 1)) == "System.Int32") {
             mi = cand;
             break;
         }
     }
-    if (!mi && !candidates.empty()) mi = candidates.front();
     if (!mi) {
         snprintf(err, err_size, "AudioClip.SetData not found");
         return false;
     }
-    void* args[2] = {arr, &offset};
+    int32_t sample_offset = (int32_t)offset;
+    void* args[2] = {arr, &sample_offset};
     void* ret = audio_call_raw(mi, clip, args, err, err_size);
     if (!ret || !is_readable_bytes(ret, sizeof(Il2CppObject) + sizeof(uint8_t))) return false;
     uint8_t ok_value = 0;
@@ -221,14 +225,15 @@ static bool audio_fill_clip(Il2CppObject* clip, const float* pcm, long count, lo
     return ok;
 }
 
-static bool audio_set_instance_value(Il2CppObject* target, const char* name, const void* value, size_t size, char* err, size_t err_size) {
+static bool audio_set_instance_value(Il2CppObject* target, const char* name, const void* value, size_t size, char* err, size_t err_size, bool reference = false) {
     if (!target || !unity_object_alive(target) || !name || !value) {
         snprintf(err, err_size, "audio target or value is invalid");
         return false;
     }
     member_info mem = find_member(target->klass, name);
     if (mem.setter && method_metadata_readable(mem.setter) && mem.setter->methodPointer) {
-        void* arg = size == sizeof(void*) ? *(void* const*)value : const_cast<void*>(value);
+        void* arg = const_cast<void*>(value);
+        if (reference) memcpy(&arg, value, sizeof(arg));
         void* args[1] = {arg};
         char inner[192];
         audio_call_raw(mem.setter, target, args, inner, sizeof(inner));
@@ -256,7 +261,7 @@ static Il2CppObject* audio_make_source(Il2CppObject* clip, float volume, bool lo
         snprintf(err, err_size, "GameObject or AudioSource not found or metadata is invalid");
         return nullptr;
     }
-    if (!clip || !unity_object_alive(clip) || (parent_go && !unity_object_alive(parent_go))) {
+    if (!managed_argument_fits(clip, find_class_cached("UnityEngine.AudioClip", "")) || (parent_go && !managed_argument_fits(parent_go, go_klass))) {
         snprintf(err, err_size, "audio clip or parent GameObject is invalid");
         return nullptr;
     }
@@ -310,7 +315,7 @@ static Il2CppObject* audio_make_source(Il2CppObject* clip, float volume, bool lo
         if (!src) return nullptr;
     }
     void* clip_value = (void*)clip;
-    if (!audio_set_instance_value(src, "clip", &clip_value, sizeof(void*), err, err_size)) return nullptr;
+    if (!audio_set_instance_value(src, "clip", &clip_value, sizeof(void*), err, err_size, true)) return nullptr;
     if (!audio_set_instance_value(src, "volume", &volume, 4, err, err_size)) return nullptr;
     uint8_t loop_value = loop ? 1 : 0;
     if (!audio_set_instance_value(src, "loop", &loop_value, 1, err, err_size)) return nullptr;
@@ -339,10 +344,12 @@ static Il2CppObject* audio_make_source(Il2CppObject* clip, float volume, bool lo
         }
     }
     const auto& play = find_candidates(src->klass, "Play", 0);
-    if (!play.empty()) {
-        audio_call_raw(play.front(), src, nullptr, err, err_size);
-        err[0] = '\0';
+    if (play.empty()) {
+        snprintf(err, err_size, "AudioSource.Play() unavailable");
+        return nullptr;
     }
+    audio_call_raw(play.front(), src, nullptr, err, err_size);
+    if (err[0]) return nullptr;
     return src;
 }
 
@@ -427,13 +434,13 @@ static bool audio_route_mic(Il2CppObject* clip, bool loop, bool restore, char* e
         void* null_clip = nullptr;
         uint8_t loop_off = 0;
         if (!audio_set_instance_value(recorder, "SourceType", &type_player, 4, err, err_size)) return false;
-        if (!audio_set_instance_value(recorder, "AudioClip", &null_clip, sizeof(void*), err, err_size)) return false;
+        if (!audio_set_instance_value(recorder, "AudioClip", &null_clip, sizeof(void*), err, err_size, true)) return false;
         if (!audio_set_instance_value(recorder, "LoopAudioClip", &loop_off, 1, err, err_size)) return false;
     } else {
         int32_t type_mic = 1;
         uint8_t loop_on = loop ? 1 : 0;
         if (!audio_set_instance_value(recorder, "SourceType", &type_mic, 4, err, err_size)) return false;
-        if (!audio_set_instance_value(recorder, "AudioClip", &clip, sizeof(void*), err, err_size)) return false;
+        if (!audio_set_instance_value(recorder, "AudioClip", &clip, sizeof(void*), err, err_size, true)) return false;
         if (!audio_set_instance_value(recorder, "LoopAudioClip", &loop_on, 1, err, err_size)) return false;
     }
     MethodInfo* restart = nullptr;
@@ -514,7 +521,12 @@ static int l_audio_load(lua_State* L) {
     std::string job_error;
     audio_run_main([&]() {
         clip = audio_create_clip(name.c_str(), frames, channels, rate, err, sizeof(err));
-        if (clip) audio_fill_clip(clip, pcm, frames * channels, 0, err, sizeof(err));
+        if (clip && !audio_fill_clip(clip, pcm, frames * channels, 0, err, sizeof(err))) {
+            if (!err[0]) snprintf(err, sizeof(err), "AudioClip.SetData failed");
+            char cleanup_error[128] = {};
+            audio_destroy_source(nullptr, clip, cleanup_error, sizeof(cleanup_error));
+            clip = nullptr;
+        }
     }, job_error);
     bnm_audio_free_pcm(pcm);
     if (!job_error.empty()) return l_audio_push_error(L, job_error.c_str());
@@ -558,6 +570,10 @@ static int l_audio_play(lua_State* L) {
     std::string job_error;
     audio_run_main([&]() {
         src = audio_make_source((Il2CppObject*)clip_addr, volume, loop, spatial, (Il2CppObject*)parent, &go, err, sizeof(err));
+        if (!src && go && unity_object_alive(go)) {
+            char cleanup_error[128] = {};
+            audio_destroy_source(nullptr, go, cleanup_error, sizeof(cleanup_error));
+        }
     }, job_error);
     if (!job_error.empty()) return l_audio_push_error(L, job_error.c_str());
     if (!src) return l_audio_push_error(L, err[0] ? err : "failed to create the audio source");

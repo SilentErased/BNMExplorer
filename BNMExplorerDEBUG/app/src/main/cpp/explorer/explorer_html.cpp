@@ -1014,6 +1014,7 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
         <span id="calls-status" style="color:var(--fg-dim);flex:1;">Nothing watched yet</span>
         <input class="inp" id="calls-filter" placeholder="Filter calls or arguments" oninput="calls_render()" style="width:150px;">
         <span>Rate/s per method</span><input class="inp" id="calls-limit" type="number" value="100" onchange="calls_config()" style="width:70px;">
+        <span title="Total capture budget per second. Zero disables the combined limit.">Total/s</span><input class="inp" id="calls-total-limit" type="number" min="0" max="100000" value="800" onchange="calls_config()" style="width:72px;">
         <label style="display:flex;gap:4px;align-items:center;"><input type="checkbox" id="calls-follow" onchange="calls_render()" checked> follow</label>
       </div>
       <div class="callers" id="calls-callers" style="display:none;"></div>
@@ -2424,42 +2425,47 @@ refresh_freeze();
 let calls_seq=0;
 let calls_items=[];
 let calls_methods=[];
-let calls_timer=null;
+let calls_timer=null,calls_polling=false;
 let calls_paused=false;
 const calls_max_ui=4000;
 
 function calls_on_show(){
-  calls_poll_status();
   if(!calls_timer){calls_tick();calls_timer=setInterval(calls_tick,800);}
 }
 
 async function calls_tick(){
   if(!document.getElementById('pnl-calls').classList.contains('active')){clearInterval(calls_timer);calls_timer=null;return;}
+  if(calls_polling)return;
+  calls_polling=true;
   try{
     const epoch=calls_epoch;
-    let d=await fetch('/api/calls/log?since='+calls_seq).then(r=>r.json());
+    let d=await fetch('/api/calls/log?since='+calls_seq+'&compact=1').then(r=>r.json());
     if(epoch!==calls_epoch)return;
     if(d.latest<calls_seq){calls_items=[];calls_seq=0;}
     if(d.items&&d.items.length){
+      if(d.methods)for(const row of d.items)Object.assign(row,d.methods[row.m]);
       calls_items=calls_items.concat(d.items);
       if(calls_items.length>calls_max_ui)calls_items=calls_items.slice(calls_items.length-calls_max_ui);
       calls_seq=d.seq;
       calls_render();
     }else if(d.latest===0&&calls_items.length){calls_items=[];calls_seq=0;calls_render();}
-    calls_poll_status();
-  }catch(e){}
+    await calls_poll_status();
+  }catch(e){}finally{calls_polling=false;}
 }
 
 async function calls_poll_status(){
   let s=await fetch('/api/calls/status').then(r=>r.json()).catch(()=>null);
   if(!s)return;
   calls_paused=s.paused;
+  const total=document.getElementById('calls-total-limit');
+  if(total && document.activeElement!==total && s.total_limit!=null)total.value=s.total_limit;
   let pb=document.getElementById('calls-pause-btn');
   pb.innerHTML=s.paused?' Resume':' Pause';
   calls_scene_on=!!(s.scene&&s.scene.on);
   let sb=document.getElementById('calls-scene-btn');
   if(sb)sb.innerHTML=calls_scene_on?' Stop scene watch':' Watch scene';
   let st=`${s.hooked} methods watched · ${s.occupied??s.hooked}/${s.capacity} slots used · ${s.callback_errors} capture errors · ${s.busy||0} busy · ${s.reentered||0} reentrant`;
+  if(s.throttled)st+=' · '+s.throttled+' over total limit';
   if(s.occupied>=s.capacity)st+=' · Slots full. Ignoring hides calls but keeps hooks installed.';
   if(s.scene&&s.scene.on)st+=` | scene: ${s.scene.matched??s.scene.classes} of ${s.scene.classes} classes matched, ${s.scene.excluded||0} lifecycle/constructor exclusions, ${s.scene.queued} queued, ${s.scene.failed} skipped`;
   if(s.scene&&s.scene.main_thread_error)st+=' | '+esc(s.scene.main_thread_error)+' (hooking from a background thread)';
@@ -2506,7 +2512,7 @@ async function calls_clear(){
 async function calls_config(){
   let lim=parseInt(document.getElementById('calls-limit').value);
   if(isNaN(lim))return;
-  await fetch('/api/calls/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({limit:lim})});
+  await fetch('/api/calls/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({limit:lim,total_limit:parseInt(document.getElementById("calls-total-limit").value)})});
 }
 
 let calls_epoch=0;
@@ -3064,7 +3070,7 @@ async function ws_import_selected(inp){
   try{
     const buf=await f.arrayBuffer();
     let d=await ws_api('/api/ws/import',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:buf});
-    ws_log('> Imported '+d.imported+' .lua file(s) from '+f.name+(d.skipped?' ('+d.skipped+' skipped)':''));
+    ws_log('> Imported '+d.imported+' file(s) from '+f.name+(d.skipped?' ('+d.skipped+' skipped)':''));
     await ws_reset_after_replace();
   }catch(e){ws_log('Import failed: '+e.message);}
 }
@@ -3134,7 +3140,7 @@ async function ws_load_device_zip(name){
   if(!r.ok)return;
   try{
     let d=await ws_post('/api/ws/load_zip',{name:name});
-    ws_log('> Loaded '+d.imported+' .lua file(s) from '+name+(d.skipped?' ('+d.skipped+' skipped)':''));
+    ws_log('> Loaded '+d.imported+' file(s) from '+name+(d.skipped?' ('+d.skipped+' skipped)':''));
     await ws_reset_after_replace();
     ws_side_tab('files');
   }catch(e){ws_log('Load failed: '+e.message);}

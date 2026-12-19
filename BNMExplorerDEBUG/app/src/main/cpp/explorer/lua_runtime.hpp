@@ -501,10 +501,11 @@ static void rt_pump_locked() {
     if (!L) return;
     if (rt_should_wait_main()) return;
     double now = rt_now();
-    std::vector<int> due;
+    int due[128];
+    size_t due_count = 0;
     for (auto& t : g_rt.tasks)
-        if (!t.dead && !t.paused && now >= t.next_time) due.push_back(t.id);
-    for (int id : due) rt_run_task(L, id);
+        if (!t.dead && !t.paused && now >= t.next_time && due_count < 128) due[due_count++] = t.id;
+    for (size_t i = 0; i < due_count; ++i) rt_run_task(L, due[i]);
     for (size_t i = 0; i < g_rt.tasks.size();) {
         if (g_rt.tasks[i].dead) {
             luaL_unref(L, LUA_REGISTRYINDEX, g_rt.tasks[i].ref);
