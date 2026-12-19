@@ -108,11 +108,13 @@ Also there is readytouse projects inside
 {base}readytouse/LivCamera.zip - livcamera ported from c#
 {base}readytouse/S1lentsClientTemplate.zip - working mod menu using builtinresources
 {base}readytouse/SilentsClientTMPRO.zip - working mod menu using textmesh pro
+{base}readytouse/ZenithMenu.zip - Most beauty mod menu (use this if you will make mod menus for games) with sounds, corners and etc
 
 READ THIS SKILL IF YOU WILL GENERATE ANY 3D PROPS
-{base}unityllm.txt'''
+{base}unityllm.txt
+'''
 save(docs/'llms.txt',web_index)
-save(docs/'llms-full.txt',web_index+'\n\n'+'\n'.join(full))
+save(docs/'llms-full.txt',web_index+'\n'+'\n'.join(full))
 save(source,native+embed(['','index'],topic_index)+'    return nullptr;\n}\n')
 assert len(search)==len({r[0] for r in search})
 save(docs/'assets/search.json',json.dumps(search,ensure_ascii=False))
