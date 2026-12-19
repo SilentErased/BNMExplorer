@@ -60,6 +60,11 @@ jobs:
         shell: [powershell, pwsh]
     steps:
       - uses: actions/checkout@v7
-      - name: Build ARM64 and check the package
-        shell: ${{ matrix.shell }}
+      - name: Build ARM64 and check the package (Windows PowerShell)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: ./build.ps1 -max_size_mb 44
+      - name: Build ARM64 and check the package (PowerShell Core)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
         run: ./build.ps1 -max_size_mb 44
