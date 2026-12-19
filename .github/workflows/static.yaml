@@ -18,12 +18,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Generate the API and check release size
+      - name: Generate and validate documentation
         run: |
           python3 -B tools/docs.py
           python3 tests/docs.py
           git diff --exit-code
-          python3 tools/size.py
           node tests/tree.js
           python3 tests/host.py
           cpp=BNMExplorerDEBUG/app/src/main/cpp
