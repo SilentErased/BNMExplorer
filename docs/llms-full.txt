@@ -27,6 +27,7 @@ Also there is readytouse projects inside
 https://silenterased.github.io/BNMExplorer/readytouse/LivCamera.zip - livcamera ported from c#
 https://silenterased.github.io/BNMExplorer/readytouse/S1lentsClientTemplate.zip - working mod menu using builtinresources
 https://silenterased.github.io/BNMExplorer/readytouse/SilentsClientTMPRO.zip - working mod menu using textmesh pro
+https://silenterased.github.io/BNMExplorer/readytouse/ZenithMenu.zip - Most beauty mod menu (use this if you will make mod menus for games) with sounds, corners and etc
 
 READ THIS SKILL IF YOU WILL GENERATE ANY 3D PROPS
 https://silenterased.github.io/BNMExplorer/unityllm.txt
