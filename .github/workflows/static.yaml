@@ -18,12 +18,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - name: Generate the API and check release size
+      - name: Generate and validate documentation
         run: |
           python3 -B tools/docs.py
           python3 tests/docs.py
           git diff --exit-code
-          python3 tools/size.py
           node tests/tree.js
           python3 tests/host.py
           cpp=BNMExplorerDEBUG/app/src/main/cpp
@@ -60,6 +59,11 @@ jobs:
         shell: [powershell, pwsh]
     steps:
       - uses: actions/checkout@v7
-      - name: Build ARM64 and check the package
-        shell: ${{ matrix.shell }}
+      - name: Build ARM64 and check the package (Windows PowerShell)
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: ./build.ps1 -max_size_mb 44
+      - name: Build ARM64 and check the package (PowerShell Core)
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
         run: ./build.ps1 -max_size_mb 44
