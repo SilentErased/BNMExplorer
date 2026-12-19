@@ -103,8 +103,16 @@ for section,groups in data.items():
         full.append(md)
     nav.append('</section>')
 topic_index+=f'\n[All topics]({base}llms-full.txt)\n'
-save(docs/'llms.txt',topic_index)
-save(docs/'llms-full.txt',topic_index+'\n'+'\n'.join(full))
+web_index=topic_index+f'''
+Also there is readytouse projects inside
+{base}readytouse/LivCamera.zip - livcamera ported from c#
+{base}readytouse/S1lentsClientTemplate.zip - working mod menu using builtinresources
+{base}readytouse/SilentsClientTMPRO.zip - working mod menu using textmesh pro
+
+READ THIS SKILL IF YOU WILL GENERATE ANY 3D PROPS
+{base}unityllm.txt'''
+save(docs/'llms.txt',web_index)
+save(docs/'llms-full.txt',web_index+'\n\n'+'\n'.join(full))
 save(source,native+embed(['','index'],topic_index)+'    return nullptr;\n}\n')
 assert len(search)==len({r[0] for r in search})
 save(docs/'assets/search.json',json.dumps(search,ensure_ascii=False))
