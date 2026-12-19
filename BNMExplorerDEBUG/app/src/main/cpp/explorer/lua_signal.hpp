@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                   ./lua_signal.hpp
+          Control cameras and receive input
+*/
+
 #pragma once
 #include <algorithm>
 #include <chrono>

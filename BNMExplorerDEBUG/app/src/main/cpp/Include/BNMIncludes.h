@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                   ./BNMIncludes.h
+               Load shared BNM headers
+*/
+
 #include "BNM/Loading.hpp"
 #include "BNM/Class.hpp"
 #include "BNM/Method.hpp"

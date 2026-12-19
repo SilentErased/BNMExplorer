@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                  ./lua_runtime.hpp
+         Schedule Lua work and collect output
+*/
+
 #pragma once
 #include <thread>
 #include <algorithm>
@@ -61,6 +71,8 @@ struct lua_runtime_state {
     std::string async_output;
     int next_id = 1;
     int exec_depth = 0;
+    std::atomic<bool> stop_requested{false};
+    std::atomic<uint64_t> stop_generation{0};
     double deadline = 0.0;
     double last_pump = 0.0;
     bool worker_started = false;
@@ -342,7 +354,7 @@ static void rt_run_deferred(lua_State* L) {
 }
 
 static void rt_deadline_hook(lua_State* L, lua_Debug*) {
-    if (g_rt.deadline > 0.0 && rt_now() > g_rt.deadline) {
+    if (g_rt.stop_requested.load() || (g_rt.deadline > 0.0 && rt_now() > g_rt.deadline)) {
         lua_settimeout(L, 1);
         luaL_error(L, "script timeout");
     }
@@ -742,6 +754,8 @@ static int l_set_tick_hook(lua_State* L) {
     if (!original) return luaL_error(L, "method '%s' has no original body", method_name);
     if (mt_owns_hook_target((void*)mi->methodPointer)) return luaL_error(L, "tick hook target is already reserved by the main-thread dispatcher");
     if (g_tick_address.load(std::memory_order_acquire) == (void*)mi->methodPointer || native_hook_target_registered((void*)mi->methodPointer)) return luaL_error(L, "tick hook target is already registered by another hook");
+    journal_scope marker("tick");
+    if (!marker.ok) return luaL_error(L, "tick hook paused, check recovery and workspace storage");
     if (!native_hook_target_reserve((void*)mi->methodPointer)) return luaL_error(L, "tick hook target was registered concurrently by another hook");
     g_tick_original.store(original, std::memory_order_release);
     void (*hook_original)(void*) = nullptr;

@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                   ./lua_values.hpp
+            Convert Lua and IL2CPP values
+*/
+
 #pragma once
 #include <string>
 #include <unordered_map>
@@ -84,11 +94,14 @@ static int absolute_index(lua_State* L, int idx) {
     return (idx < 0 && idx > LUA_REGISTRYINDEX) ? lua_gettop(L) + idx + 1 : idx;
 }
 
+#include "lua_pointer.hpp"
+
 static uintptr_t lua_check_address(lua_State* L, int idx) {
+    if (auto* pointer = as_pointer(L, idx)) return *pointer;
     if (lua_type(L, idx) == LUA_TSTRING) {
         size_t text_size = 0;
         const char* text = luaL_checklstring(L, idx, &text_size);
-        if (!text || text_size == 0 || text[0] == '-') luaL_argerror(L, idx, "non-negative address string expected");
+        if (!text || text_size == 0 || text[0] < '0' || text[0] > '9') luaL_argerror(L, idx, "non-negative address string expected");
         int base = text_size > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
         errno = 0;
         char* end = nullptr;
@@ -365,7 +378,7 @@ static bool safe_copy_bytes(const void* ptr, void* output, size_t size) {
 static bool is_writable_bytes(const void* ptr, size_t size) {
     if (size == 0) return true;
     if (!ptr || size > 65536) return false;
-    uintptr_t cursor = reinterpret_cast<uintptr_t>(ptr);
+    uintptr_t cursor = reinterpret_cast<uintptr_t>(ptr) & 0x00ffffffffffffffULL;
     if (!address_plausible(cursor) || cursor > UINTPTR_MAX - size) return false;
     uintptr_t end = cursor + size;
     FILE* maps = fopen("/proc/self/maps", "r");
@@ -799,6 +812,7 @@ static int64_t lua_check_int64(lua_State* L, int idx) {
 }
 
 static uint64_t lua_check_uint64(lua_State* L, int idx) {
+    if (auto* pointer = as_pointer(L, idx)) return *pointer;
     if (lua_type(L, idx) != LUA_TSTRING) return lua_check_integral<uint64_t>(L, idx);
     size_t size = 0;
     const char* text = luaL_checklstring(L, idx, &size);
@@ -978,7 +992,7 @@ static void push_return(lua_State* L, value_kind k, void* ret) {
 static bool lua_matches_kind(lua_State* L, int idx, value_kind k, bool strict) {
     int t = lua_type(L, idx);
     if (k == value_kind::boolean) return t == LUA_TBOOLEAN;
-    if (kind_is_numeric(k)) return t == LUA_TNUMBER;
+    if (kind_is_numeric(k)) return t == LUA_TNUMBER || (k == value_kind::uint64 && as_pointer(L, idx)) || (!strict && t == LUA_TSTRING && (k == value_kind::uint64 || k == value_kind::int64));
     if (kind_is_vector(k)) return t == LUA_TTABLE;
     if (k == value_kind::string) return t == LUA_TSTRING || t == LUA_TNIL;
     if (k == value_kind::object) {

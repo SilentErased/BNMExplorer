@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                  ./main_thread.hpp
+           Run queued work on Unity frames
+*/
+
 #pragma once
 #include <atomic>
 #include <chrono>
@@ -15,6 +25,7 @@
 #include <dobby.h>
 
 #include "autodetect/variant_namespace.hpp"
+#include "journal.hpp"
 #ifndef BNM_APP_NAMESPACE_OPEN
 namespace BNM_APP_NAMESPACE {
 #define BNM_APP_NAMESPACE_CLOSE
@@ -66,7 +77,7 @@ static bool native_hook_target_reserve(void* address) {
     if (!address) return false;
     std::lock_guard<std::mutex> lock(g_native_hook_registry_mutex);
     for (void* target : g_native_hook_targets)
-        if (target == address) return false;
+        if (std::max((uintptr_t)target, (uintptr_t)address) - std::min((uintptr_t)target, (uintptr_t)address) < 16) return false;
     g_native_hook_targets.push_back(address);
     return true;
 }
@@ -154,7 +165,7 @@ static void mt_run_slice() noexcept {
             }
             if (!task.urgent) bg_allowed = false;
             if (++guard > 256) break;
-            if (std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count() > 8) break;
+            if (std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count() >= 2000) break;
         }
     } catch (...) {
     }
@@ -249,6 +260,8 @@ static bool mt_install() {
                             break;
                         }
                     }
+                    journal_scope marker("dispatcher", c.method);
+                    if (!marker.ok) { g_mt_error = "dispatcher journal blocked, check recovery"; return false; }
                     if (duplicate_target || !native_hook_target_reserve(target)) break;
                     mt_fn original = nullptr;
                     g_mt_installing[slot].store(true, std::memory_order_release);

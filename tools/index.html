@@ -1,0 +1,36 @@
+<!--
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                     ./index.html
+             Display the LuaBNM reference
+-->
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LuaBNM · BNMExplorer</title>
+
+<link rel="stylesheet" href="assets/docs.css">
+<style>header{position:relative;z-index:6}#search_results{overflow-wrap:anywhere;overscroll-behavior:contain}@media(max-width:569px){#search_results{top:100%}}</style>
+<script defer src="assets/docs.js"></script></head>
+<body>
+<a class="skip" href="#root">Skip to content</a>
+<header><a href="#home" class="brand"><svg id="logo" role="img" aria-label="Unity" viewBox="0 0 32 32" width="30" height="30" fill="currentColor"><path d="M15 0v7l-4 2.4 5 3 5-3L17 7V0l13 7.5-14 8-14-8zM1 9l14 8v15L2 24.5l6-3.4 3.5 2v-5.8l-5-3v4.8L1 22zm30 0v13l-5.5-2.9v-4.8l-5 3v5.8l3.5-2 6 3.4L17 32V17z"/></svg>LuaBNM</a>
+<div class="query"><input id="search" type="search" aria-label="Search LuaBNM" placeholder="Find a function…" autocomplete="off"><div id="search_results" hidden></div></div>
+<div id="remote"><a id="stars" href="https://github.com/SilentErased/BNMExplorer">★ GitHub</a><a id="release" href="https://github.com/SilentErased/BNMExplorer/releases">Releases</a><a id="license" href="https://github.com/SilentErased/BNMExplorer/blob/main/LICENSE">License</a></div>
+<button id="theme_btn" aria-label="Change theme"><svg id="theme_icon" viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="none" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/></svg></button></header>
+<nav id="tabs"><button id="menu_btn" aria-controls="side" aria-expanded="false" aria-label="Topics">☰</button><a href="#home">Overview</a><a href="#guide/start">Guide</a><a href="#ref/print">Reference</a><a href="#examples/ex_freecam">Examples</a><a class="llms" href="llms.txt">llms.txt ↗</a></nav>
+<div class="layout"><aside id="side">@nav</aside>
+<main id="root" tabindex="-1">
+<article id="home"><small>BNMExplorer &nbsp; / &nbsp; Android &nbsp; / &nbsp; IL2CPP</small>
+<h1>Inspect a running scene</h1>
+<p>LuaBNM runs inside your Unity game. Use the Lua tab in BNMExplorer to read objects, call methods and watch changes each frame.</p>
+<h2>Connect to the game</h2>
+<ol><li>Load the ARM64 library in your <a href="https://github.com/SilentErased/BNMExplorer#installation">Android debug build</a>.</li><li>On the device, open <code>127.0.0.1:4192</code> in a browser. Keep the device on a private network.</li><li>Open <strong>Lua</strong> and run this query to print the active camera and its field of view.</li></ol>
+@sample
+<footer><a href="#guide/start">Quick start →</a><a href="#ref/find_class">find_class →</a><a href="#guide/limits">Known limits</a></footer>
+<p class="star"><a href="llms.txt">llms.txt</a> · <a href="https://github.com/SilentErased/BNMExplorer">★ Star BNMExplorer</a></p>
+</article>
+@pages
+</main></div></body></html>

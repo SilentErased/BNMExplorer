@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                    ./manager.hpp
+          Control startup and runtime state
+*/
+
 #pragma once
 #include <atomic>
 #include <chrono>
@@ -153,6 +163,7 @@ static void manager_hold_wait() {
 
 static void manager_prepare() {
     ws_init();
+    journal_start(g_ws_base);
     manager_config_load();
     const int timeout = g_mgr.hold_timeout.load();
     g_mgr_deadline.store(timeout > 0 ? mgr_now() + timeout : 0.0);
@@ -192,6 +203,21 @@ static void manager_reply(httplib::Response& res, const nlohmann::json& j, int s
 }
 
 static void register_manager_routes(httplib::Server& svr) {
+    svr.Get("/api/recovery", [](const httplib::Request&, httplib::Response& res) {
+        std::lock_guard lock(journal_mutex);
+        res.set_content(nlohmann::json(journal_blocked).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+    });
+    svr.Post("/api/recovery", [](const httplib::Request& req, httplib::Response& res) {
+        auto key = req.get_param_value("feature");
+        std::lock_guard lock(journal_mutex);
+        if (!journal_blocked.count(key) || (unlink((journal_root + key).c_str()) && errno != ENOENT)) {
+            res.status = 409;
+            res.set_content(R"({"error":"Marker unavailable. Refresh recovery status."})", "application/json");
+            return;
+        }
+        journal_blocked.erase(key);
+        res.set_content(R"({"ok":true})", "application/json");
+    });
     svr.Get("/api/manager", [](const httplib::Request&, httplib::Response& res) {
         nlohmann::json j;
         j["hold"] = g_mgr.hold.load();

@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                     ./freeze.hpp
+         Block selected Unity lifecycle calls
+*/
+
 #pragma once
 #include <algorithm>
 #include <array>
@@ -626,7 +636,8 @@ static const std::array<fz_fn, freeze_slots> g_fz_fns = fz_make_table(std::make_
 static bool fz_hook_generic(BNM::IL2CPP::MethodInfo* mi, freeze_kind kind, int complete_reg, const char* label, bool has_obj = false) {
     if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) return false;
     void* addr = (void*)mi->methodPointer;
-    if (g_fz_hooked.count(addr) || g_fz_used >= freeze_slots) return false;
+    if (g_fz_hooked.count(addr)) return true;
+    if (g_fz_used >= freeze_slots || !native_hook_target_reserve(addr)) return false;
     int slot = g_fz_used;
     g_fz_kind[slot] = kind;
     g_fz_complete_reg[slot] = complete_reg;
@@ -636,6 +647,7 @@ static bool fz_hook_generic(BNM::IL2CPP::MethodInfo* mi, freeze_kind kind, int c
     g_fz_installing[slot].store(true, std::memory_order_release);
     int rc = DobbyHook(addr, (dobby_dummy_func_t)g_fz_fns[slot], (dobby_dummy_func_t*)&original);
     if (rc != RT_SUCCESS || !original) {
+        native_hook_target_release(addr);
         if (rc == RT_SUCCESS) DobbyDestroy(addr);
         g_fz_installing[slot].store(false, std::memory_order_release);
         return false;
@@ -656,6 +668,8 @@ static bool freeze_install(std::string& error) {
         error = "IL2CPP thread attachment is unavailable";
         return false;
     }
+    journal_scope marker("freeze");
+    if (!marker.ok) { error = "freeze paused, check recovery and workspace storage"; return false; }
     fz_build_symbol_table(true);
     int destroy_hooks = 0;
     try {
@@ -798,11 +812,19 @@ static bool freeze_install(std::string& error) {
         }
     } catch (...) {
     }
-    if (destroy_hooks == 0 && scene_hooks == 0) {
-        error = "no hookable Destroy / LoadScene methods found";
+    bool destroy_ready = false, load_ready = false, unload_ready = false;
+    for (int i = 0; i < g_fz_used; ++i) {
+        std::string label = g_fz_name[i];
+        destroy_ready |= label == "Object.Destroy";
+        load_ready |= label == "SceneManager.LoadScene";
+        unload_ready |= label == "SceneManager.UnloadScene" || label == "SceneManager.UnloadSceneAsync";
+    }
+    if (!destroy_ready || !load_ready || !unload_ready) {
+        error = "Freeze incomplete. Wait for Object.Destroy and scene load/unload methods, then retry.";
         g_fz_error = error;
         return false;
     }
+    g_fz_error.clear();
     g_fz_installed = true;
     return true;
 }

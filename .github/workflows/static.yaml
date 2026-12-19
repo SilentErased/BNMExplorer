@@ -2,10 +2,7 @@ name: Deploy docs to Pages
 
 on:
   push:
-    branches: ["main"]
-    paths:
-      - "docs/**"
-      - ".github/workflows/static.yaml"
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -21,6 +18,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - name: Generate the API and check release size
+        run: |
+          python3 -B tools/docs.py
+          python3 tests/docs.py
+          git diff --exit-code
+          python3 tools/size.py
+          node tests/tree.js
+          python3 tests/host.py
+          cpp=BNMExplorerDEBUG/app/src/main/cpp
+          g++ -std=c++20 -I"$cpp/Include" -I"$cpp/explorer" tests/mcp.cpp "$cpp/explorer/lua_docs.cpp" -pthread -o /tmp/mcp
+          /tmp/mcp
       - name: Setup Pages
         uses: actions/configure-pages@v6
       - name: Upload docs
@@ -30,6 +38,7 @@ jobs:
           include-hidden-files: true
 
   deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -43,3 +52,14 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5.0.1
+  windows:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build ARM64 and check the package
+        shell: ${{ matrix.shell }}
+        run: ./build.ps1 -max_size_mb 44

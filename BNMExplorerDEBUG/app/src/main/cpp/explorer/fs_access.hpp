@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                   ./fs_access.hpp
+           Read files under game data roots
+*/
+
 #pragma once
 #include <string>
 #include <vector>
@@ -57,6 +67,7 @@ static bool fs_resolve(const std::string& input, std::string& resolved_out, std:
         return false;
     }
     std::string path = input.empty() ? roots.front() : input;
+    if (!path.empty() && path.front() != '/') path = roots.front() + "/" + path;
     char resolved[PATH_MAX];
     if (!realpath(path.c_str(), resolved)) {
         error = "path not found or not accessible: " + path;
@@ -117,7 +128,15 @@ static bool fs_read(const std::string& input, size_t max_bytes, std::string& dat
         return false;
     }
     total = (long long)st.st_size;
-    FILE* f = fopen(resolved.c_str(), "rb");
+    int fd = open(resolved.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    struct stat opened{};
+    if (fd < 0 || fstat(fd, &opened) || opened.st_dev != st.st_dev || opened.st_ino != st.st_ino) {
+        if (fd >= 0) close(fd);
+        error = "file changed or inaccessible, refresh the directory";
+        return false;
+    }
+    FILE* f = fdopen(fd, "rb");
+    if (!f) close(fd);
     if (!f) {
         error = "cannot open file (permission denied?)";
         return false;
@@ -126,7 +145,9 @@ static bool fs_read(const std::string& input, size_t max_bytes, std::string& dat
     want = std::min<size_t>(want, (size_t)total);
     data.assign(want, '\0');
     size_t got = want ? fread(&data[0], 1, want, f) : 0;
+    bool failed = ferror(f) || got != want;
     fclose(f);
+    if (failed) { error = "short read, refresh and retry"; return false; }
     data.resize(got);
     return true;
 }

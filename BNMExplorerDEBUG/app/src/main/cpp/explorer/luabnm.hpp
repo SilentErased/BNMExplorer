@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                     ./luabnm.hpp
+     Register LuaBNM and manage the shared state
+*/
+
 #pragma once
 #include <stdexcept>
 #include "lua_values.hpp"
@@ -19,9 +29,10 @@ namespace BNM_APP_NAMESPACE {
 #define BNM_APP_NAMESPACE_CLOSE
 #endif
 
-static constexpr const char* luabnm_build_version = "2026-12-09d";
+#include "probe_lua.hpp"
+static constexpr const char* luabnm_build_version = "2026-12-18";
 static const char* lua_prelude_source = R"lua(
-luabnm_build = "2026-12-09d"
+luabnm_build = "2026-12-18"
 game_object = find_class("UnityEngine.GameObject")
 unity_object = find_class("UnityEngine.Object")
 time = find_class("UnityEngine.Time")
@@ -188,11 +199,13 @@ static void remove_unsafe_globals(lua_State* L) {
     }
 }
 
+static int l_recorded_object(lua_State*);
 static void luabnm_openlibs(lua_State* L) {
     luaL_openlibs(L);
     remove_unsafe_globals(L);
 
     static const luaL_Reg ref_entries[] = {
+            {"__len", collection_length},
             {"__index", l_ref_index},
             {"__newindex", l_ref_newindex},
             {"__tostring", l_ref_tostring},
@@ -237,6 +250,15 @@ static void luabnm_openlibs(lua_State* L) {
     lua_pop(L, 1);
 
     module_cache_reset(L);
+    register_pointer(L);
+    register_function(L, "new_struct", l_new_struct);
+    register_function(L, "box", l_new_struct);
+    register_function(L, "unbox", l_unbox);
+    for (auto* name : {"ipairs", "pairs"}) {
+        lua_getglobal(L, name);
+        lua_pushcclosure(L, collection_pairs, 1);
+        lua_setglobal(L, name);
+    }
     register_function(L, "require", l_require);
     register_function(L, "pcall", l_safe_pcall);
     register_function(L, "print", l_print);
@@ -247,6 +269,7 @@ static void luabnm_openlibs(lua_State* L) {
     register_function(L, "color", l_color);
     register_function(L, "find_class", l_find_class);
     register_function(L, "wrap", l_wrap);
+    register_function(L, "recorded_object", l_recorded_object);
     register_function(L, "type_name", l_type_name);
     register_function(L, "is_valid", l_is_valid);
     register_function(L, "destroy", l_destroy);
@@ -269,6 +292,7 @@ static void luabnm_openlibs(lua_State* L) {
     register_lua_hooks(L);
     register_lua_reflect(L);
     l_register_stdlib(L);
+    open_probe(L);
     register_lua_audio(L);
     register_lua_signal(L);
 
@@ -279,6 +303,8 @@ static void luabnm_openlibs(lua_State* L) {
     lua_setfield(L, -2, "find_object");
     lua_pushcfunction(L, l_scene_find_objects_of_type);
     lua_setfield(L, -2, "find_objects_of_type");
+    lua_pushcfunction(L, l_scene_find_assets);
+    lua_setfield(L, -2, "find_objects_of_type_all");
     lua_pushcfunction(L, l_scene_invalidate_cache);
     lua_setfield(L, -2, "invalidate_cache");
     lua_newtable(L);
@@ -427,10 +453,11 @@ static std::string execute_lua_chunk(const std::string& code, const std::string&
         return execute_lua_chunk_impl(code, chunk_name, restart);
     if (!mt_install()) return "Error: main-thread execution refused: " + mt_last_error();
     auto job = std::make_shared<rt_exec_job>();
-    if (!mt_post([job, code, chunk_name, restart]() -> bool {
+    auto generation = g_rt.stop_generation.load();
+    if (!mt_post([job, code, chunk_name, restart, generation]() -> bool {
         std::string out;
         try {
-            out = execute_lua_chunk_impl(code, chunk_name, restart);
+            out = generation == g_rt.stop_generation.load() ? execute_lua_chunk_impl(code, chunk_name, restart) : "Error: cancelled before execution";
         } catch (const std::exception& e) {
             out = std::string("MainThreadLuaException: ") + (e.what() ? e.what() : "unknown");
         } catch (...) {
@@ -473,7 +500,10 @@ static std::string execute_lua_workspace(const std::string& rel_path, bool prefe
 }
 
 static void stop_lua_bnm() {
+    ++g_rt.stop_generation;
+    g_rt.stop_requested.store(true);
     std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
+    g_rt.stop_requested.store(false);
     if (g_rt.state) {
         signal_clear_input_callbacks(g_rt.state);
         for (auto& t : g_rt.tasks)

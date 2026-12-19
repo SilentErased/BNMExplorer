@@ -1,10 +1,11 @@
 /*
-█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄ 
-█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀   
-▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀    
-                           ▀                          
-    Made by SilentErased, Licensed with GPL3.0
-                 ./native.lib.cpp
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                   ./native-lib.cpp
+     Initialize BNM and register explorer routes
 */
 
 #include <jni.h>
@@ -45,7 +46,9 @@
 #include "autodetect/variant_namespace.hpp"
 #include "extern/BNM-Android/src/private/Internals.hpp"
 #include "Include/httplib.h"
-#include "explorer/html_page.hpp"
+#include "explorer/lua_docs.hpp"
+#include "explorer/explorer_html.hpp"
+#include "explorer/probe_match.hpp"
 #include "explorer/luabnm.hpp"
 #include "explorer/workspace_api.hpp"
 #include <sys/prctl.h>
@@ -567,7 +570,7 @@ namespace BNM_APP_NAMESPACE {
 
     static std::string classes_json(const std::string& asm_) {
         attach_thread();
-        Image img(asm_);
+        Image img(assembly_file_name(asm_));
         if (!img.IsValid()) return "[]";
         std::ostringstream j;
         j << "[";
@@ -618,24 +621,222 @@ namespace BNM_APP_NAMESPACE {
         return j.str();
     }
 
-    static std::string class_detail_json(const std::string& a, const std::string& ns, const std::string& cn) {
+    template<typename T>
+    static nlohmann::json snapshot_number(const void* ptr) {
+        T value{};
+        if (!safe_copy_bytes(ptr, &value, sizeof(value))) return nullptr;
+        return value;
+    }
+
+    static nlohmann::json snapshot_scalar(const void* ptr, value_kind kind) {
+        switch (kind) {
+            case value_kind::boolean: {
+                uint8_t value = 0;
+                if (!safe_copy_bytes(ptr, &value, 1)) return nullptr;
+                return value != 0;
+            }
+            case value_kind::int8: return snapshot_number<int8_t>(ptr);
+            case value_kind::uint8: return snapshot_number<uint8_t>(ptr);
+            case value_kind::int16: return snapshot_number<int16_t>(ptr);
+            case value_kind::uint16: return snapshot_number<uint16_t>(ptr);
+            case value_kind::int32: return snapshot_number<int32_t>(ptr);
+            case value_kind::uint32: return snapshot_number<uint32_t>(ptr);
+            case value_kind::int64: return snapshot_number<int64_t>(ptr);
+            case value_kind::uint64: return snapshot_number<uint64_t>(ptr);
+            case value_kind::float32: return snapshot_number<float>(ptr);
+            case value_kind::float64: return snapshot_number<double>(ptr);
+            default: return nullptr;
+        }
+    }
+
+    static nlohmann::json snapshot_field(Il2CppClass* owner, FieldInfo* field, Il2CppObject* object) {
+        if (!field_metadata_readable(field) || !owner || field->offset < 0 || field->type->byref || (field->type->attrs & 0x40)) return nullptr;
+        bool shared = (field->type->attrs & 0x10) != 0;
+        auto* base = shared ? (uint8_t*)owner->static_fields : (uint8_t*)object;
+        if (!base) return nullptr;
+        size_t length = shared ? owner->static_fields_size : owner->instance_size;
+        size_t offset = field->offset;
+        auto kind = kind_from_type(field->type);
+        if (kind == value_kind::enumeration) kind = enum_underlying_kind(field->type);
+        auto width = kind_size(kind);
+        if (!width || offset > length || width > length - offset) return nullptr;
+        auto* ptr = base + offset;
+        if (kind == value_kind::string || kind == value_kind::object) {
+            Il2CppObject* ref = nullptr;
+            if (!safe_copy_bytes(ptr, &ref, sizeof(ref)) || !ref) return nullptr;
+            if (kind == value_kind::string) {
+                std::string text;
+                if (safe_managed_string_to_utf8((BNM::Structures::Mono::String*)ref, text, 512)) return text;
+                return nullptr;
+            }
+            Il2CppClass* klass = nullptr;
+            if (!safe_copy_bytes(ref, &klass, sizeof(klass)) || !class_metadata_readable(klass)) return nullptr;
+            char addr[32];
+            snprintf(addr, sizeof(addr), "0x%llX", (unsigned long long)(uintptr_t)ref);
+            return reflect_full_name(klass) + " @ " + addr;
+        }
+        if (kind == value_kind::vec2 || kind == value_kind::vec3 || kind == value_kind::vec4 || kind == value_kind::color) {
+            auto values = nlohmann::json::array();
+            for (size_t i = 0; i < width; i += sizeof(float)) values.push_back(snapshot_number<float>(ptr+i));
+            return values;
+        }
+        return snapshot_scalar(ptr, kind);
+    }
+
+    static void snapshot_members(nlohmann::json& out, Il2CppObject* object, bool numeric = false, bool strings = false) {
+        out["fields"] = nlohmann::json::array();
+        out["props"] = nlohmann::json::array();
+        out["truncated"] = false;
+        int remaining = 128;
+        auto deadline = now_seconds() + 0.002;
+        for (auto* k = object->klass; class_metadata_readable(k); k = k->parent) {
+            Class owner(k);
+            for (auto& f : owner.GetFields(false)) {
+                if (--remaining < 0 || now_seconds() > deadline) { out["truncated"] = true; return; }
+                auto* fi = f.GetInfo();
+                if (!field_metadata_readable(fi) || (fi->type->attrs & 0x10)) continue;
+                if (numeric) {
+                    auto kind = kind_from_type(fi->type);
+                    if (kind == value_kind::enumeration) kind = enum_underlying_kind(fi->type);
+                    if (strings) {
+                        if (kind!=value_kind::string || fi->offset<(int)sizeof(Il2CppObject)) continue;
+                        auto value=snapshot_field(k,fi,object);
+                        if (!value.is_string()) continue;
+                        const auto& text=value.get_ref<const std::string&>();
+                        if (text.size()>128 || text.find(char(0))!=std::string::npos) continue;
+                        out["fields"].push_back({{"name",reflect_safe_string(fi->name)},{"type",reflect_type_name(fi->type)},
+                            {"offset",fi->offset},{"decl",reflect_full_name(k)},{"val",text},{"hex","s"+text},{"kind","string"}});
+                        continue;
+                    }
+                    auto width = kind_size(kind);
+                    if (!width || width > 8 || fi->offset < (int)sizeof(Il2CppObject) || fi->type->byref ||
+                        size_t(fi->offset)+width > k->instance_size || (fi->type->attrs & 0x40)) continue;
+                    auto* ptr = reinterpret_cast<uint8_t*>(object)+fi->offset;
+                    alignas(8) uint8_t bytes[8]{};
+                    if (!safe_copy_bytes(ptr,bytes,width)) continue;
+                    auto value = snapshot_scalar(bytes,kind);
+                    if (!value.is_number()) continue;
+                    auto decimal=value.dump();
+                    if (decimal=="null") continue;
+                    static constexpr char digits[]="0123456789ABCDEF";
+                    std::string hex(width*2,'0');
+                    for (size_t n=0;n<width;n++) {
+                        hex[2*n]=digits[bytes[n]>>4];
+                        hex[2*n+1]=digits[bytes[n]&15];
+                    }
+                    out["fields"].push_back({{"name",reflect_safe_string(fi->name)},{"type",reflect_type_name(fi->type)},
+                        {"offset",fi->offset},{"decl",reflect_full_name(k)},{"val",decimal},{"hex",hex},
+                        {"kind",kind==value_kind::float32?"float":kind==value_kind::float64?"double":
+                            kind==value_kind::int32?"int":kind==value_kind::int64?"long":kind==value_kind::uint8?"byte":"other"}});
+                    continue;
+                }
+                out["fields"].push_back({{"name",reflect_safe_string(fi->name)},{"type",reflect_type_name(fi->type)},
+                    {"static",false},{"offset",fi->offset},{"decl",reflect_full_name(k)},{"val",snapshot_field(k,fi,object)}});
+            }
+            if (numeric) continue;
+            for (auto& p : owner.GetProperties(false)) {
+                if (--remaining < 0 || now_seconds() > deadline) { out["truncated"] = true; return; }
+                auto* pi = p._data;
+                if (!reflect_property_readable(pi)) continue;
+                auto hit = reflect_property_hit(k,pi);
+                if (hit.is_static) continue;
+                out["props"].push_back({{"name",hit.name},{"type",hit.type},{"static",false},{"g",bool(pi->get)},{"s",bool(pi->set)}});
+            }
+        }
+    }
+
+    static Il2CppObject* scene_invoke(MethodBase,void*,void**);
+    static nlohmann::json probe_scripts() {
+        Class script("UnityEngine","MonoBehaviour");
+        if (!script.IsValid() || !script.GetMonoType()) return {{"error","MonoBehaviour type missing"}};
+        void* args[] = {(void*)script.GetMonoType()};
+        auto* all = reinterpret_cast<Array<Il2CppObject*>*>(scene_invoke(find_objs_method(),nullptr,args));
+        std::vector<Il2CppObject*> objects;
+        if (!scene_copy_object_array(all,objects)) return {{"error","Cannot enumerate active scripts"}};
+        nlohmann::json result;
+        auto& addresses = result["addresses"] = nlohmann::json::array();
+        for (auto* object : objects) {
+            if (addresses.size() >= 8192) break;
+            char addr[32];
+            snprintf(addr,sizeof(addr),"%llX",(unsigned long long)(uintptr_t)object);
+            addresses.push_back(addr);
+        }
+        result["total"] = objects.size();
+        return result;
+    }
+
+    static void probe_filter(nlohmann::json& data,const ProbeQuery& q,const nlohmann::json& prior) {
+        auto& fields=data["fields"];
+        auto end=std::remove_if(fields.begin(),fields.end(),[&](const nlohmann::json& f){
+            auto it=prior.find(std::to_string(f.at("offset").get<int>()));
+            return !q.matches(f.at("kind"),f.at("val"),f.at("hex"),
+                it!=prior.end() && it->is_string()?it->get<std::string>():"");
+        });
+        fields.erase(end,fields.end());
+    }
+
+    static nlohmann::json probe_object_info(uintptr_t addr,const ProbeQuery& query,const nlohmann::json& prior) {
+        auto* object = reinterpret_cast<Il2CppObject*>(addr);
+        if (!unity_object_alive(object)) return {{"ok",false}};
+        auto* k = object->klass;
+        nlohmann::json data = {{"ok",true},{"cls",reflect_safe_string(k->name)},{"ns",reflect_safe_string(k->namespaze)}};
+        if (k->image && is_readable_bytes(k->image,sizeof(Il2CppImage))) data["asm"] = reflect_safe_string(k->image->name);
+        snapshot_members(data,object,true);
+        probe_filter(data,query,prior);
+        return data;
+    }
+
+    static int probe_snapshot(lua_State* L) {
+        if(!mt_on_main_thread()) return luaL_error(L,"probe requires the Unity main thread");
+        journal_scope scope("inspect","probe");
+        if(!scope.ok) { lua_pushnil(L); lua_pushliteral(L,"Inspection paused"); return 2; }
+        if(lua_gettop(L)==0) {
+            l_json_to_lua(L,probe_scripts(),0);
+            return 1;
+        }
+        ProbeQuery q;
+        if(!q.parse(luaL_checkstring(L,2),luaL_checkstring(L,3),luaL_checkstring(L,4))) {
+            lua_pushnil(L); lua_pushliteral(L,"Invalid scan query"); return 2;
+        }
+        if(lua_isnil(L,1)) { lua_pushboolean(L,1); return 1; }
+        auto* obj=(Il2CppObject*)(uintptr_t)strtoull(luaL_checkstring(L,1),nullptr,16);
+        if(!unity_object_alive(obj)) {lua_newtable(L); return 1;}
+        nlohmann::json data,prior=nlohmann::json::object();
+        snapshot_members(data,obj,true,q.type=="string");
+        if(lua_istable(L,5)) {
+            lua_pushnil(L);
+            while(lua_next(L,5)) {
+                if(lua_type(L,-2)==LUA_TSTRING && lua_isstring(L,-1))
+                    prior[lua_tostring(L,-2)]=lua_tostring(L,-1);
+                lua_pop(L,1);
+            }
+        }
+        probe_filter(data,q,prior);
+        l_json_to_lua(L,data["fields"],0);
+        if(!data["fields"].empty()) push_object(L,obj); else lua_pushnil(L);
+        lua_pushboolean(L,data["truncated"].get<bool>());
+        return 3;
+    }
+
+    static std::string class_detail_json(const std::string& a, const std::string& ns, const std::string& cn, bool values) {
         attach_thread();
         if (cn.empty()) return "{}";
         try {
-            Class cls = a.empty() ? Class(ns.c_str(), cn.c_str()) : Class(ns.c_str(), cn.c_str(), Image(a.c_str()));
-            if (!cls.IsValid()) {
-                for (auto& img : Image::GetImages()) {
-                    if (!img.IsValid()) continue;
-                    Class try_c(ns.c_str(), cn.c_str(), img);
-                    if (try_c.IsValid()) { cls = try_c; break; }
-                }
+            auto* r = find_class_cached(ns.empty() ? cn : ns + "." + cn, a);
+            if (!class_metadata_readable(r)) return R"({"error":"Class missing or ambiguous. Use list_classes and pass its namespace and assembly."})";
+            Class cls(r);
+            auto actual_ns = reflect_ns(r);
+            auto actual_assembly = reflect_class_asm(r);
+            std::map<std::string,nlohmann::json> backing;
+            std::unique_ptr<journal_scope> guard;
+            if (values) {
+                guard = std::make_unique<journal_scope>("inspect","static fields");
+                if (!guard->ok) values = false;
             }
-            if (!cls.IsValid()) return "{}";
-            auto* r = cls.GetClass();
-            if (!r || !is_valid_pointer(r)) return "{}";
 
             std::ostringstream j;
-            j << "{\"name\":\"" << js_esc(cn) << "\",\"ns\":\"" << js_esc(ns) << "\",\"asm\":\"" << js_esc(a) << "\",";
+            j << "{\"name\":\"" << js_esc(cn) << "\",\"ns\":\"" << js_esc(actual_ns) << "\",\"asm\":\"" << js_esc(actual_assembly) << "\",";
+            j << "\"type\":\"" << reflect_class_kind(r) << "\",\"static\":" << ((r->flags & 0x180) == 0x180 ? "true" : "false") << ",\"values\":" << (values ? "true" : "false") << ",";
             j << (r->parent && is_valid_pointer(r->parent) && is_valid_pointer(r->parent->name) ? "\"parent\":\"" + js_esc(r->parent->name) + "\"," : "\"parent\":null,");
 
             j << "\"fields\":[";
@@ -643,13 +844,15 @@ namespace BNM_APP_NAMESPACE {
             for (auto& f : cls.GetFields(false)) {
                 try {
                     auto* fi = f.GetInfo();
-                    if (!f.IsValid() || !fi || !is_valid_pointer(fi) || !fi->name || !is_valid_pointer(fi->name)) continue;
+                    if (!f.IsValid() || !field_metadata_readable(fi)) continue;
                     if (!first) j << ",";
                     first = false;
                     std::string fn = fi->name;
                     std::string ft = (fi->type && is_valid_pointer(fi->type)) ? type_name(fi->type) : "?";
                     bool is_s = fi->type && is_valid_pointer(fi->type) && (fi->type->attrs & 0x10);
-                    j << "{\"name\":\"" << js_esc(fn) << "\",\"type\":\"" << js_esc(ft) << "\",\"s\":" << (is_s ? "true" : "false") << ",\"off\":" << fi->offset << "}";
+                    auto val = values && is_s ? snapshot_field(r,fi,nullptr) : nlohmann::json(nullptr);
+                    if (is_s) backing[fn] = val;
+                    j << "{\"name\":\"" << js_esc(fn) << "\",\"type\":\"" << js_esc(ft) << "\",\"s\":" << (is_s ? "true" : "false") << ",\"off\":" << fi->offset << ",\"offset\":" << reflect_field_hit(r, fi).offset << ",\"size\":" << lua_type_storage_size(fi->type) << ",\"static\":" << (is_s ? "true" : "false") << ",\"val\":" << val.dump(-1,' ',false,nlohmann::json::error_handler_t::replace) << "}";
                 } catch(...) {}
             }
 
@@ -665,7 +868,7 @@ namespace BNM_APP_NAMESPACE {
                     if (mi->methodPointer) snprintf(ab, sizeof(ab), "%llX", (unsigned long long)(uintptr_t)mi->methodPointer);
                     std::string ret_t = (mi->return_type && is_valid_pointer(mi->return_type)) ? type_name(mi->return_type) : "?";
                     bool is_s = (mi->flags & 0x10) != 0;
-                    j << "{\"name\":\"" << js_esc(mi->name) << "\",\"ret\":\"" << js_esc(ret_t) << "\",\"s\":" << (is_s ? "true" : "false") << ",\"addr\":\"" << ab << "\",\"params\":[";
+                    j << "{\"name\":\"" << js_esc(mi->name) << "\",\"ret\":\"" << js_esc(ret_t) << "\",\"s\":" << (is_s ? "true" : "false") << ",\"static\":" << (is_s ? "true" : "false") << ",\"addr\":\"" << ab << "\",\"params\":[";
                     int pcount = (int)mi->parameters_count;
                     for (int i = 0; i < pcount; i++) {
                         if (i > 0) j << ",";
@@ -682,12 +885,16 @@ namespace BNM_APP_NAMESPACE {
             for (auto& p : cls.GetProperties(false)) {
                 try {
                     auto* pi = p._data;
-                    if (!p.IsValid() || !pi || !is_valid_pointer(pi) || !pi->name || !is_valid_pointer(pi->name)) continue;
+                    if (!p.IsValid() || !reflect_property_readable(pi)) continue;
                     if (!first) j << ",";
                     first = false;
                     std::string pn = pi->name;
                     std::string pt = (pi->get && is_valid_pointer(pi->get) && pi->get->return_type && is_valid_pointer(pi->get->return_type)) ? type_name(pi->get->return_type) : "?";
-                    j << "{\"name\":\"" << js_esc(pn) << "\",\"type\":\"" << js_esc(pt) << "\",\"g\":" << (pi->get ? "true" : "false") << ",\"s\":" << (pi->set ? "true" : "false") << "}";
+                    auto* accessor = pi->get ? pi->get : pi->set;
+                    bool shared = accessor && method_metadata_readable(accessor) && (accessor->flags & 0x10);
+                    auto it = backing.find("<"+pn+">k__BackingField");
+                    bool backed = shared && it != backing.end();
+                    j << "{\"name\":\"" << js_esc(pn) << "\",\"type\":\"" << js_esc(pt) << "\",\"g\":" << (pi->get ? "true" : "false") << ",\"s\":" << (pi->set ? "true" : "false") << ",\"static\":" << (shared ? "true" : "false") << ",\"val\":" << (backed ? it->second.dump(-1,' ',false,nlohmann::json::error_handler_t::replace) : "null") << ",\"backed\":" << (backed ? "true" : "false") << "}";
                 } catch(...) {}
             }
             j << "]}";
@@ -772,9 +979,10 @@ namespace BNM_APP_NAMESPACE {
             for (Class cur = c; cur.IsValid() && cur.GetClass(); cur = cur.GetParent()) {
                 Field<int> f = cur.GetField(n);
                 if (f.IsValid()) {
-                    f.SetInstance(o);
-                    out = f();
-                    return true;
+                    auto* field = f.GetInfo();
+                    if (!field_metadata_readable(field) || (field->type->attrs & 0x10) ||
+                        field->offset < (int)sizeof(Il2CppObject) || (size_t)field->offset + sizeof(out) > o->klass->instance_size) return false;
+                    return safe_copy_bytes((uint8_t*)o+field->offset,&out,sizeof(out));
                 }
             }
         }
@@ -787,9 +995,10 @@ namespace BNM_APP_NAMESPACE {
             for (Class cur = c; cur.IsValid() && cur.GetClass(); cur = cur.GetParent()) {
                 Field<Il2CppObject*> f = cur.GetField(n);
                 if (f.IsValid()) {
-                    f.SetInstance(o);
-                    out = f();
-                    return true;
+                    auto* field = f.GetInfo();
+                    if (!field_metadata_readable(field) || (field->type->attrs & 0x10) ||
+                        field->offset < (int)sizeof(Il2CppObject) || (size_t)field->offset + sizeof(out) > o->klass->instance_size) return false;
+                    return safe_copy_bytes((uint8_t*)o+field->offset,&out,sizeof(out));
                 }
             }
         }
@@ -834,10 +1043,11 @@ namespace BNM_APP_NAMESPACE {
                 ci.kind = "Dictionary";
                 int total = 0, freed = 0;
                 if (read_int_field(o, {"_count"}, total)) {
-                    read_int_field(o, {"_freeCount"}, freed);
+                    read_int_field(o, {"_freeCount","freeCount"}, freed);
                     ci.count = total - freed;
                 } else {
                     read_int_field(o, {"count"}, ci.count);
+                    if (read_int_field(o, {"freeCount"}, freed)) ci.count -= freed;
                 }
                 ci.listable = true;
                 return true;
@@ -910,11 +1120,14 @@ namespace BNM_APP_NAMESPACE {
         ref = nullptr;
         out = "?";
         if (!ec || !is_valid_pointer(ec) || !is_valid_pointer(ec->name)) return false;
-        if (!is_readable(p, 16)) { out = "<unreadable>"; return false; }
+        alignas(16) uint8_t bytes[16]{};
+        size_t width = lua_type_storage_size(l_class_type(ec));
+        if (!width || !safe_copy_bytes(p,bytes,std::min(width,sizeof(bytes)))) { out = "<unreadable>"; return false; }
+        p = bytes;
         bool is_value = bnm_class_is_value_type(ec) || ec->enumtype;
         std::string nm = ec->name;
         char b[160];
-        if (ec->enumtype) { out = std::to_string(*(int32_t*)p); return true; }
+        if (ec->enumtype) { out = snapshot_scalar(p,enum_underlying_kind(ec)).dump(); return out!="null"; }
         if (is_value) {
             if (nm == "Int32") out = std::to_string(*(int32_t*)p);
             else if (nm == "UInt32") out = std::to_string(*(uint32_t*)p);
@@ -974,7 +1187,7 @@ namespace BNM_APP_NAMESPACE {
         return (uint8_t*)((Array<uint8_t>*)arr)->m_Items;
     }
 
-    static std::string dictionary_items_json(Il2CppObject* o, int max_items, bool& truncated) {
+    static std::string dictionary_items_json(Il2CppObject* o, int count, int max_items, bool& truncated) {
         std::ostringstream j;
         bool first = true;
         int emitted = 0;
@@ -982,8 +1195,12 @@ namespace BNM_APP_NAMESPACE {
         if (read_ref_field(o, {"_entries", "entries"}, entries) && entries && is_valid_object(entries)) {
             Il2CppClass* ec = entries->klass->element_class;
             uint32_t stride = array_stride(entries, ec);
-            int len = array_length(entries);
-            int off_hash = -1, off_key = -1, off_val = -1;
+            int used = 0;
+            if (!read_int_field(o, {"_count","count"}, used)) { truncated = count > 0; return {}; }
+            int len = std::min(array_length(entries), used);
+            truncated = count > max_items;
+            int off_hash = -1, off_key = -1, off_val = -1, off_next = -1;
+            bool signed_hash = false;
             Il2CppClass* kc = nullptr;
             Il2CppClass* vc = nullptr;
             int min_off = 1 << 30;
@@ -999,17 +1216,23 @@ namespace BNM_APP_NAMESPACE {
                 if (!f.IsValid() || !fi || !is_valid_pointer(fi) || !is_valid_pointer(fi->name) || !fi->type || (fi->type->attrs & 0x10)) continue;
                 std::string fname = fi->name;
                 Class fc(fi->type);
-                if (fname == "hashCode") off_hash = (int)fi->offset - adj;
+                if (fname == "hashCode") { off_hash = (int)fi->offset - adj; signed_hash = fi->type->type == IL2CPP_TYPE_I4; }
+                else if (fname == "next") off_next = (int)fi->offset - adj;
                 else if (fname == "key") { off_key = (int)fi->offset - adj; kc = fc.GetClass(); }
                 else if (fname == "value") { off_val = (int)fi->offset - adj; vc = fc.GetClass(); }
             }
-            if (off_key >= 0 && off_val >= 0 && kc && vc && stride > 0) {
+            if (off_key >= 0 && off_val >= 0 && kc && vc && stride > 0 && (size_t)off_key < stride && (size_t)off_val < stride) {
                 uint8_t* base = array_data(entries);
                 for (int i = 0; i < len; i++) {
+                    if (emitted >= count) break;
                     if (emitted >= max_items) { truncated = true; break; }
                     uint8_t* e = base + (size_t)i * stride;
                     if (!is_readable(e, std::min<uint32_t>(stride, 64))) break;
-                    if (off_hash >= 0 && *(int32_t*)(e + off_hash) < 0) continue;
+                    int32_t marker = 0;
+                    int marker_offset = signed_hash ? off_hash : off_next;
+                    if (marker_offset < 0 || (size_t)marker_offset + sizeof(marker) > stride ||
+                        !safe_copy_bytes(e + marker_offset,&marker,sizeof(marker))) { truncated = true; break; }
+                    if (signed_hash ? marker < 0 : marker < -1) continue;
                     std::string kv;
                     Il2CppObject* kr = nullptr;
                     read_value_at(kc, e + off_key, kv, kr);
@@ -1019,6 +1242,7 @@ namespace BNM_APP_NAMESPACE {
                     emitted++;
                 }
             }
+            if (emitted < count) truncated = true;
             return j.str();
         }
         Il2CppObject* key_slots = nullptr;
@@ -1034,7 +1258,7 @@ namespace BNM_APP_NAMESPACE {
             uint32_t ks = array_stride(key_slots, kc), vs = array_stride(val_slots, vc);
             uint32_t ls = link_slots && is_valid_object(link_slots) ? array_stride(link_slots, link_slots->klass->element_class) : 0;
             int len = std::min(touched, std::min(array_length(key_slots), array_length(val_slots)));
-            for (int i = 0; i < len; i++) {
+            for (int i = 0; i < len && emitted < count; i++) {
                 if (emitted >= max_items) { truncated = true; break; }
                 if (ls >= 4) {
                     uint8_t* lp = array_data(link_slots) + (size_t)i * ls;
@@ -1065,7 +1289,7 @@ namespace BNM_APP_NAMESPACE {
           << ",\"elem\":\"" << js_esc(ci.elem_class ? class_full_name(ci.elem_class) : "") << "\",\"items\":[";
         try {
             if (ci.kind == "Dictionary") {
-                j << dictionary_items_json(o, max_items, truncated);
+                j << dictionary_items_json(o, ci.count, max_items, truncated);
             } else if (ci.items && ci.elem_class) {
                 int len = std::min(ci.count, array_length(ci.items));
                 uint32_t stride = array_stride(ci.items, ci.elem_class);
@@ -1083,10 +1307,10 @@ namespace BNM_APP_NAMESPACE {
         return j.str();
     }
 
-    static std::string object_info_json(uintptr_t addr) {
+    static std::string object_info_json(uintptr_t addr, bool fields) {
         attach_thread();
         Il2CppObject* o = (Il2CppObject*)addr;
-        if (!addr || !is_valid_object(o)) return "{\"ok\":false}";
+        if (!addr || !is_valid_object(o)) return R"({"ok":false,"error":"Object unavailable. Refresh instances."})";
         Il2CppClass* k = o->klass;
         std::string asm_name = (k->image && is_valid_pointer(k->image) && k->image->name && is_valid_pointer(k->image->name)) ? k->image->name : "";
         std::string ns = (k->namespaze && is_valid_pointer(k->namespaze)) ? k->namespaze : "";
@@ -1096,10 +1320,9 @@ namespace BNM_APP_NAMESPACE {
         char gb[32] = {};
         uintptr_t go = object_game_object(o);
         if (go) snprintf(gb, sizeof(gb), "%llX", (unsigned long long)go);
-        std::ostringstream j;
-        j << "{\"ok\":true,\"addr\":\"" << ab << "\",\"kind\":\"" << object_kind(o) << "\",\"go\":\"" << gb << "\",\"asm\":\"" << js_esc(asm_name)
-          << "\",\"ns\":\"" << js_esc(ns) << "\",\"cls\":\"" << js_esc(nm) << "\",\"summary\":\"" << js_esc(object_summary(o)) << "\"}";
-        return j.str();
+        nlohmann::json info = {{"ok",true},{"addr",ab},{"kind",object_kind(o)},{"go",gb},{"asm",asm_name},{"ns",ns},{"cls",nm},{"summary",object_summary(o)}};
+        if (fields) snapshot_members(info,o);
+        return info.dump(-1,' ',false,nlohmann::json::error_handler_t::replace);
     }
 
     struct invoke_result { bool ok; std::string val, err; };
@@ -1107,58 +1330,77 @@ namespace BNM_APP_NAMESPACE {
     static invoke_result invoke_method(const std::string& body) {
         attach_thread();
         invoke_result res = {false, "", ""};
-        std::string a = json_val(body, "asm"), ns = json_val(body, "ns"), cn = json_val(body, "cls"), mn = json_val(body, "method");
-        bool is_static = json_val(body, "static") == "true" || json_val(body, "static") == "1";
-        uintptr_t inst_addr = (uintptr_t)strtoull(json_val(body, "instance").c_str(), nullptr, 16);
-
-        if (!is_static && (!inst_addr || !is_valid_pointer((void*)inst_addr))) {
-            res.err = "Instance address is invalid or null for non-static method";
-            return res;
+        const auto request = nlohmann::json::parse(body,nullptr,false);
+        if (!request.is_object()) return {false,"","Expected a JSON object with class and method."};
+        auto a = ws_json_string(request,"asm"), ns = ws_json_string(request,"ns");
+        auto cn = ws_json_string(request,"cls"), mn = ws_json_string(request,"method");
+        bool is_static = request.contains("static") && (request["static"] == true || request["static"] == 1 ||
+            request["static"] == "true" || request["static"] == "1");
+        auto instance = ws_json_string(request,"instance");
+        uintptr_t inst_addr = strtoull(instance.c_str(),nullptr,16);
+        if (cn.empty() || mn.empty()) return {false,"","Supply cls and method from /api/class."};
+        auto* klass = find_class_cached(ns.empty() ? cn : ns+"."+cn,a);
+        if (!class_metadata_readable(klass)) return {false,"","Class unavailable. Check assembly and namespace."};
+        if (!is_static) {
+            auto* target = (Il2CppObject*)inst_addr;
+            if (!is_object_alive(target)) return {false,"","Instance unavailable. Refresh instances."};
+            bool valid = false;
+            for (auto* owner = target->klass; class_metadata_readable(owner); owner = owner->parent)
+                if (owner == klass) { valid = true; break; }
+            if (!valid) return {false,"","Instance does not belong to this class. Refresh instances."};
         }
-
-        std::vector<std::string> arg_t, arg_v;
-        auto ap = body.find("\"args\":[");
-        if (ap != std::string::npos) {
-            ap += 8;
-            auto ae = body.find("]", ap);
-            if (ae != std::string::npos) {
-                std::string ab = body.substr(ap, ae - ap);
-                size_t p = 0;
-                while (p < ab.size()) {
-                    auto ob = ab.find("{", p), cb = ab.find("}", ob);
-                    if (ob == std::string::npos || cb == std::string::npos) break;
-                    std::string e = "{" + ab.substr(ob + 1, cb - ob - 1) + "}";
-                    arg_t.push_back(json_val(e, "t"));
-                    arg_v.push_back(json_val(e, "v"));
-                    p = cb + 1;
-                }
+        std::vector<std::string> arg_t, arg_v, wanted;
+        if (request.contains("args")) {
+            if (!request["args"].is_array() || request["args"].size() > 64)
+                return {false,"","Pass an args array of at most 64 typed values."};
+            for (const auto& entry : request["args"]) {
+                if (!entry.is_object() || !entry.contains("v") || ws_json_string(entry,"t").empty())
+                    return {false,"","Each argument needs t (type) and v (value)."};
+                arg_t.push_back(ws_json_string(entry,"t"));
+                arg_v.push_back(entry["v"].is_string() ? ws_json_string(entry,"v") : entry["v"].dump());
+                wanted.push_back(sig_normalize(arg_t.back()));
             }
         }
-
-        if (cn.empty() || mn.empty()) { res.err = "Missing class or method name"; return res; }
-
-        Class cls = a.empty() ? Class(ns.c_str(), cn.c_str()) : Class(ns.c_str(), cn.c_str(), Image(a.c_str()));
-        if (!cls.IsValid()) {
-            for (auto& img : Image::GetImages()) {
-                if (!img.IsValid()) continue;
-                Class try_c(ns.c_str(), cn.c_str(), img);
-                if (try_c.IsValid()) { cls = try_c; break; }
+        MethodInfo* mi = nullptr;
+        for (auto* candidate : find_candidates(klass,mn.c_str(),(int)wanted.size())) {
+            if (candidate->is_generic || ((candidate->flags & 0x10) != 0) != is_static) continue;
+            bool matches = true;
+            for (size_t i = 0; i < wanted.size(); ++i) {
+                auto name = get_param_type_name(candidate,i);
+                if (sig_normalize(name) != wanted[i] || (arg_t[i].find('.') != std::string::npos && name != arg_t[i] &&
+                    type_full_name(get_param_type(candidate,i)) != arg_t[i])) { matches = false; break; }
+            }
+            if (matches) { mi = candidate; break; }
+        }
+        if (!mi || !mi->methodPointer)
+            return {false,"","No compiled non-generic overload. Check static, argument types and parameter count in /api/class."};
+        for (size_t i = 0; i < arg_t.size(); ++i) {
+            auto* type = get_param_type(mi,i);
+            if (!type_metadata_readable(type) || type->byref || type->type == IL2CPP_TYPE_BYREF)
+                return {false,"","Unsupported by-reference argument. Use a typed Lua method handle."};
+            auto kind = kind_from_type(type);
+            if (kind == value_kind::enumeration) kind = enum_underlying_kind(type);
+            switch (kind) {
+                case value_kind::int8: arg_t[i]="System.SByte"; break;
+                case value_kind::uint8: arg_t[i]="System.Byte"; break;
+                case value_kind::int16: arg_t[i]="System.Int16"; break;
+                case value_kind::uint16: arg_t[i]="System.UInt16"; break;
+                case value_kind::int32: arg_t[i]="System.Int32"; break;
+                case value_kind::uint32: arg_t[i]="System.UInt32"; break;
+                case value_kind::int64: arg_t[i]="System.Int64"; break;
+                case value_kind::uint64: arg_t[i]="System.UInt64"; break;
+                case value_kind::boolean: arg_t[i]="System.Boolean"; break;
+                case value_kind::float32: arg_t[i]="System.Single"; break;
+                case value_kind::float64: arg_t[i]="System.Double"; break;
+                case value_kind::string: arg_t[i]="System.String"; break;
+                case value_kind::object: arg_t[i]="reference"; break;
+                default:
+                    arg_t[i]=get_param_type_name(mi,i);
+                    if (kind!=value_kind::vec2 && kind!=value_kind::vec3 && kind!=value_kind::vec4 && kind!=value_kind::color &&
+                        arg_t[i]!="UnityEngine.Vector2Int" && arg_t[i]!="UnityEngine.Vector3Int")
+                        return {false,"","Unsupported value type. Use new_struct and a Lua method handle."};
             }
         }
-        if (!cls.IsValid()) { res.err = "Target class not found"; return res; }
-
-        MethodBase mb = cls.GetMethod(mn.c_str(), (int)arg_t.size());
-        if (!mb.IsValid()) mb = cls.GetMethod(mn.c_str());
-        if (!mb.IsValid()) {
-            for (Class cur = cls.GetParent(); cur.IsValid() && cur.GetClass() && !mb.IsValid(); cur = cur.GetParent()) {
-                mb = cur.GetMethod(mn.c_str(), (int)arg_t.size());
-                if (!mb.IsValid()) mb = cur.GetMethod(mn.c_str());
-            }
-        }
-        if (!mb.IsValid()) { res.err = "Method not found in class hierarchy"; return res; }
-        auto* mi = mb.GetInfo();
-        if (!mi || !mi->methodPointer) { res.err = "No compiled pointer for method"; return res; }
-
         std::vector<void*> runtime_args;
         std::vector<int32_t> vi;
         std::vector<uint32_t> vui;
@@ -1178,6 +1420,23 @@ namespace BNM_APP_NAMESPACE {
         std::vector<vector2_int> vv2i;
         std::vector<void*> vptrs;
 
+        vi.reserve(arg_t.size());
+        vui.reserve(arg_t.size());
+        vi64.reserve(arg_t.size());
+        vui64.reserve(arg_t.size());
+        vf.reserve(arg_t.size());
+        vd.reserve(arg_t.size());
+        vb.reserve(arg_t.size());
+        vs8.reserve(arg_t.size());
+        vs16.reserve(arg_t.size());
+        vus16.reserve(arg_t.size());
+        vv3.reserve(arg_t.size());
+        vv2.reserve(arg_t.size());
+        vc.reserve(arg_t.size());
+        vv4.reserve(arg_t.size());
+        vv3i.reserve(arg_t.size());
+        vv2i.reserve(arg_t.size());
+        vptrs.reserve(arg_t.size());
         for (size_t i = 0; i < arg_t.size(); i++) {
             auto& t = arg_t[i]; auto& v = arg_v[i];
             if (t=="System.Int32"||t=="Int32"||t=="int") {
@@ -1218,6 +1477,17 @@ namespace BNM_APP_NAMESPACE {
                 runtime_args.push_back(CreateMonoString(v));
             } else {
                 uintptr_t ptr = (uintptr_t)strtoull(v.empty()?"0":v.c_str(), nullptr, 16);
+                if (t!="reference") return {false,"","Unsupported argument layout. Check the signature."};
+                if (ptr) {
+                    auto* obj = (Il2CppObject*)ptr;
+                    if (!is_object_alive(obj)) return {false,"","Invalid object argument. Refresh instances."};
+                    Class param(get_param_type(mi,i));
+                    bool fits = false;
+                    for (auto* owner = obj->klass; class_metadata_readable(owner); owner=owner->parent)
+                        if (param.IsValid() && param.GetClass()==owner) { fits=true; break; }
+                    if (!fits) return {false,"","Object type mismatch. Pass an instance of the declared class."};
+                } else if (!v.empty() && v!="0" && v!="0x0" && v!="null")
+                    return {false,"","Expected a live hex address or null."};
                 vptrs.push_back((void*)ptr);
                 runtime_args.push_back(vptrs.back());
             }
@@ -1250,6 +1520,11 @@ namespace BNM_APP_NAMESPACE {
             return res;
         }
 
+        if (ret && kind_from_type(mi->return_type) == value_kind::enumeration) {
+            auto value = snapshot_scalar((uint8_t*)ret + sizeof(Il2CppObject),enum_underlying_kind(mi->return_type));
+            if (!value.is_number_integer()) return {false,"","Enum layout unavailable. Inspect the value__ field."};
+            return {true,value.dump(),""};
+        }
         if (rtn=="System.Void"||rtn=="Void"||rtn=="void"||rtn=="?") {
             out << "void";
         } else if (rtn=="System.Single"||rtn=="Single"||rtn=="float") {
@@ -1303,14 +1578,14 @@ namespace BNM_APP_NAMESPACE {
         attach_thread();
         if (cn.empty()) return "{\"instances\":[]}";
         std::string full = ns.empty() ? cn : ns + "." + cn;
-        std::string a_no_ext = a;
+        std::string a_no_ext = assembly_file_name(a);
         auto dp = a_no_ext.find(".dll");
         if (dp != std::string::npos) a_no_ext = a_no_ext.substr(0, dp);
 
         Il2CppObject* st = sys_type_of(full + ", " + a_no_ext);
-        if (!st) st = sys_type_of(full);
+        if (!st && a.empty()) st = sys_type_of(full);
         if (!st) {
-            Class c = a.empty() ? Class(ns.c_str(), cn.c_str()) : Class(ns.c_str(), cn.c_str(), Image(a.c_str()));
+            Class c(find_class_cached(full,a));
             if (c.IsValid()) st = (Il2CppObject*)c.GetMonoType();
         }
         if (!st) return "{\"instances\":[],\"error\":\"Class not found / System.Type missing\"}";
@@ -2211,6 +2486,73 @@ namespace BNM_APP_NAMESPACE {
         return true;
     }
 
+    static bool component_signature(MethodInfo* method, bool internal) {
+        if (!method || !is_readable_bytes(method, sizeof(MethodInfo)) || !method->invoker_method ||
+            method->is_generic || (method->flags & 0x10) || method->parameters_count != (internal ? 6 : 1) ||
+            !safe_cstring_equals(method->name, internal ? "GetComponentsInternal" : "GetComponents") ||
+            !method->parameters || !is_readable_bytes(method->parameters, sizeof(*method->parameters)*method->parameters_count)) return false;
+        auto* first = get_param_type(method, 0);
+        if (!type_metadata_readable(first) || first->byref) return false;
+        auto name = type_full_name(first);
+        if (name != "System.Type" && get_param_type_name(method,0) != "System.Type") return false;
+        if (!internal) return true;
+        for (int i = 1; i <= 4; ++i) {
+            auto* t = get_param_type(method, i);
+            if (!type_metadata_readable(t) || t->byref || t->type != IL2CPP_TYPE_BOOLEAN) return false;
+        }
+        auto* last = get_param_type(method,5);
+        return type_metadata_readable(last) && !last->byref &&
+            (last->type == IL2CPP_TYPE_OBJECT || type_full_name(last) == "System.Object");
+    }
+
+    static Il2CppObject* component_system_type() {
+        Class component("UnityEngine","Component");
+        auto* type = component.IsValid() ? reinterpret_cast<Il2CppObject*>(component.GetMonoType()) : nullptr;
+        if (!type) type = sys_type_of("UnityEngine.Component, UnityEngine.CoreModule");
+        if (!type) type = sys_type_of("UnityEngine.Component, UnityEngine");
+        return type ? type : sys_type_of("UnityEngine.Component");
+    }
+
+    static Il2CppObject* local_components(Il2CppObject* go, Il2CppObject* type, size_t& count, const char*& reason) {
+        count = 0;
+        reason = "missing Component type";
+        if (!type) return nullptr;
+        reason = "invalid GameObject";
+        if (!unity_object_alive(go)) return nullptr;
+        static const auto methods = [] {
+            struct choices { MethodInfo* direct = nullptr; MethodInfo* internal = nullptr; } result;
+            Class owner("UnityEngine","GameObject");
+            if (owner.IsValid()) for (auto& m : owner.GetMethods(false)) {
+                auto* info = m.GetInfo();
+                if (component_signature(info,false)) result.direct = info;
+                if (component_signature(info,true)) result.internal = info;
+            }
+            return result;
+        }();
+        reason = "no matching GetComponents overload";
+        for (auto* method : {methods.direct, methods.internal}) {
+            if (!method) continue;
+            bool typed = true, recursive = false, inactive = true, reverse = false;
+            void* args[] = {type,&typed,&recursive,&inactive,&reverse,nullptr};
+            Il2CppException* exception = nullptr;
+            auto invoke = BNM::Internal::il2cppMethods.il2cpp_runtime_invoke;
+            if (!invoke) { reason = "runtime invoke unavailable"; return nullptr; }
+            auto* array = static_cast<Il2CppObject*>(invoke(method,go,args,&exception));
+            if (exception) { reason = "GetComponents threw a managed exception"; continue; }
+            if (!array) { reason = "GetComponents returned null"; continue; }
+            Il2CppObject header{};
+            il2cpp_array_size_t length = 0;
+            if (!safe_copy_bytes(array,&header,sizeof(header)) || !class_metadata_readable(header.klass) ||
+                header.klass->rank != 1 || header.klass->element_size != sizeof(void*) ||
+                !safe_copy_bytes(reinterpret_cast<uint8_t*>(array)+offsetof(Il2CppArray,max_length),&length,sizeof(length)) ||
+                !length || length > 65535) { reason = "invalid Component array"; continue; }
+            count = length;
+            reason = "";
+            return array;
+        }
+        return nullptr;
+    }
+
     static std::string go_info_json(uintptr_t addr) {
         attach_thread();
         if (!addr || !is_valid_pointer((void*)addr)) return "{\"stale\":true}";
@@ -2250,44 +2592,18 @@ namespace BNM_APP_NAMESPACE {
                 }
             }
         } catch(...) {}
+        const char* component_error = "Component inspection interrupted";
         j << "},\"scripts\":[";
 
         try {
             Class component_cls("UnityEngine", "Component");
-            auto* component_mono_type = component_cls.IsValid() ? component_cls.GetMonoType() : nullptr;
-            Il2CppObject* component_type = reinterpret_cast<Il2CppObject*>(component_mono_type);
-            if (!component_type) component_type = sys_type_of("UnityEngine.Component, UnityEngine.CoreModule");
-            if (!component_type) component_type = sys_type_of("UnityEngine.Component");
-
+            auto* component_type = component_system_type();
             std::vector<Il2CppObject*> components;
-            Array<Il2CppObject*>* component_array = nullptr;
             lua_scene_gc_handle_guard component_array_root;
-            MethodBase public_get_components;
-            for (auto& candidate : go_cls.GetMethods(true)) {
-                auto* info = candidate.GetInfo();
-                if (!info || !is_valid_pointer(info) || !is_readable(info, sizeof(MethodInfo)) || !info->name || !is_valid_pointer(info->name) ||
-                    strcmp(info->name, "GetComponents") != 0 || info->parameters_count != 1 ||
-                    info->is_generic || !method_has_pointer(candidate)) continue;
-                std::string parameter_type = get_param_type_name(info, 0);
-                if (parameter_type == "System.Type" || parameter_type == "Type" ||
-                    parameter_type.find("System.Type") != std::string::npos) {
-                    public_get_components = candidate;
-                    LOGD("[Inspector] Exact GetComponents(Type) found metadata=%p pointer=%p parameter=%s",
-                         info, (void*)info->methodPointer, parameter_type.c_str());
-                    break;
-                }
-            }
-
-            if (public_get_components.IsValid() && component_type) {
-                try {
-                    component_array = Method<Array<Il2CppObject*>*>(public_get_components)[go](component_type);
-                } catch(...) {
-                    LOGE("[Inspector] GetComponents(Type) invocation threw for GameObject=%p", go);
-                }
-            } else {
-                LOGD("[Inspector] Exact GetComponents(Type) unavailable; trying verified internal overload");
-            }
-
+            size_t component_count = 0;
+            const char* reason = nullptr;
+            auto* component_array = reinterpret_cast<Array<Il2CppObject*>*>(local_components(go,component_type,component_count,reason));
+            if (!component_array) LOGW("[Inspector] %s", reason);
             if (component_array && is_valid_pointer(component_array)) {
                 component_array_root.handle = new_handle(reinterpret_cast<Il2CppObject*>(component_array));
                 if (!component_array_root.handle) {
@@ -2477,12 +2793,13 @@ namespace BNM_APP_NAMESPACE {
                     ++serialized_component_count;
                 }
             }
+            component_error = !components.empty() ? "" : (*reason ? reason : "No readable components");
             LOGD("[Inspector] Serialization summary GameObject=%p candidates=%zu serialized=%zu transforms=%zu invalid=%zu",
                  go, components.size(), serialized_component_count, skipped_transform_count, invalid_component_count);
         } catch(...) {
             LOGE("[Inspector] Unexpected failure while building component list for GameObject=%p", go);
         }
-        j << "]}";
+        j << "],\"component_error\":\"" << js_esc(component_error) << "\"}";
         std::string result = j.str();
         result = sanitize_json_numbers(result);
         LOGD("[Inspector] JSON ready GameObject=%p bytes=%zu", go, result.size());
@@ -2528,6 +2845,7 @@ namespace BNM_APP_NAMESPACE {
 
 #define BNM_APP_NAMESPACE_OPEN
 #include "explorer/main_thread.hpp"
+#include "explorer/scene_branch.hpp"
 #include "explorer/scene_dump.hpp"
 #include "explorer/dummy_dll.hpp"
 #include "explorer/calls.hpp"
@@ -2565,10 +2883,9 @@ namespace BNM_APP_NAMESPACE {
         httplib::Server svr;
 
         svr.Get("/",[](const httplib::Request&, httplib::Response& res) {
-            attach_thread();
-            int n = 0;
-            for (auto& img : Image::GetImages()) if (img.IsValid()) n++;
-            res.set_content(get_explorer_html(n), "text/html");
+            LOGI("Web: serving passive UI");
+            res.set_header("Cache-Control", "no-store");
+            res.set_content(get_explorer_html(0), "text/html");
         });
 
         svr.Get("/llms.txt",[](const httplib::Request&, httplib::Response& res) {
@@ -2767,12 +3084,99 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(classes_json(req.get_param_value("a")), "application/json");
         });
 
-        svr.Get("/api/allclasses",[](const httplib::Request&, httplib::Response& res) {
-            res.set_content(all_classes_json(), "application/json");
+        svr.Get("/api/allclasses",[](const httplib::Request& req, httplib::Response& res) {
+            if (req.params.empty()) {
+                res.set_content(all_classes_json(),"application/json");
+                return;
+            }
+            reflect_query query;
+            query.full_class_name = true;
+            query.text = req.get_param_value("q");
+            query.path = req.get_param_value("path");
+            query.assembly = assembly_file_name(req.get_param_value("a"));
+            query.kinds = reflect_class;
+            query.limit = 200;
+            query.scan_limit = 4096;
+            for (auto key : {"cursor","limit"}) {
+                if (!req.has_param(key)) continue;
+                auto text = req.get_param_value(key);
+                errno = 0;
+                char* end = nullptr;
+                auto n = strtoull(text.c_str(),&end,10);
+                if (text.empty() || errno || text.find_first_not_of("0123456789") != std::string::npos ||
+                    (std::string(key) == "limit" && (!n || n > 500))) {
+                    ws_reply_error(res,"Use a decimal cursor and limit from 1 to 500."); return;
+                }
+                if (std::string(key) == "cursor") query.cursor = n;
+                else query.limit = n;
+            }
+            auto result = reflect_search(query);
+            nlohmann::json items = nlohmann::json::array();
+            for (const auto& hit : result.hits)
+                items.push_back({{"name",hit.name},{"ns",hit.ns},{"a",hit.asm_name},{"t",hit.type}});
+            ws_reply(res,{{"items",items},{"scanned",result.scanned},{"indexed",result.indexed},{"indexing",result.indexing},
+                {"next_cursor",result.has_more ? nlohmann::json(std::to_string(result.next_cursor)) : nlohmann::json(nullptr)}});
         });
 
         svr.Get("/api/class",[](const httplib::Request& req, httplib::Response& res) {
-            res.set_content(class_detail_json(req.get_param_value("a"), req.get_param_value("ns"), req.get_param_value("n")), "application/json");
+            auto body = class_detail_json(req.get_param_value("a"), req.get_param_value("ns"), req.get_param_value("n"), req.get_param_value("values") != "0");
+            if (body == "{}") body = R"({"error":"Class metadata unavailable. Check list_classes."})";
+            if (body.starts_with(R"({"error")")) res.status = 404;
+            res.set_content(body, "application/json");
+        });
+
+        svr.Post("/api/scanner/batch",[](const httplib::Request& req,httplib::Response& res) {
+            using Json=nlohmann::json;
+            if(req.body.size()>1024*1024){ws_reply_error(res,"Scan batch too large");return;}
+            auto payload=Json::parse(req.body,nullptr,false);
+            if(!payload.is_array() || payload.empty() || payload.size()>128){
+                ws_reply_error(res,"Expected 1 to 128 scripts");return;
+            }
+            ProbeQuery query;
+            if(!query.parse(req.get_param_value("mode"),req.get_param_value("q"))){
+                ws_reply_error(res,"Enter a finite number or 1–8 hex bytes with ?? wildcards");return;
+            }
+            struct Batch {
+                std::vector<std::pair<uintptr_t,Json>> inputs;
+                Json rows=Json::array();
+            };
+            auto batch=std::make_shared<Batch>();
+            for(auto& row:payload){
+                if(!row.is_array() || row.size()!=2 || !row[0].is_string() || !row[1].is_object() || row[1].size()>128){
+                    ws_reply_error(res,"Invalid scanner input");return;
+                }
+                auto id=row[0].get<std::string>();
+                if(id.empty() || id.size()>sizeof(uintptr_t)*2 || id.find_first_not_of("0123456789abcdefABCDEF")!=std::string::npos){
+                    ws_reply_error(res,"Invalid script address");return;
+                }
+                batch->inputs.emplace_back(strtoull(id.c_str(),nullptr,16),std::move(row[1]));
+            }
+            journal_scope scope("inspect","scan batch");
+            if(!scope.ok){ws_reply_error(res,"Inspection paused. Check recovery.");return;}
+            while(batch->rows.size()<batch->inputs.size()){
+                if(req.is_connection_closed()) return;
+                std::string out;
+                if(!mt_call_string([batch,query](){
+                    const auto end=now_seconds()+0.004;
+                    do {
+                        const auto& input=batch->inputs[batch->rows.size()];
+                        batch->rows.push_back(probe_object_info(input.first,query,input.second));
+                    } while(batch->rows.size()<batch->inputs.size() && now_seconds()<end);
+                    return std::string();
+                },out,10000)){ws_reply_error(res,"Scan interrupted. Resume the game.",503);return;}
+            }
+            res.set_content(batch->rows.dump(-1,' ',false,Json::error_handler_t::replace),"application/json");
+        });
+
+        svr.Get("/api/scanner/scripts",[](const httplib::Request&, httplib::Response& res) {
+            if (!mt_on_main_thread() && !mt_install()) { ws_reply_error(res,"Main thread unavailable. Resume the game.",503); return; }
+            std::string out;
+            if (!mt_call_string([]() -> std::string {
+                journal_scope scope("inspect","scan scripts");
+                if (!scope.ok) return R"({"error":"Inspection paused. Check recovery."})";
+                return probe_scripts().dump();
+            },out,10000)) { ws_reply_error(res,"Scan timed out. Resume the game.",503); return; }
+            res.set_content(out,"application/json");
         });
 
         svr.Get("/api/instances",[](const httplib::Request& req, httplib::Response& res) {
@@ -2802,7 +3206,15 @@ namespace BNM_APP_NAMESPACE {
 
         svr.Get("/api/collection",[](const httplib::Request& req, httplib::Response& res) {
             std::string s = req.get_param_value("addr");
-            res.set_content(s.empty() ? "{\"ok\":false}" : collection_json((uintptr_t)strtoull(s.c_str(), nullptr, 16)), "application/json");
+            uintptr_t addr = strtoull(s.c_str(),nullptr,16);
+            if (!addr) { ws_reply_error(res,"Supply the collection address from a field."); return; }
+            std::string out;
+            if (!mt_call_string([addr]() {
+                journal_scope scope("inspect","collection");
+                if (!scope.ok) return std::string(R"({"ok":false,"error":"Inspection paused. Check recovery."})");
+                return collection_json(addr);
+            },out,5000)) { ws_reply_error(res,"Collection timed out. Resume the game and retry.",503); return; }
+            res.set_content(out,"application/json");
         });
 
         svr.Get("/api/object/info",[](const httplib::Request& req, httplib::Response& res) {
@@ -2815,7 +3227,24 @@ namespace BNM_APP_NAMESPACE {
             }
             uintptr_t addr = (uintptr_t)strtoull(s.c_str(), nullptr, 16);
             std::string out;
-            if (!mt_call_string([addr]() { return object_info_json(addr); }, out, 10000)) out = "{\"ok\":false,\"error\":\"timeout\"}";
+            bool fields = req.get_param_value("fields") == "1" || req.get_param_value("fields") == "true";
+            bool numeric = req.get_param_value("numeric") == "1";
+            ProbeQuery query;
+            auto mode=req.get_param_value("mode");
+            if(numeric && !query.parse(mode.empty()?"any":mode,req.get_param_value("q"))) {
+                ws_reply_error(res,"Enter a finite number or 1–8 hex bytes with ?? wildcards"); return;
+            }
+            auto old=req.get_param_value("old");
+            auto prior=old.empty()?nlohmann::json::object():nlohmann::json::parse(old,nullptr,false);
+            if(!prior.is_object()){ws_reply_error(res,"Invalid previous scan");return;}
+            if (!mt_call_string([addr,fields,numeric,query,prior]() {
+                journal_scope scope("inspect","object info");
+                if (!scope.ok) return std::string(R"({"ok":false,"error":"Inspection paused. Check recovery."})");
+                if (numeric) {
+                    return probe_object_info(addr,query,prior).dump(-1,' ',false,nlohmann::json::error_handler_t::replace);
+                }
+                return object_info_json(addr,fields);
+            }, out, 10000)) out = "{\"ok\":false,\"error\":\"timeout\"}";
             res.set_content(out, "application/json");
         });
 
@@ -2855,26 +3284,23 @@ namespace BNM_APP_NAMESPACE {
             }
             uintptr_t ga = (uintptr_t)strtoull(s.c_str(), nullptr, 16);
             std::string out;
-            if (!mt_call_string([ga]() { return go_info_json(ga); }, out, 10000)) out = "{\"error\":\"timeout\"}";
+            if (!mt_call_string([ga]() {
+                journal_scope operation("inspect");
+                return operation.ok ? go_info_json(ga) : std::string(R"({"error":"Inspection paused. Check recovery."})");
+            }, out, 10000)) out = "{\"error\":\"timeout\"}";
             res.set_content(out, "application/json");
         });
 
         svr.Get("/api/controller/inspect",[](const httplib::Request& req, httplib::Response& res) {
+            journal_scope operation("inspect");
+            if (!operation.ok) { res.status = 409; res.set_content(R"({"error":"Paused. Check recovery and workspace storage."})", "application/json"); return; }
             attach_thread();
             uintptr_t addr = (uintptr_t)strtoull(req.get_param_value("addr").c_str(), nullptr, 16);
             std::string a = req.get_param_value("asm"), ns = req.get_param_value("ns"), cn = req.get_param_value("cls");
 
             if (cn.empty()) { res.set_content("{}", "application/json"); return; }
-            Class start_cls = a.empty() ? Class(ns.c_str(), cn.c_str()) : Class(ns.c_str(), cn.c_str(), Image(a.c_str()));
-            if (!start_cls.IsValid()) {
-                for (auto& img : Image::GetImages()) {
-                    if (!img.IsValid()) continue;
-                    Class try_c(ns.c_str(), cn.c_str(), img);
-                    if (try_c.IsValid()) { start_cls = try_c; break; }
-                }
-            }
-            if (!start_cls.IsValid()) { res.set_content("{}", "application/json"); return; }
-
+            Class start_cls(find_class_cached(ns.empty() ? cn : ns+"."+cn,a));
+            if (!start_cls.IsValid()) { ws_reply_error(res,"Class missing. Check assembly and namespace.",404); return; }
             std::ostringstream j;
             const Il2CppClass* start_info = start_cls.GetClass();
             std::string full_asm = (start_info->image && is_valid_pointer(start_info->image) && is_valid_pointer(start_info->image->name)) ? start_info->image->name : "";
@@ -3126,7 +3552,7 @@ namespace BNM_APP_NAMESPACE {
             Il2CppObject* obj = is_static_field ? nullptr : resolve_component_by_addr(addr);
             if (obj || is_static_field) {
                 try {
-                    for (Class cur(ns.c_str(),cn.c_str(),Image(a.c_str())); cur.IsValid(); cur = cur.GetParent()) {
+                    for (Class cur(ns.c_str(),cn.c_str(),Image(assembly_file_name(a))); cur.IsValid(); cur = cur.GetParent()) {
                         if (is_prop) {
                             auto p = cur.GetProperty(name.c_str());
                             if (p.IsValid() && p._data && p._data->set) { MethodBase s(p._data->set); write_field(ft,cur,obj,name,&s,val,is_static_field); break; }
@@ -3254,10 +3680,19 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Post("/api/invoke",[](const httplib::Request& req, httplib::Response& res) {
-            auto r = invoke_method(req.body);
-            std::ostringstream j;
-            j << "{\"ok\":" << (r.ok?"true":"false") << ",\"value\":\"" << js_esc(r.val) << "\",\"error\":\"" << js_esc(r.err) << "\"}";
-            res.set_content(j.str(), "application/json");
+            std::string out;
+            bool completed = mt_call_string([body=req.body]() -> std::string {
+                journal_scope scope("inspect","method invocation");
+                if (!scope.ok) return R"({"ok":false,"error":"Inspection paused. Check recovery."})";
+                try {
+                    auto result = invoke_method(body);
+                    return nlohmann::json{{"ok",result.ok},{"value",result.val},{"error",result.err}}.dump(-1,' ',false,nlohmann::json::error_handler_t::replace);
+                } catch (...) {
+                    return R"({"ok":false,"error":"Invocation failed. Check argument types, ranges and receiver."})";
+                }
+            },out,10000);
+            if (!completed) { ws_reply_error(res,"Main thread unavailable or timed out. Check state before retrying. "+out,503); return; }
+            res.set_content(out,"application/json");
         });
 
         svr.Post("/api/loop/add",[](const httplib::Request& req, httplib::Response& res) {
@@ -3586,6 +4021,8 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Get("/api/dump",[](const httplib::Request& req, httplib::Response& res) {
+            journal_scope operation("assembly");
+            if (!operation.ok) { res.status = 409; res.set_content(R"({"error":"Paused. Check recovery and workspace storage."})", "application/json"); return; }
             il2cpp_thread_scope thread_scope;
             std::set<std::string> include_names = dummy_parse_name_set(req.get_param_value("include"));
             std::set<std::string> exclude_names = dummy_parse_name_set(req.get_param_value("exclude"));
@@ -3693,6 +4130,8 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Get("/api/dump/dummy.zip",[](const httplib::Request& req, httplib::Response& res) {
+            journal_scope operation("assembly");
+            if (!operation.ok) { res.status = 409; res.set_content(R"({"error":"Paused. Check recovery and workspace storage."})", "application/json"); return; }
             il2cpp_thread_scope thread_scope;
             std::set<std::string> include_names = dummy_parse_name_set(req.get_param_value("include"));
             std::set<std::string> exclude_names = dummy_parse_name_set(req.get_param_value("exclude"));
@@ -3952,6 +4391,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(j.str(), "application/json");
         });
 
+        register_branch_routes(svr);
         register_dump_routes(svr);
         register_calls_routes(svr);
         register_freeze_routes(svr);

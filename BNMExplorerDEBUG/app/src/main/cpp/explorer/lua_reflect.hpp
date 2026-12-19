@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                  ./lua_reflect.hpp
+          List classes and members from Lua
+*/
+
 #pragma once
 #include "reflect.hpp"
 #include "lua_objects.hpp"
@@ -29,6 +39,14 @@ namespace BNM_APP_NAMESPACE {
             lua_setfield(L, -2, "getter");
             lua_pushboolean(L, hit.has_setter ? 1 : 0);
             lua_setfield(L, -2, "setter");
+        }
+        if (hit.kind == "field") {
+            lua_pushinteger(L, hit.offset);
+            lua_setfield(L, -2, "offset");
+            lua_pushinteger(L, hit.boxed_offset);
+            lua_setfield(L, -2, "boxed_offset");
+            lua_pushinteger(L, hit.size);
+            lua_setfield(L, -2, "size");
         }
         lua_pushnumber(L, (double)hit.address);
         lua_setfield(L, -2, "address");

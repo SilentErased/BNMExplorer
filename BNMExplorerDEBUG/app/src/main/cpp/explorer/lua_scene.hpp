@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                   ./lua_scene.hpp
+         Find Unity objects and loaded assets
+*/
+
 #pragma once
 #include <algorithm>
 #include <chrono>
@@ -183,7 +193,7 @@ static int l_find_class(lua_State* L) {
 }
 
 static int l_wrap(lua_State* L) {
-    uintptr_t addr = (uintptr_t)luaL_checknumber(L, 1);
+    uintptr_t addr = lua_check_address(L, 1);
     if (!address_plausible(addr)) {
         lua_pushnil(L);
         return 1;
@@ -251,6 +261,24 @@ static int l_scene_find_objects_of_type(lua_State* L) {
     Il2CppClass* k = class_from_arg(L, 1);
     if (!k) return luaL_error(L, "type not found");
     return push_objects_of_class(L, k);
+}
+
+static int l_scene_find_assets(lua_State* L) {
+    if (!mt_on_main_thread()) return luaL_error(L, "run Resources.FindObjectsOfTypeAll on the Unity main thread");
+    auto* type = class_from_arg(L, 1);
+    auto* resources = find_class_cached("UnityEngine.Resources", "");
+    if (!type || !resources) return luaL_error(L, "class unavailable, use a qualified type name");
+    for (auto* method : find_candidates(resources, "FindObjectsOfTypeAll", 1)) {
+        if (method->is_generic || type_full_name(bnm_method_parameter_type(method, 0)) != "System.Type") continue;
+        void* args[] = {(void*)Class(type).GetMonoType()};
+        if (!args[0]) return luaL_error(L, "managed type unavailable");
+        char error[256]{};
+        auto* result = (Il2CppObject*)invoke_raw(method, nullptr, args, error, sizeof(error));
+        if (!result || error[0]) return luaL_error(L, "FindObjectsOfTypeAll failed: %s", error);
+        push_object(L, result);
+        return 1;
+    }
+    return luaL_error(L, "Resources.FindObjectsOfTypeAll(System.Type) unavailable");
 }
 
 static int l_scene_find_object(lua_State* L) {

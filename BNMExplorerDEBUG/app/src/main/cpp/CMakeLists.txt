@@ -1,3 +1,11 @@
+# █▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+# █▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+# ▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+#                            ▀
+#
+#                    ./CMakeLists.txt
+#      Build the Android library and Unity variants
+
 cmake_minimum_required(VERSION 3.12...3.26)
 
 project("BNMExplorer")
@@ -100,6 +108,7 @@ set_source_files_properties(${LUA_SOURCES} PROPERTIES COMPILE_FLAGS "-fexception
 add_library(${CMAKE_PROJECT_NAME} SHARED
         unity_dispatch.cpp
         explorer/explorer_html.cpp
+        explorer/lua_docs.cpp
         explorer/lua_audio.cpp
         explorer/signal_capture.cpp
         Include/autodetect/unity_version.cpp

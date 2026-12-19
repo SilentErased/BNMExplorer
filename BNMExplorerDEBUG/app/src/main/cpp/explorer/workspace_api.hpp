@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                 ./workspace_api.hpp
+                Serve workspace routes
+*/
+
 #pragma once
 #include <cctype>
 #include "json.hpp"
@@ -91,8 +101,28 @@ static void register_workspace_routes(httplib::Server& svr) {
     svr.Get("/api/lua/tasks", [](const httplib::Request&, httplib::Response& res) {
         nlohmann::json j;
         j["tasks"] = nlohmann::json::array();
-        std::lock_guard<std::recursive_mutex> lock(g_rt.mtx);
-        j["runtime_ready"] = g_rt.state != nullptr;
+        std::unique_lock lock(g_rt.mtx, std::try_to_lock);
+        if (!lock.owns_lock()) {
+            ws_reply(res, {{"runtime_ready",false},{"tasks",j["tasks"]},{"error","Lua is busy. Retry when the current script yields."}},503);
+            return;
+        }
+        if (!g_rt.state) {
+            lock.unlock();
+            std::string status;
+            bool ran = mt_call_string([]() -> std::string {
+                std::unique_lock guard(g_rt.mtx, std::try_to_lock);
+                if (!guard.owns_lock()) return "Lua is busy. Retry after the script yields.";
+                return rt_ensure_state() ? "ready" : "Lua initialization failed. Check /api/lua/poll for LuaInitError.";
+            },status,3000);
+            if (!ran || status != "ready" || !lock.try_lock() || !g_rt.state) {
+                j["runtime_ready"] = false;
+                j["error"] = !ran ? "Unity main thread unavailable. Resume the game and retry. " + status :
+                    status == "ready" ? "Lua state changed. Retry the task list." : status;
+                ws_reply(res,j,503);
+                return;
+            }
+        }
+        j["runtime_ready"] = true;
         for (const auto& task : rt_list_tasks()) {
             j["tasks"].push_back({
                 {"id", task.id},

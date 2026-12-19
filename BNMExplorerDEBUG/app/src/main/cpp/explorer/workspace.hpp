@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                   ./workspace.hpp
+     Open workspace files without following links
+*/
+
 #pragma once
 #include <string>
 #include <vector>
@@ -12,6 +22,8 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <dirent.h>
+#include <fcntl.h>
+#include <cerrno>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -149,7 +161,39 @@ static bool ws_is_lua_name(const std::string& name) {
     return name.size() > 4 && name.compare(name.size() - 4, 4, ".lua") == 0;
 }
 
+struct ws_parent {
+    int fd = -1;
+    std::string leaf;
+    ws_parent(const std::string& path, bool create = false) {
+        if (path.empty() || ws_sanitize_path(path, false) != path) return;
+        fd = open(ws_workspace_dir().c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+        size_t pos = 0;
+        while (fd >= 0) {
+            auto end = path.find('/', pos);
+            if (end == std::string::npos) { leaf = path.substr(pos); return; }
+            auto part = path.substr(pos, end - pos);
+            if (create) mkdirat(fd, part.c_str(), 0750);
+            int next = openat(fd, part.c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+            close(fd);
+            fd = next;
+            pos = end + 1;
+        }
+    }
+    ws_parent(const ws_parent&) = delete;
+    ~ws_parent() { if (fd >= 0) close(fd); }
+};
+
+static std::string ws_absolute(const std::string& path) {
+    ws_parent parent(path);
+    struct stat st{};
+    if (parent.fd < 0 || fstatat(parent.fd, parent.leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) || S_ISLNK(st.st_mode)) return "";
+    char root[PATH_MAX], resolved[PATH_MAX];
+    if (!realpath(ws_workspace_dir().c_str(), root) || !realpath((ws_workspace_dir() + "/" + path).c_str(), resolved)) return "";
+    return std::string(resolved).starts_with(std::string(root) + "/") ? resolved : "";
+}
+
 static void ws_walk(const std::string& root, const std::string& rel, std::vector<ws_entry>& out) {
+    if (!rel.empty() && ws_absolute(rel).empty()) return;
     DIR* d = opendir((rel.empty() ? root : root + "/" + rel).c_str());
     if (!d) return;
     std::vector<std::string> names;
@@ -163,7 +207,7 @@ static void ws_walk(const std::string& root, const std::string& rel, std::vector
         std::string child_rel = rel.empty() ? name : rel + "/" + name;
         std::string full = root + "/" + child_rel;
         struct stat st;
-        if (stat(full.c_str(), &st) != 0) continue;
+        if (lstat(full.c_str(), &st) != 0 || ws_sanitize_path(child_rel, false) != child_rel) continue;
         if (S_ISDIR(st.st_mode)) {
             out.push_back({child_rel, true, false, 0});
             ws_walk(root, child_rel, out);
@@ -182,9 +226,14 @@ static std::vector<ws_entry> ws_list() {
 
 static bool ws_read_file(const std::string& rel_path, std::string& out) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
-    std::string full = ws_workspace_dir() + "/" + rel_path;
-    if (!ws_is_file(full)) return false;
-    FILE* f = fopen(full.c_str(), "rb");
+    ws_parent parent(rel_path);
+    if (parent.fd < 0) return false;
+    int fd = openat(parent.fd, parent.leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st{};
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); return false; }
+    FILE* f = fdopen(fd, "rb");
+    if (!f) close(fd);
     if (!f) return false;
     fseek(f, 0, SEEK_END);
     long size = ftell(f);
@@ -200,8 +249,11 @@ static bool ws_read_file(const std::string& rel_path, std::string& out) {
 }
 
 static bool ws_write_raw(const std::string& full_path, const std::string& data) {
-    std::string tmp = full_path + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
+    std::string tmp = full_path + ".XXXXXX";
+    int fd = mkstemp(tmp.data());
+    if (fd < 0) return false;
+    FILE* f = fdopen(fd, "wb");
+    if (!f) { close(fd); unlink(tmp.c_str()); return false; }
     if (!f) return false;
     size_t wrote = data.empty() ? 0 : fwrite(data.data(), 1, data.size(), f);
     bool ok = wrote == data.size();
@@ -220,68 +272,71 @@ static bool ws_write_raw(const std::string& full_path, const std::string& data) 
 static bool ws_write_file(const std::string& rel_path, const std::string& data) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     if (data.size() > ws_max_file_size) return false;
-    std::string full = ws_workspace_dir() + "/" + rel_path;
-    size_t slash = full.rfind('/');
-    if (slash != std::string::npos && !ws_make_dirs(full.substr(0, slash))) return false;
-    return ws_write_raw(full, data);
-}
-
-static void ws_remove_tree(const std::string& full) {
-    if (ws_is_dir(full)) {
-        DIR* d = opendir(full.c_str());
-        if (d) {
-            std::vector<std::string> names;
-            while (dirent* e = readdir(d)) {
-                if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-                names.push_back(e->d_name);
-            }
-            closedir(d);
-            for (const auto& n : names) ws_remove_tree(full + "/" + n);
-        }
-        rmdir(full.c_str());
-    } else {
-        unlink(full.c_str());
+    ws_parent parent(rel_path, true);
+    if (parent.fd < 0) return false;
+    std::string tmp = "." + parent.leaf + ".tmp";
+    int fd = openat(parent.fd, tmp.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) return false;
+    size_t pos = 0;
+    while (pos < data.size()) {
+        auto n = write(fd, data.data() + pos, data.size() - pos);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        pos += (size_t)n;
     }
+    if (!close(fd) && pos == data.size() && !renameat(parent.fd, tmp.c_str(), parent.fd, parent.leaf.c_str())) return true;
+    unlinkat(parent.fd, tmp.c_str(), 0);
+    return false;
 }
 
-static bool ws_delete(const std::string& rel_path) {
-    std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
-    std::string full = ws_workspace_dir() + "/" + rel_path;
-    struct stat st;
-    if (stat(full.c_str(), &st) != 0) return false;
-    ws_remove_tree(full);
-    return true;
+static bool ws_remove_at(int fd, const char* name, size_t depth) {
+    struct stat st{};
+    if (depth > ws_max_depth || fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW)) return false;
+    if (!S_ISDIR(st.st_mode)) return unlinkat(fd, name, 0) == 0;
+    int child = openat(fd, name, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+    if (child < 0) return false;
+    DIR* dir = fdopendir(child);
+    if (!dir) { close(child); return false; }
+    bool ok = true;
+    while (dirent* item = readdir(dir)) {
+        if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
+        if (!ws_remove_at(child, item->d_name, depth + 1)) ok = false;
+    }
+    closedir(dir);
+    return ok && !unlinkat(fd, name, AT_REMOVEDIR);
 }
 
-static bool ws_make_folder(const std::string& rel_path) {
-    std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
-    return ws_make_dirs(ws_workspace_dir() + "/" + rel_path);
+static bool ws_delete(const std::string& path) {
+    std::lock_guard<std::recursive_mutex> lock(g_ws_mtx);
+    ws_parent parent(path);
+    return parent.fd >= 0 && !ws_absolute(path).empty() && ws_remove_at(parent.fd, parent.leaf.c_str(), 1);
+}
+
+static bool ws_make_folder(const std::string& path) {
+    std::lock_guard<std::recursive_mutex> lock(g_ws_mtx);
+    ws_parent parent(path, true);
+    return parent.fd >= 0 && (mkdirat(parent.fd, parent.leaf.c_str(), 0750) == 0 || ws_is_dir(ws_absolute(path)));
 }
 
 static bool ws_rename(const std::string& from, const std::string& to) {
-    std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
-    std::string full_from = ws_workspace_dir() + "/" + from;
-    std::string full_to = ws_workspace_dir() + "/" + to;
-    struct stat st;
-    if (stat(full_from.c_str(), &st) != 0) return false;
-    if (stat(full_to.c_str(), &st) == 0) return false;
-    size_t slash = full_to.rfind('/');
-    if (slash != std::string::npos && !ws_make_dirs(full_to.substr(0, slash))) return false;
-    return rename(full_from.c_str(), full_to.c_str()) == 0;
+    std::lock_guard<std::recursive_mutex> lock(g_ws_mtx);
+    ws_parent src(from), dst(to, true);
+    struct stat st{};
+    if (src.fd < 0 || dst.fd < 0 || ws_absolute(from).empty() || !fstatat(dst.fd, dst.leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) return false;
+    return renameat(src.fd, src.leaf.c_str(), dst.fd, dst.leaf.c_str()) == 0;
 }
 
 static void ws_wipe() {
-    std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
-    std::string root = ws_workspace_dir();
-    DIR* d = opendir(root.c_str());
-    if (!d) return;
-    std::vector<std::string> names;
-    while (dirent* e = readdir(d)) {
-        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-        names.push_back(e->d_name);
+    std::lock_guard<std::recursive_mutex> lock(g_ws_mtx);
+    int fd = open(ws_workspace_dir().c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+    if (fd < 0) return;
+    DIR* dir = fdopendir(fd);
+    if (!dir) { close(fd); return; }
+    while (dirent* item = readdir(dir)) {
+        if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
+        ws_remove_at(fd, item->d_name, 1);
     }
-    closedir(d);
-    for (const auto& n : names) ws_remove_tree(root + "/" + n);
+    closedir(dir);
 }
 
 static void put16(std::string& s, uint16_t v) {

@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                      ./mcp.hpp
+           Dispatch MCP tools over JSON-RPC
+*/
+
 #pragma once
 #include <algorithm>
 #include <cctype>
@@ -118,7 +128,7 @@ static std::string mcp_page(const std::string& text, const mcp_json& args) {
         return offset == 0 ? text : text.substr(offset);
     }
     size_t cut = offset + limit;
-    while (cut > offset && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) cut--;
+    while (cut < text.size() && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) ++cut;
     std::string out = text.substr(offset, cut - offset);
     out += "\n...[truncated: showing chars " + std::to_string(offset) + "-" + std::to_string(cut) + " of " + std::to_string(text.size()) +
            "; call again with offset=" + std::to_string(cut) + " for the next part, or raise max_chars]";
@@ -161,7 +171,13 @@ static mcp_http_reply mcp_http_post(const std::string& path, const std::string& 
 
 static mcp_result mcp_from_reply(const mcp_http_reply& r, const mcp_json& args) {
     if (!r.ok) return {true, r.error};
-    return {r.status >= 400, mcp_page(r.body, args)};
+    bool failed = r.status < 200 || r.status >= 300;
+    if (!r.body.empty() && r.body.front() == '{') {
+        auto body = mcp_json::parse(r.body, nullptr, false);
+        if (body.is_object()) failed |= body.value("stale", false) || (body.contains("ok") && body["ok"] == false)
+            || (body.contains("error") && body["error"].is_string() && !body["error"].get<std::string>().empty());
+    }
+    return {failed, mcp_page(r.body, args)};
 }
 
 static mcp_result mcp_get(const std::string& path, const httplib::Params& params, const mcp_json& args, int timeout_s = 60) {
@@ -216,16 +232,17 @@ static std::string mcp_filter_dump(const std::string& dump, const std::string& a
 
 static mcp_result mcp_dump_assemblies(const mcp_json& args) {
     httplib::Params params;
+    if (mcp_has(args, "assembly")) params.emplace("include",mcp_arg_string(args,"assembly"));
     if (mcp_arg_bool(args, "advanced", false)) params.emplace("advanced", "1");
     mcp_http_reply r = mcp_http_get("/api/dump", params, 180);
     if (!r.ok) return {true, r.error};
     if (r.status >= 400) return {true, r.body};
-    return {false, mcp_page(mcp_filter_dump(r.body, mcp_arg_string(args, "assembly")), args)};
+    return {false, mcp_page(r.body, args)};
 }
 
 static mcp_result mcp_dump_scene(const mcp_json& args) {
     int wait_s = (int)std::max<long long>(1, std::min<long long>(110, mcp_arg_int(args, "wait_seconds", 45)));
-    if (!mcp_arg_bool(args, "reuse_last", false)) {
+    if (!mcp_arg_bool(args, "reuse_last", false) && !mcp_arg_int(args,"offset",0)) {
         mcp_http_reply s = mcp_http_post("/api/scene/dump/start", "{}", 10);
         if (!s.ok) return {true, s.error};
         if (s.status >= 400 && s.status != 409) return {true, s.body};
@@ -241,6 +258,7 @@ static mcp_result mcp_dump_scene(const mcp_json& args) {
             bool running = status.value("running", false);
             done = status.value("done", false);
             std::string error = status.value("error", std::string());
+            if (done && !error.empty()) return {true,"Partial scene dump: " + error + ". Download available rows in the Scene panel."};
             if (done) break;
             if (!running && !error.empty()) return {true, "scene dump failed: " + error};
         }
@@ -250,8 +268,25 @@ static mcp_result mcp_dump_scene(const mcp_json& args) {
         return {false, "scene dump still running: " + (status.is_object() ? mcp_dump(status) : std::string("no status")) +
                        "\ncall dump_scene again with reuse_last=true to keep waiting and fetch the result"};
     }
-    mcp_http_reply r = mcp_http_get("/api/scene/dump/result", {}, 30);
-    return mcp_from_reply(r, args);
+    std::shared_ptr<FILE> file;
+    size_t length;
+    {
+        std::lock_guard lock(g_dump.mtx);
+        file = g_dump.file;
+        length = g_dump.bytes;
+    }
+    if (!file) return {true,"No completed dump. Start dump_scene."};
+    size_t offset = (size_t)mcp_arg_int(args,"offset",0);
+    if (offset > length) return {true,"Offset beyond dump size. Start at zero."};
+    size_t limit = std::clamp<size_t>(mcp_arg_int(args,"max_chars",60000),4,262144);
+    std::string page(std::min(length - offset, limit + 1),0);
+    if (pread(fileno(file.get()),page.data(),page.size(),offset) != (ssize_t)page.size()) return {true,"Dump read failed. Start a new dump."};
+    if (page.size() > limit) {
+        while (limit && ((unsigned char)page[limit] & 0xC0) == 0x80) --limit;
+        page.resize(limit);
+        page += "\nContinue with reuse_last=true and offset=" + std::to_string(offset + limit);
+    }
+    return {false,page};
 }
 
 static mcp_result mcp_lua_output(const mcp_http_reply& r, const mcp_json& args) {
@@ -278,15 +313,15 @@ static std::string mcp_vec3(const mcp_json& value) {
 }
 
 static mcp_json mcp_schema(std::initializer_list<mcp_prop> props, bool paged) {
-    mcp_json schema = {{"type", "object"}, {"properties", mcp_json::object()}};
+    mcp_json schema = {{"type", "object"}, {"additionalProperties",false}, {"properties", mcp_json::object()}};
     mcp_json required = mcp_json::array();
     for (const auto& p : props) {
         schema["properties"][p.name] = {{"type", p.type}, {"description", p.desc}};
         if (p.required) required.push_back(p.name);
     }
     if (paged) {
-        schema["properties"]["max_chars"] = {{"type", "integer"}, {"description", "Maximum characters returned (default 60000, 0 = unlimited)"}};
-        schema["properties"]["offset"] = {{"type", "integer"}, {"description", "Character offset to continue a truncated result"}};
+        schema["properties"]["max_chars"] = {{"type", "integer"}, {"description", "UTF-8 byte budget (default 60000, 0 = unlimited)"}};
+        schema["properties"]["offset"] = {{"type", "integer"}, {"description", "UTF-8 byte offset for continuation"}};
     }
     if (!required.empty()) schema["required"] = required;
     return schema;
@@ -300,10 +335,8 @@ static void mcp_add(std::vector<mcp_tool>& tools, const char* name, const char* 
 }
 
 static const std::vector<mcp_tool>& mcp_tools() {
-    static std::vector<mcp_tool> tools;
-    static bool built = false;
-    if (built) return tools;
-    built = true;
+    static const auto registry = [] {
+    std::vector<mcp_tool> tools;
 
     mcp_add(tools, "list_assemblies",
         "List all loaded IL2CPP assemblies (Assembly-CSharp, UnityEngine.*, etc). Start here when exploring a game.",
@@ -331,16 +364,20 @@ static const std::vector<mcp_tool>& mcp_tools() {
         });
 
     mcp_add(tools, "search_symbols",
-        "Search classes, methods, fields and properties by name across all assemblies.",
-        {{"query", "string", "Text to search for", true},
-         {"path", "string", "Optional scope: assembly, assembly.namespace or class path", false},
+        "Search classes, methods, fields and properties by name across all assemblies. An empty r page can occur during indexing. Pass next_cursor unchanged as cursor until null.",
+        {{"query", "string", "Substring, empty lists matching kinds", false},
+         {"cursor","string","Opaque next_cursor from the last page",false},
+         {"scan_budget","integer","Classes per page, 1 to 4096",false},
+         {"budget_ms","integer","Soft deadline per page, 1 to 100 ms",false},
+         {"path", "string", "Scope: assembly/namespace/class, partial names allowed", false},
          {"kinds", "string", "Optional comma list of: class,method,field,property", false},
          {"limit", "integer", "Max hits, 1-2000 (default 400)", false}}, true, false, true,
         [](const mcp_json& a) {
             mcp_result bad;
-            if (mcp_missing(a, {"query"}, bad)) return bad;
+
             httplib::Params p = {{"q", mcp_arg_string(a, "query")}, {"path", mcp_arg_string(a, "path")}, {"kinds", mcp_arg_string(a, "kinds")}};
             if (mcp_has(a, "limit")) p.emplace("limit", std::to_string(mcp_arg_int(a, "limit", 400)));
+            for (auto key : {"cursor","scan_budget","budget_ms"}) if (mcp_has(a,key)) p.emplace(key,mcp_arg_string(a,key));
             return mcp_get("/api/search", p, a);
         });
 
@@ -369,12 +406,12 @@ static const std::vector<mcp_tool>& mcp_tools() {
         });
 
     mcp_add(tools, "inspect_object",
-        "Read an IL2CPP object by address: class, all fields and properties with current values.",
+        "Read an object summary, bounded field values and property metadata. Check truncated before interpreting missing members.",
         {{"addr", "string", "Hex address of the object, e.g. 0x7a1234abcd", true}}, true, false, true,
         [](const mcp_json& a) {
             mcp_result bad;
             if (mcp_missing(a, {"addr"}, bad)) return bad;
-            return mcp_get("/api/object/info", {{"addr", mcp_arg_string(a, "addr")}}, a);
+            return mcp_get("/api/object/info", {{"addr", mcp_arg_string(a, "addr")},{"fields","1"}}, a);
         });
 
     mcp_add(tools, "read_collection",
@@ -390,6 +427,12 @@ static const std::vector<mcp_tool>& mcp_tools() {
         "Live scene hierarchy: all GameObjects with addresses, parents, active state.",
         {}, true, false, true,
         [](const mcp_json& a) { return mcp_get("/api/scene", {}, a, 30); });
+
+    mcp_add(tools, "scene_branch", "Page root objects or direct children. Pass both values in next to continue.",
+        {{"parent","string","Hex parent address, 0 for roots",false},{"scene","integer","Scene index",false},{"cursor","integer","Child index",false}},true,false,true,
+        [](const mcp_json& a){return mcp_get("/api/scene/branch",{{"parent",mcp_arg_string(a,"parent","0")},{"scene",mcp_arg_string(a,"scene","0")},{"cursor",mcp_arg_string(a,"cursor","0")}},a,8);});
+    mcp_add(tools, "dump_cancel", "Cancel the running scene dump.", {},false,false,false,
+        [](const mcp_json& a){return mcp_post("/api/scene/dump/cancel",mcp_json::object(),a,5);});
 
     mcp_add(tools, "inspect_gameobject",
         "Inspect a GameObject: its components (including Transform) and their fields and properties with values and addresses.",
@@ -504,6 +547,8 @@ static const std::vector<mcp_tool>& mcp_tools() {
             return mcp_result{false, out.empty() ? "nothing to change: pass position, rotation and/or scale" : out};
         });
     for (const char* key : {"position", "rotation", "scale"}) {
+        tools.back().schema["properties"][key]["minItems"] = 3;
+        tools.back().schema["properties"][key]["maxItems"] = 3;
         tools.back().schema["properties"][key]["items"] = {{"type", "number"}};
     }
 
@@ -598,9 +643,13 @@ static const std::vector<mcp_tool>& mcp_tools() {
         });
 
     mcp_add(tools, "lua_api_docs",
-        "Full LuaBNM reference (how to call IL2CPP classes, fields, methods, hooks, XR input, workspace files from Lua). Read this before writing non-trivial Lua for lua_exec.",
-        {}, true, false, true,
-        [](const mcp_json& a) { return mcp_get("/llms.txt", {}, a, 30); });
+        "Return a LuaBNM topic inline. Omit topic for the index.",
+        {{"topic","string","Topic id such as arrays, memory or hooks",false}}, true, false, true,
+        [](const mcp_json& a) {
+            auto* text = ::lua_topic(mcp_arg_string(a,"topic"));
+            if (!text) return mcp_result{true,"Unknown topic. Call lua_api_docs without a topic to list ids."};
+            return mcp_result{false,mcp_page(text,a)};
+        });
 
     mcp_add(tools, "lua_exec",
         "Execute Lua code (LuaBNM, Lua 5.1) inside the game and return its output and returned values. Persistent state: globals survive between calls until lua_reset. Chunk timeout is 5 seconds; long work should use the scheduler (see lua_api_docs). Output of background tasks is read with lua_poll.",
@@ -767,6 +816,8 @@ static const std::vector<mcp_tool>& mcp_tools() {
         [](const mcp_json& a) { return mcp_post("/api/logs/clear", mcp_json::object(), a, 15); });
 
     return tools;
+    }();
+    return registry;
 }
 
 static mcp_json mcp_rpc_error(const mcp_json& id, int code, const std::string& message) {
@@ -794,6 +845,28 @@ static mcp_json mcp_list_tools() {
     return {{"tools", list}};
 }
 
+static void mcp_validate(const mcp_json& value, const mcp_json& schema, const std::string& path) {
+    auto kind = schema.value("type", "");
+    if (kind == "object" && value.is_object()) {
+        if (schema.contains("required")) for (auto& key : schema.at("required"))
+            if (!value.contains(key.get<std::string>())) throw std::invalid_argument(path+" needs "+key.get<std::string>());
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            const auto& props = schema.at("properties");
+            if (!props.contains(it.key())) throw std::invalid_argument("Unknown argument "+path+"."+it.key());
+            mcp_validate(it.value(), props.at(it.key()), path+"."+it.key());
+        }
+        return;
+    }
+    if (kind == "array" && value.is_array()) {
+        if (schema.contains("minItems") && value.size() != 3) throw std::invalid_argument(path+" needs three numbers");
+        if (schema.contains("items")) for (auto& item : value) mcp_validate(item,schema.at("items"),path+"[]");
+        return;
+    }
+    if (kind == "integer" && value.is_number_integer() && value.get<double>() >= 0 && value.get<double>() <= 9007199254740991.0) return;
+    if ((kind == "string" && value.is_string()) || (kind == "number" && value.is_number()) || (kind == "boolean" && value.is_boolean())) return;
+    throw std::invalid_argument(path+" expects "+kind);
+}
+
 static mcp_json mcp_call_tool(const mcp_json& params, mcp_json& error_out, bool& failed) {
     failed = false;
     std::string name = mcp_arg_string(params, "name");
@@ -803,6 +876,8 @@ static mcp_json mcp_call_tool(const mcp_json& params, mcp_json& error_out, bool&
         if (t.name != name) continue;
         mcp_result r;
         try {
+            if (params.contains("arguments") && !params["arguments"].is_object()) throw std::invalid_argument("arguments must be an object");
+            mcp_validate(args,t.schema,"arguments");
             r = t.run(args);
         } catch (const std::exception& e) {
             r = {true, std::string("tool failed: ") + e.what()};
@@ -810,6 +885,8 @@ static mcp_json mcp_call_tool(const mcp_json& params, mcp_json& error_out, bool&
             r = {true, "tool failed: unknown error"};
         }
         if (r.text.empty()) r.text = r.is_error ? "error" : "ok";
+        if (r.is_error) r.text = name + ": " + r.text + (t.read_only ?
+            " Check tools/list and refresh the source data." : " Check tools/list and verify current state before retrying.");
         mcp_json content = mcp_json::array();
         content.push_back({{"type", "text"}, {"text", r.text}});
         return {{"content", content}, {"isError", r.is_error}};

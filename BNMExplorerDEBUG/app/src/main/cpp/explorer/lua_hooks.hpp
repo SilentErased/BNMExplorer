@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                   ./lua_hooks.hpp
+            Dispatch Lua method callbacks
+*/
+
 #pragma once
 #include <algorithm>
 #include <array>
@@ -65,6 +75,8 @@ struct lua_hook_param {
 
 struct lua_hook_entry {
     std::atomic<bool> active{false};
+    std::atomic<unsigned> failures{0};
+    std::atomic<uint64_t> skipped{0};
     std::atomic<uint64_t> calls{0};
     std::atomic<bool> installed{false};
     std::atomic<bool> installing{false};
@@ -407,20 +419,26 @@ static bool lua_hook_is_original_token(lua_State* L, int index) {
     return value && strcmp(value, "original") == 0;
 }
 
+static void hook_failure(lua_hook_entry& entry) noexcept {
+    if (entry.failures.fetch_add(1) + 1 >= 3 && entry.active.exchange(false)) {
+        try { rt_append_output("[Hook] Disabled " + entry.label + " after three consecutive failures or overruns"); } catch (...) {}
+    }
+}
+
 static lua_hook_result lua_hook_dispatch(int slot, const lua_hook_regs& regs, uintptr_t caller) {
     lua_hook_result result{};
     lua_hook_entry& entry = g_lua_hooks[slot];
     try {
         if (!entry.installed.load(std::memory_order_acquire) || !entry.active.load(std::memory_order_acquire)) return result;
-        if (g_lua_hook_depth != 0) return result;
+        if (g_lua_hook_depth != 0) { ++entry.skipped; return result; }
         std::unique_lock<std::recursive_mutex> lock(g_rt.mtx, std::try_to_lock);
-        if (!lock.owns_lock() || !entry.active.load(std::memory_order_acquire)) return result;
+        if (!lock.owns_lock() || !entry.active.load(std::memory_order_acquire)) { ++entry.skipped; return result; }
         lua_State* L = g_rt.state;
         if (!L || entry.callback_ref == LUA_NOREF) return result;
         il2cpp_thread_scope thread_scope;
-        if (!BNM::CurrentIl2CppThread()) return result;
+        if (!BNM::CurrentIl2CppThread()) { ++entry.skipped; return result; }
         int required_stack = 1 + (entry.is_static ? 0 : 1) + entry.param_count;
-        if (!lua_checkstack(L, required_stack)) return result;
+        if (!lua_checkstack(L, required_stack + 8)) { hook_failure(entry); return result; }
         entry.calls.fetch_add(1, std::memory_order_relaxed);
         int base = lua_gettop(L);
         double previous_deadline = g_rt.deadline;
@@ -446,8 +464,11 @@ static lua_hook_result lua_hook_dispatch(int slot, const lua_hook_regs& regs, ui
             }
             for (int i = 0; i < entry.param_count; ++i) lua_hook_push_param(L, entry.params[i], regs);
             pushed += entry.param_count;
-            g_rt.deadline = rt_now() + callback_timeout_seconds;
+            double deadline = rt_now() + 0.008;
+            g_rt.deadline = previous_deadline > 0 ? std::min(previous_deadline, deadline) : deadline;
             int status = rt_pcall(L, pushed, 1, 0);
+            if (status != 0 || rt_now() > deadline) hook_failure(entry);
+            else entry.failures.store(0);
             if (status != 0) {
                 const char* error = lua_tostring(L, -1);
                 try { rt_append_output("[Hook " + std::to_string(slot + 1) + " " + entry.label + "] " + (error ? error : "Lua callback failed")); } catch (...) {}
@@ -486,8 +507,12 @@ static lua_hook_result lua_hook_dispatch(int slot, const lua_hook_regs& regs, ui
             --g_lua_hook_depth;
             lua_settop(L, base);
         } catch (...) {
-            g_lua_hook_pending_exception = std::current_exception();
-            result.call_original = false;
+            hook_failure(entry);
+            g_lua_hook_pending_exception = previous_pending_exception;
+            if (g_lua_hook_original_called) {
+                result = g_lua_hook_original_result;
+                result.call_original = false;
+            } else result.call_original = true;
             g_rt.deadline = previous_deadline;
             g_lua_hook_current = previous_entry;
             g_lua_hook_current_regs = previous_regs;
@@ -850,6 +875,8 @@ static int l_hook_method(lua_State* L) {
     if (!native_hook_target_registered(address) && !lua_hook_target_patchable(address, probe_replacement, error))
         return luaL_error(L, "hook_method: %s", error.c_str());
 
+    journal_scope marker("hook", prepared.label);
+    if (!marker.ok) return luaL_error(L, "hook installs paused, check recovery and workspace storage");
     lua_pushvalue(L, 4);
     int callback_ref = luaL_ref(L, LUA_REGISTRYINDEX);
     int slot = -1;
@@ -929,6 +956,8 @@ static int l_hook_method(lua_State* L) {
                     callback_ref = LUA_NOREF;
                 }
                 if (install_error.empty()) {
+                    entry.skipped.store(0);
+                    entry.failures.store(0);
                     entry.calls.store(0, std::memory_order_release);
                     entry.active.store(true, std::memory_order_release);
                 }
@@ -998,6 +1027,10 @@ static int l_hook_list(lua_State* L) {
         lua_setfield(L, -2, "signature");
         lua_pushboolean(L, entry.active.load());
         lua_setfield(L, -2, "active");
+        lua_pushnumber(L, (double)entry.skipped.load());
+        lua_setfield(L, -2, "skipped");
+        lua_pushnumber(L, (double)entry.failures.load());
+        lua_setfield(L, -2, "failures");
         lua_pushnumber(L, (double)entry.calls.load());
         lua_setfield(L, -2, "calls");
         lua_rawseti(L, -2, ++row);
@@ -1054,6 +1087,7 @@ static int l_set_hook_callback(lua_State* L) {
     if (entry->callback_ref != LUA_NOREF) luaL_unref(L, LUA_REGISTRYINDEX, entry->callback_ref);
     entry->callback_ref = new_ref;
     entry->calls.store(0);
+    entry->failures.store(0);
     entry->active.store(true, std::memory_order_release);
     lua_pushboolean(L, 1);
     return 1;
@@ -1074,6 +1108,10 @@ static int l_get_hook(lua_State* L) {
     lua_setfield(L, -2, "signature");
     lua_pushboolean(L, entry->active.load());
     lua_setfield(L, -2, "active");
+    lua_pushnumber(L, (double)entry->skipped.load());
+    lua_setfield(L, -2, "skipped");
+    lua_pushnumber(L, (double)entry->failures.load());
+    lua_setfield(L, -2, "failures");
     lua_pushnumber(L, (double)entry->calls.load());
     lua_setfield(L, -2, "calls");
     lua_pushboolean(L, entry->is_static);

@@ -1,309 +1,254 @@
-#pragma once
-#include <algorithm>
-#include <cctype>
-#include <chrono>
-#include <memory>
-#include <mutex>
-#include <thread>
-#include <string>
-#include <vector>
-#include <unordered_map>
-#include "json.hpp"
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
 
-#include "autodetect/variant_namespace.hpp"
-#ifndef BNM_APP_NAMESPACE_OPEN
-namespace BNM_APP_NAMESPACE {
-#define BNM_APP_NAMESPACE_CLOSE
-#endif
+                   ./scene_dump.hpp
+             Stream scene field snapshots
+*/
+
+#pragma once
 
 struct scene_dump_state {
     std::mutex mtx;
-    bool running = false;
-    bool cancel = false;
-    bool done = false;
-    int total = 0;
-    int processed = 0;
-    std::string text;
+    bool running = false, done = false;
+    std::atomic<bool> cancel{false};
+    int total = 0, processed = 0;
+    size_t bytes = 0;
     std::string error;
+    std::shared_ptr<FILE> file;
 };
 
 static scene_dump_state g_dump;
-static const size_t dump_max_bytes = 48 * 1024 * 1024;
 
-static std::string dump_clean_line(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (char c : s) {
-        if (c == '\n') out += "\\n";
-        else if (c == '\r') continue;
-        else out += c;
-    }
-    return out;
+static std::string dump_clean_line(std::string text) {
+    for (char& c : text) if ((unsigned char)c < 32 || c == '#') c = ' ';
+    return text;
 }
 
-static std::string dump_format_value(const nlohmann::json& v) {
-    if (v.is_null()) return "null";
-    if (v.is_boolean()) return v.get<bool>() ? "true" : "false";
-    if (v.is_number_integer() || v.is_number_unsigned()) return v.dump();
-    if (v.is_number_float()) {
-        char buf[48];
-        snprintf(buf, sizeof(buf), "%.6g", v.get<double>());
-        return buf;
-    }
-    if (v.is_string()) {
-        std::string s = dump_clean_line(v.get<std::string>());
-        return s.empty() ? "\"\"" : s;
-    }
-    if (v.is_array()) {
-        std::string out = "(";
-        bool first = true;
-        for (const auto& item : v) {
-            if (!first) out += ", ";
-            first = false;
-            out += dump_format_value(item);
-        }
-        return out + ")";
-    }
-    if (v.is_object()) {
-        if (v.contains("x") && v.contains("y") && v.contains("z") && v.contains("w") && v.size() == 4)
-            return "(" + dump_format_value(v["x"]) + ", " + dump_format_value(v["y"]) + ", " + dump_format_value(v["z"]) + ", " + dump_format_value(v["w"]) + ")";
-        std::string out;
-        bool first = true;
-        for (auto it = v.begin(); it != v.end(); ++it) {
-            if (!first) out += " ";
-            first = false;
-            out += it.key() + "=" + dump_format_value(it.value());
-        }
-        return out;
-    }
-    return v.dump();
+template<class T>
+static std::string dump_scalar(const void* address) {
+    T value{};
+    return safe_copy_bytes(address, &value, sizeof(value)) ? std::to_string(value) : "skipped unreadable";
 }
 
-static void dump_write_object(std::string& out, const nlohmann::json& info, const std::string& name, bool active, int depth) {
-    std::string indent((size_t)depth * 2, ' ');
-    out += indent + "[--" + dump_clean_line(name) + (active ? "" : " (inactive)") + "\n";
-    if (info.contains("transform") && info["transform"].is_object() && info["transform"].contains("p")) {
-        const auto& tr = info["transform"];
-        out += indent + "[-Transform\n";
-        out += indent + "localPosition # " + dump_format_value(tr["p"]) + "\n";
-        if (tr.contains("r")) out += indent + "localEulerAngles # " + dump_format_value(tr["r"]) + "\n";
-        if (tr.contains("s")) out += indent + "localScale # " + dump_format_value(tr["s"]) + "\n";
-    }
-    if (!info.contains("scripts") || !info["scripts"].is_array()) return;
-    for (const auto& sc : info["scripts"]) {
-        std::string comp = sc.contains("name") && sc["name"].is_string() ? sc["name"].get<std::string>() : "Unknown";
-        bool enabled = !sc.contains("enabled") || !sc["enabled"].is_boolean() || sc["enabled"].get<bool>();
-        out += indent + "[-" + dump_clean_line(comp) + (enabled ? "" : " (disabled)") + "\n";
-        if (!sc.contains("fields") || !sc["fields"].is_array()) continue;
-        for (const auto& f : sc["fields"]) {
-            if (!f.contains("name") || !f["name"].is_string()) continue;
-            std::string value = f.contains("val") ? dump_format_value(f["val"]) : "";
-            out += indent + f["name"].get<std::string>() + " # " + value + "\n";
+static std::string dump_field_value(Il2CppObject* object, const FieldInfo& field, size_t size) {
+    Il2CppType type{};
+    if (!safe_copy_bytes(field.type, &type, sizeof(type))) return "skipped type unavailable";
+    if (type.attrs & 0x10) return "skipped static";
+    if (field.offset < (int)sizeof(Il2CppObject) || (size_t)field.offset >= size) return "skipped invalid offset";
+    auto* address = (uint8_t*)object + field.offset;
+    size_t left = size - field.offset;
+    switch (type.type) {
+        case IL2CPP_TYPE_BOOLEAN: {
+            uint8_t value{};
+            if (!safe_copy_bytes(address, &value, 1)) return "skipped unreadable";
+            return value ? "true" : "false";
         }
+        case IL2CPP_TYPE_I1: return dump_scalar<int8_t>(address);
+        case IL2CPP_TYPE_U1: return dump_scalar<uint8_t>(address);
+        case IL2CPP_TYPE_I2: if (left >= 2) return dump_scalar<int16_t>(address); break;
+        case IL2CPP_TYPE_U2: if (left >= 2) return dump_scalar<uint16_t>(address); break;
+        case IL2CPP_TYPE_I4: if (left >= 4) return dump_scalar<int32_t>(address); break;
+        case IL2CPP_TYPE_U4: if (left >= 4) return dump_scalar<uint32_t>(address); break;
+        case IL2CPP_TYPE_I8: if (left >= 8) return dump_scalar<int64_t>(address); break;
+        case IL2CPP_TYPE_U8: if (left >= 8) return dump_scalar<uint64_t>(address); break;
+        case IL2CPP_TYPE_R4: if (left >= 4) return dump_scalar<float>(address); break;
+        case IL2CPP_TYPE_R8: if (left >= 8) return dump_scalar<double>(address); break;
+        case IL2CPP_TYPE_STRING: {
+            BNM::Structures::Mono::String* value = nullptr;
+            if (left < sizeof(value) || !safe_copy_bytes(address, &value, sizeof(value))) break;
+            if (!value) return "null";
+            std::string text;
+            return safe_managed_string_to_utf8(value, text, 192) ? dump_clean_line(text) : "skipped unreadable string";
+        }
+        case IL2CPP_TYPE_PTR: case IL2CPP_TYPE_FNPTR: case IL2CPP_TYPE_I: case IL2CPP_TYPE_U: return "skipped pointer";
+        case IL2CPP_TYPE_SZARRAY: case IL2CPP_TYPE_ARRAY: return "skipped array";
+        default: return "skipped reference or complex value";
     }
-}
-
-static std::string dump_lower(std::string s) {
-    for (auto& c : s) c = (char)std::tolower((unsigned char)c);
-    return s;
+    return "skipped invalid range";
 }
 
 struct dump_frame {
-    int node;
-    int depth;
+    scene_branch branch;
+    int next = 0;
 };
 
 struct dump_job {
-    bool inited = false;
-    int n = 0;
-    int processed = 0;
-    std::vector<std::string> names;
-    std::vector<std::string> addrs;
-    std::vector<bool> actives;
-    std::vector<std::vector<int>> children;
-    std::vector<bool> visited;
+    journal_scope operation{"dump"};
+    std::shared_ptr<FILE> file;
+    int scene = 0, processed = 0, total = 0;
+    size_t bytes = 0;
     std::vector<dump_frame> stack;
-    std::string out;
-    std::string error;
-};
+    std::unordered_set<uintptr_t> seen;
 
-static void dump_finish(const std::shared_ptr<dump_job>& job) {
-    std::lock_guard<std::mutex> lk(g_dump.mtx);
-    g_dump.processed = job->processed;
-    g_dump.text = std::move(job->out);
-    g_dump.error = job->error;
-    g_dump.done = true;
-    g_dump.running = false;
-}
+    void line(int depth, const std::string& label, const std::string& value) {
+        std::string text = std::string(depth * 2, ' ') + dump_clean_line(label) + " # " + value + "\n";
+        if (bytes + text.size() > 16000000) throw std::runtime_error("dump stopped at 16 MB");
+        if (fwrite(text.data(), 1, text.size(), file.get()) != text.size()) throw std::runtime_error("dump write failed, check free space");
+        bytes += text.size();
+    }
 
-static bool dump_init(const std::shared_ptr<dump_job>& job) {
-    nlohmann::json list = nlohmann::json::parse(scene_json(), nullptr, false);
-    if (!list.is_array()) {
-        job->error = "could not read the scene";
-        return false;
-    }
-    int n = (int)list.size();
-    job->n = n;
-    {
-        std::lock_guard<std::mutex> lk(g_dump.mtx);
-        g_dump.total = n;
-    }
-    std::unordered_map<std::string, int> index_of;
-    std::vector<std::string> parents((size_t)n);
-    job->names.resize((size_t)n);
-    job->addrs.resize((size_t)n);
-    job->actives.assign((size_t)n, true);
-    for (int i = 0; i < n; i++) {
-        const auto& g = list[(size_t)i];
-        job->addrs[(size_t)i] = g.value("addr", "");
-        job->names[(size_t)i] = g.value("name", "");
-        job->actives[(size_t)i] = g.value("active", true);
-        parents[(size_t)i] = g.value("parent", "");
-        index_of[job->addrs[(size_t)i]] = i;
-    }
-    job->children.assign((size_t)n, {});
-    std::vector<int> roots;
-    for (int i = 0; i < n; i++) {
-        auto it = index_of.find(parents[(size_t)i]);
-        if (parents[(size_t)i].empty() || parents[(size_t)i] == "0" || it == index_of.end() || it->second == i) roots.push_back(i);
-        else job->children[(size_t)it->second].push_back(i);
-    }
-    auto by_name = [&](int a, int b) { return dump_lower(job->names[(size_t)a]) < dump_lower(job->names[(size_t)b]); };
-    std::stable_sort(roots.begin(), roots.end(), by_name);
-    for (auto& c : job->children) std::stable_sort(c.begin(), c.end(), by_name);
-    job->visited.assign((size_t)n, false);
-    for (auto it = roots.rbegin(); it != roots.rend(); ++it) job->stack.push_back({*it, 0});
-    job->inited = true;
-    return true;
-}
+    std::shared_ptr<lua_scene_gc_handle_guard> pending;
+    int pending_depth = 0;
+    size_t component_index = 0, component_count = 0;
+    int field_index = -1;
 
-static bool dump_step(const std::shared_ptr<dump_job>& job) {
-    try {
-        if (!job->inited) {
-            if (!dump_init(job)) {
-                dump_finish(job);
-                return true;
-            }
-            return false;
+    void queue_components(Il2CppObject* go, int depth) {
+        const char* reason = nullptr;
+        size_t count = 0;
+        auto* array = local_components(go,component_system_type(),count,reason);
+        if (!array) { line(depth,"components",std::string("skipped ") + reason); return; }
+        auto guard = std::make_shared<lua_scene_gc_handle_guard>();
+        guard->handle = new_handle(array);
+        if (!guard->handle || !BNM::Internal::il2cppMethods.il2cpp_gchandle_get_target) {
+            line(depth,"components","skipped GC handle unavailable");
+            return;
         }
-        auto t0 = std::chrono::steady_clock::now();
-        bool stop = false;
-        while (!job->stack.empty() && !stop) {
-            dump_frame f = job->stack.back();
-            job->stack.pop_back();
-            if (job->visited[(size_t)f.node] || f.depth > 120) continue;
-            job->visited[(size_t)f.node] = true;
-            {
-                std::lock_guard<std::mutex> lk(g_dump.mtx);
-                if (g_dump.cancel) {
-                    job->error = "cancelled";
-                    stop = true;
-                    break;
+        if (count > 64) line(depth, "components", "skipped after 64");
+        pending = std::move(guard);
+        component_count = std::min<size_t>(count,64);
+        component_index = 0;
+        field_index = -1;
+        pending_depth = depth;
+    }
+
+    void write_components(std::chrono::steady_clock::time_point deadline) {
+        auto* array = BNM::Internal::il2cppMethods.il2cpp_gchandle_get_target(pending->handle);
+        if (!array) { line(pending_depth,"components","skipped stale array"); pending.reset(); return; }
+        for (; component_index < component_count; ++component_index, field_index = -1) {
+            Il2CppObject *obj = nullptr, snapshot{};
+            Il2CppClass klass{};
+            char name[192]{};
+            if (!safe_copy_bytes((uint8_t*)array + offsetof(Il2CppArraySize, vector) + component_index*sizeof(obj), &obj, sizeof(obj))
+                || !safe_copy_bytes(obj, &snapshot, sizeof(snapshot)) || !safe_copy_bytes(snapshot.klass, &klass, sizeof(klass))
+                || !safe_copy_cstring(klass.name, name, sizeof(name))) { line(pending_depth, "component", "skipped unreadable"); continue; }
+            if (field_index < 0) {
+                line(pending_depth, name, "component");
+                if (klass.field_count > 64) line(pending_depth + 1, "fields", "skipped after 64");
+                field_index = 0;
+            }
+            for (; field_index < klass.field_count && field_index < 64; ++field_index) {
+                FieldInfo field{};
+                if (!klass.fields || !safe_copy_bytes(klass.fields + field_index, &field, sizeof(field)) || !safe_copy_cstring(field.name, name, sizeof(name)))
+                    line(pending_depth + 1, "field", "skipped unreadable");
+                else line(pending_depth + 1, name, dump_field_value(obj, field, klass.instance_size));
+                if (std::chrono::steady_clock::now() >= deadline) { ++field_index; return; }
+            }
+            if (std::chrono::steady_clock::now() >= deadline) { ++component_index; field_index = -1; return; }
+        }
+        pending.reset();
+    }
+
+    bool finish(std::string error) {
+        if (file && fflush(file.get())) error = "dump flush failed, check free space";
+        std::lock_guard lock(g_dump.mtx);
+        g_dump.file = file;
+        g_dump.error = error;
+        g_dump.running = false;
+        g_dump.done = true;
+        g_dump.processed = processed;
+        g_dump.total = total;
+        g_dump.bytes = bytes;
+        return true;
+    }
+
+    bool step() {
+        try {
+            auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(1500);
+            do {
+                if (g_dump.cancel.load()) return finish("cancelled");
+                if (pending) { write_components(deadline); continue; }
+                if (stack.empty()) {
+                    int loaded = scene_loaded_count();
+                    if (loaded < 0) return finish("scene count unavailable");
+                    if (scene >= loaded)
+                        return finish(scene ? "" : "no loaded scenes, try after startup");
+                    dump_frame frame;
+                    if (!frame.branch.open_roots(scene++)) { line(0, "scene", "skipped roots unavailable"); continue; }
+                    total += frame.branch.count;
+                    stack.push_back(std::move(frame));
+                    continue;
                 }
-            }
-            uintptr_t addr = (uintptr_t)strtoull(job->addrs[(size_t)f.node].c_str(), nullptr, 16);
-            nlohmann::json info = nlohmann::json::parse(go_info_json(addr), nullptr, false);
-            if (info.is_object() && !info.value("stale", false))
-                dump_write_object(job->out, info, job->names[(size_t)f.node], job->actives[(size_t)f.node], f.depth);
-            job->processed++;
-            if ((job->processed & 3) == 0) {
-                std::lock_guard<std::mutex> lk(g_dump.mtx);
-                g_dump.processed = job->processed;
-            }
-            if (job->out.size() > dump_max_bytes) {
-                job->out += "[output truncated]\n";
-                job->error = "output truncated at 48 MB";
-                stop = true;
-                break;
-            }
-            const auto& kids = job->children[(size_t)f.node];
-            for (auto it = kids.rbegin(); it != kids.rend(); ++it) job->stack.push_back({*it, f.depth + 1});
-            if (std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count() > 2000) break;
-        }
-        if (stop || job->stack.empty()) {
-            dump_finish(job);
-            return true;
-        }
-        return false;
-    } catch (const std::exception& e) {
-        job->error = std::string("dump failed: ") + e.what();
-    } catch (...) {
-        job->error = "dump failed";
+                auto& frame = stack.back();
+                if (frame.next >= frame.branch.count) { stack.pop_back(); continue; }
+                int depth = (int)stack.size() - 1;
+                auto* go = frame.branch.at(frame.next++);
+                if (++processed > 100000) return finish("object limit reached");
+                if (!go || !seen.insert((uintptr_t)go).second) { line(depth, "object", "skipped stale or cycle"); continue; }
+                line(depth, scene_label(go), "GameObject");
+                queue_components(go, depth + 1);
+                dump_frame next;
+                if (depth >= 32) line(depth + 1, "children", "skipped depth limit");
+                else if (!next.branch.open_children(go)) line(depth + 1, "children", "skipped unavailable");
+                else if (next.branch.count) {
+                    total += next.branch.count;
+                    stack.push_back(std::move(next));
+                }
+            } while (std::chrono::steady_clock::now() < deadline);
+            std::lock_guard lock(g_dump.mtx);
+            g_dump.processed = processed;
+            g_dump.total = total;
+            g_dump.bytes = bytes;
+            return false;
+        } catch (const std::exception& e) { return finish(e.what()); }
+        catch (...) { return finish("dump interrupted by native exception"); }
     }
-    dump_finish(job);
-    return true;
-}
+};
 
 static void register_dump_routes(httplib::Server& svr) {
     svr.Post("/api/scene/dump/start", [](const httplib::Request&, httplib::Response& res) {
-        nlohmann::json j;
         {
-            std::lock_guard<std::mutex> lk(g_dump.mtx);
-            if (g_dump.running) {
-                j["error"] = "a dump is already running";
-                res.status = 409;
-                res.set_content(j.dump(), "application/json");
-                return;
-            }
+            std::lock_guard lock(g_dump.mtx);
+            if (g_dump.running) { res.status = 409; res.set_content(R"({"error":"Dump already running. Check status."})", "application/json"); return; }
             g_dump.running = true;
-            g_dump.cancel = false;
+            g_dump.cancel.store(false);
             g_dump.done = false;
-            g_dump.total = 0;
-            g_dump.processed = 0;
-            g_dump.text.clear();
+            g_dump.total = g_dump.processed = 0;
+            g_dump.bytes = 0;
+            g_dump.file.reset();
             g_dump.error.clear();
         }
         auto job = std::make_shared<dump_job>();
-        if (!mt_post([job]() { return dump_step(job); }, false)) {
-            {
-                std::lock_guard<std::mutex> lk(g_dump.mtx);
-                g_dump.running = false;
-                g_dump.done = true;
-                g_dump.error = "main-thread hook is unavailable";
-            }
-            j["ok"] = false;
-            j["error"] = "main-thread hook is unavailable";
+        std::string path = g_ws_base + "/scene-XXXXXX";
+        int fd = job->operation.ok ? mkstemp(path.data()) : -1;
+        if (fd >= 0) {
+            unlink(path.c_str());
+            FILE* file = fdopen(fd, "w+b");
+            if (file) job->file.reset(file, fclose);
+            else close(fd);
+        }
+        if (!job->file || !mt_post([job]{ return job->step(); }, false)) {
+            std::string message = job->file ? "Main thread unavailable. Retry after startup." : "Check recovery and writable storage.";
+            job->finish(message);
             res.status = 503;
-            res.set_content(j.dump(), "application/json");
+            res.set_content(nlohmann::json{{"error",message}}.dump(), "application/json");
             return;
         }
-        j["ok"] = true;
-        res.set_content(j.dump(), "application/json");
+        res.set_content(R"({"ok":true})", "application/json");
     });
-
     svr.Post("/api/scene/dump/cancel", [](const httplib::Request&, httplib::Response& res) {
-        {
-            std::lock_guard<std::mutex> lk(g_dump.mtx);
-            g_dump.cancel = true;
-        }
-        res.set_content("{\"ok\":true}", "application/json");
+        g_dump.cancel.store(true);
+        res.set_content(R"({"ok":true})", "application/json");
     });
-
     svr.Get("/api/scene/dump/status", [](const httplib::Request&, httplib::Response& res) {
-        nlohmann::json j;
-        std::lock_guard<std::mutex> lk(g_dump.mtx);
-        j["running"] = g_dump.running;
-        j["done"] = g_dump.done;
-        j["total"] = g_dump.total;
-        j["processed"] = g_dump.processed;
-        j["error"] = g_dump.error;
-        j["size"] = g_dump.text.size();
-        res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
+        std::lock_guard lock(g_dump.mtx);
+        nlohmann::json status = {{"running",g_dump.running},{"done",g_dump.done},{"total",g_dump.total},
+            {"processed",g_dump.processed},{"error",g_dump.error},{"size",g_dump.bytes}};
+        res.set_content(status.dump(), "application/json");
     });
-
     svr.Get("/api/scene/dump/result", [](const httplib::Request& req, httplib::Response& res) {
-        std::string text;
-        {
-            std::lock_guard<std::mutex> lk(g_dump.mtx);
-            text = g_dump.text;
-        }
-        if (req.get_param_value("download") == "1")
-            res.set_header("Content-Disposition", "attachment; filename=\"scene_dump.txt\"");
-        res.set_content(text, "text/plain; charset=utf-8");
+        std::lock_guard lock(g_dump.mtx);
+        auto file = g_dump.file;
+        if (!file) { res.status = 409; res.set_content("Wait for a completed dump.", "text/plain"); return; }
+        if (req.get_param_value("download") == "1") res.set_header("Content-Disposition", "attachment; filename=scene_dump.txt");
+        size_t length = req.has_param("preview") ? std::min<size_t>(600001,g_dump.bytes) : g_dump.bytes;
+        if (!length) { res.set_content("", "text/plain"); return; }
+        res.set_content_provider(length, "text/plain; charset=utf-8", [file](size_t offset, size_t size, httplib::DataSink& sink) {
+            char buffer[16384];
+            auto n = pread(fileno(file.get()), buffer, std::min(sizeof(buffer), size), offset);
+            return n > 0 && sink.write(buffer, (size_t)n);
+        });
     });
 }
-
-#ifdef BNM_APP_NAMESPACE_CLOSE
-}
-#undef BNM_APP_NAMESPACE_CLOSE
-#endif

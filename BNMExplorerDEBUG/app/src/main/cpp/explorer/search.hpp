@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                     ./search.hpp
+               Search managed metadata
+*/
+
 #pragma once
 #include "reflect.hpp"
 #include "json.hpp"
@@ -37,6 +47,7 @@ static nlohmann::json search_hit_json(const reflect_hit& hit) {
 }
 
 static void register_search_routes(httplib::Server& svr) {
+    try { std::thread(warm_symbol_index).detach(); } catch (...) {}
     svr.Get("/api/search", [](const httplib::Request& req, httplib::Response& res) {
         reflect_query query;
         query.text = req.get_param_value("q");
@@ -44,11 +55,27 @@ static void register_search_routes(httplib::Server& svr) {
         query.kinds = search_parse_kinds(req.get_param_value("kinds"));
         int limit = req.has_param("limit") ? atoi(req.get_param_value("limit").c_str()) : 400;
         query.limit = (size_t)std::max(1, std::min(2000, limit));
+        query.scan_limit = req.has_param("scan_budget") ? std::clamp(atoi(req.get_param_value("scan_budget").c_str()), 1, 4096) : 4096;
+        query.budget_ms = req.has_param("budget_ms") ? std::clamp(atoi(req.get_param_value("budget_ms").c_str()), 1, 100) : 25;
+        if (req.has_param("cursor")) {
+            auto text = req.get_param_value("cursor");
+            char* end = nullptr;
+            errno = 0;
+            query.cursor = strtoull(text.c_str(), &end, 10);
+            if (errno || text.empty() || text[0] == '-' || end != text.c_str() + text.size()) {
+                res.status = 400;
+                res.set_content(R"({"error":"Pass next_cursor from the previous page."})","application/json");
+                return;
+            }
+        }
         reflect_result result = reflect_search(query);
         nlohmann::json out;
         out["r"] = nlohmann::json::array();
         for (const auto& hit : result.hits) out["r"].push_back(search_hit_json(hit));
-        out["truncated"] = result.truncated;
+        out["truncated"] = result.truncated || result.has_more;
+        out["next_cursor"] = result.has_more ? nlohmann::json(std::to_string(result.next_cursor)) : nlohmann::json(nullptr);
+        out["indexed"] = result.indexed;
+        out["indexing"] = result.indexing;
         out["scanned"] = result.scanned;
         res.set_header("Cache-Control", "no-store");
         res.set_content(out.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");

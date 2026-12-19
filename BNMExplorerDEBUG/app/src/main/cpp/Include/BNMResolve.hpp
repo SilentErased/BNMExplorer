@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                   ./BNMResolve.hpp
+                Resolve IL2CPP exports
+*/
+
 #pragma once
 #include <BNM/BasicMonoStructures.hpp>
 #include <BNM/Class.hpp>
@@ -67,6 +77,8 @@ static inline bool bnm_class_is_value_type(const Il2CppClass* klass) {
 
 static inline bool bnm_type_is_value_type(const Il2CppType* type) {
     if (!type) return false;
+    if ((type->type >= IL2CPP_TYPE_BOOLEAN && type->type <= IL2CPP_TYPE_R8) ||
+        type->type == IL2CPP_TYPE_I || type->type == IL2CPP_TYPE_U) return true;
 #if UNITY_VER < 211
     if (type->type == IL2CPP_TYPE_VALUETYPE) return true;
     if (type->type == IL2CPP_TYPE_GENERICINST && type->data.generic_class && type->data.generic_class->cached_class)

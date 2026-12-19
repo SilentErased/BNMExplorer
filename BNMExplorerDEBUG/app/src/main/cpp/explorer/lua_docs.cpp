@@ -1,74 +1,176 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                    ./lua_docs.cpp
+    Inline MCP help generated from reference.json
+*/
+
 #include "lua_docs.hpp"
 
-const char k_llms_txt[] = R"TXT(# Endpoints
+const char* lua_topic(const std::string& topic) {
+    if (topic == "start" || topic == "module" || topic == "runtime" || topic == "threads" || topic == "crashes" || topic == "conversion" || topic == "refs" || topic == "stripped" || topic == "mcp" || topic == "limits" || topic == "inspection") return R"BNM(# Getting started
 
-/llms.txt - this file
-/unityllm.txt - how to position objects in unity (read this!)
-/auth-research.txt - how to research game backend (you probably wont need that)
-/S1lentsClientTemplate.zip - working mod menu for vr games (you can use this if user requested mod menu)
-/signal_stream_ws.lua - native camera capture with a Built-in Render Pipeline JPEG fallback
-/freecamera.lua - free-fly Signal camera: WASD + mouse look, detached from the player camera, Lua JPEG capture (Built-in Render Pipeline only)
+## Quick start
 
+~~~text
+main.lua
+~~~
 
-# LuaBNM
+Load BNMExplorer in your ARM64 Android debug build. Keep the device on an isolated network. The server can execute scripts and change game state. Open `http://127.0.0.1:4192` on the device or forward the port over USB. Open Lua, paste this check and press Run.
 
-> LuaBNM is an embedded Lua 5.1 runtime for Unity IL2CPP games on Android and VR (arm64). Scripts call any IL2CPP class, field, property and method by name, hook native methods with Lua callbacks, read XR controller input, send HTTP and HTTPS requests, parse JSON, read and write workspace files and raw memory. Docs: https://silenterased.github.io/BNMExplorer/ - http://DEVICE_IP:4192/llms.txt on the running mod redirects to this file
+### Example
 
-This file documents every LuaBNM function, the runtime rules, the limits and the errors. Everything is written against the actual C++ source, so names and behavior match what runs inside the game.
+~~~lua
+print(_VERSION, il2cpp_loaded())
+print(find_class("UnityEngine.Camera"):is_valid())
+~~~
 
-## Writing scripts - rules for AI assistants (read before writing any code)
+## Modules and require
 
-Everything below applies to every script you write for LuaBNM. The examples at the end of this file show call patterns only. Never reuse their layout, names, colors or structure.
+~~~text
+require(module_name) -> value
+~~~
 
-### Default script header
+`require` loads Lua files from the workspace. The module runs once per Run and its return value is cached. A module that returns nothing is cached as `true`. A circular require raises an error.
 
-Every script starts the same way: network setup first, then modules, then local state.
+Each Run clears the module cache, so edits apply the next time you press Run.
 
-```lua
-http.set_ssl_verify(false)
+Call | Kind | Result
+--- | --- | ---
+require("movements.lua") | file | Name ending in .lua is used as is
+require("lib.utils") | dotted | Dots become folders, loads lib/utils.lua
+require("lib/init.lua") | path | Slashes work too
+require("lib") | folder | A folder name loads lib/init.lua
 
--- Modules
+### Example
+
+~~~lua
+local movements = {}
+local active = false
+
+function movements.enable()
+  active = true
+end
+
+function movements.disable()
+  active = false
+end
+
+function movements.update()
+  if not active then return end
+end
+
+return movements
+~~~
+
+{{main.lua}} only calls the module. It does not hold logic.
+
+### Using a module
+
+~~~lua
 local movements = require("mods/movements.lua")
-local visuals = require("mods/visuals.lua")
 
-local state = {
-  menu_open = false,
-  last_toggle = 0,
-}
-```
+on_game_start(function()
+  movements.enable()
+  every(0.1, movements.update)
+end)
+~~~
 
-Use snake_case for every name. Put one feature per module under `mods/`, and keep `main.lua` for wiring only.
+## Runtime facts
 
-### Do not copy the example
+~~~text
+Lua 5.1
+~~~
 
-Before writing a menu or a mod, decide these four things from the user's game and request, then write code that fits them:
+One persistent Lua state serves everything. Globals and closures survive between Runs until you press Reset. Numbers are doubles, there is no integer type, no `goto` and no bitwise operators (use `bit`).
 
-1. Shape of the UI: wrist panel, floating board, ring around the hand, list on a wall. Pick one that suits the game.
-2. Input: which controller button opens it and which one confirms. Read the game's own input class first.
-3. Palette: take colors from the game's UI or ask the user. Do not default to a rainbow shift or to dark buttons with white text.
-4. Names: new function names, new variable names, new file names.
+Running a new file stops all tasks of the previous run, disables hook callbacks (the trampolines stay and forward to the original methods) and clears the module cache.
 
-If your answer would look the same for two different games, it is a copy. Start again.
+Output also goes to a log file on the device that survives a game crash. The async output buffer holds 65536 characters and drops the oldest lines first. GET /api/lua/tasks can initialize the Lua state on the Unity main thread. A 503 reply means initialization or locking could not finish. Check the error before retrying.
 
-### Crash rules
+Item | Value | Notes
+--- | --- | ---
+Removed globals | list | dofile, loadfile, module, package, io, os, debug, newproxy, gcinfo
+Chunk timeout | 5 s | Raises "script timeout"
+Scheduler callback timeout | 1 s per call | Same error
+print | tabs | Joins values with tabs. Returned chunk values print one per line
+SyntaxError: ... | compile | Script did not parse
+RuntimeError: ... | runtime | Includes line and traceback
+TaskError (task N): ... | task | The task is killed
+MainThreadError: ... | main_thread | Error inside a main_thread callback
+AsyncCallbackError: ... | http | Error inside an async http callback
+[Hook N Class::Method] ... | hook | The original method runs afterwards
 
-LuaBNM calls native code directly. A bad call kills the game, and the user has to relaunch and start over. Follow these every time.
+### Example
 
-1. Unity calls run on the main thread. Install `set_tick_hook` once at the top of `main.lua` and keep per-frame logic inside `on_update` or `every` callbacks that run after it.
-2. Check every reference before use: `if not ref or not ref:is_valid() then return end`. Destroyed objects stay in Lua as dead references.
-3. Never call `find_objects_of_type` or `scene.get_objects` every frame. Cache the result and refresh it at most every 2 seconds.
-4. Skip inactive objects before reading their components: check `go.activeInHierarchy` and `continue` the loop body with an `if ... then` block. Lua 5.1 has no goto.
-5. Wrap the body of every periodic callback in `pcall`. On failure print the error once and stop that task. A failing callback that keeps running floods the log and can crash the game.
-6. Cache `find_class` and `get_method` results in locals at load time. Do not resolve names inside loops.
-7. Read vectors once per frame into locals. Every `t.position` read builds a new table.
-8. Do not call `http.request` on the main thread in a frame callback. Use `http.get_async` or `http.post_async`.
-9. While developing, run `dev.debug_pcall(true)` so swallowed Lua errors show up. `dev.guard(fn)` runs Lua code in a coroutine and catches Lua errors, but it does not catch native SIGSEGV or recover from a process crash. Native crash recovery is not implemented (`luabnm_capabilities.native_crash_recovery == false`). `dev.guard_calls` is retained as a compatibility setting but currently does not install a native crash guard.
-10. Never write to a field or call a method on an object you found by walking a class dump. Confirm the class, the member name and the parameter types with `ref:list_members()` first.
-11. Lua binary chunks are disabled. `loadstring` accepts text source only; `string.dump` is not exposed. The execution timeout is sticky across `pcall`, `xpcall`, and coroutine resume so Lua code cannot catch a timeout and continue indefinitely.
+~~~lua
+dev.debug_pcall(true)
+print(dev.log_path())
 
-Safe periodic loop:
+local ok, err = pcall(function()
+  error("something broke")
+end)
+print(ok, err)
+~~~
 
-```lua
+## Threads and the tick hook
+
+~~~text
+set_tick_hook(class, method)
+~~~
+
+A chunk started with Run asks for Unity main-thread execution. If no compatible frame hook can be installed, the run is rejected with a diagnostic and does not fall back to a worker thread.
+
+Scheduler callbacks (`every`, `after`, `on_update`, `on_game_start`) run on a background worker by default. Many Unity calls survive that, some crash the game. Install a tick hook once, or call `dev.main_tasks(true)`, to move task callbacks onto the main thread.
+
+`dev.info().on_main_thread` is the cheapest check for which thread you are on.
+
+### Example
+
+~~~lua
+if not has_tick_hook() then
+  local ok, err = pcall(set_tick_hook, "OVRManager", "LateUpdate")
+  if not ok then print("tick hook failed", err) end
+end
+
+print(dev.info().on_main_thread)
+print(dev.info().tick_hook, dev.info().main_pumping)
+~~~
+
+## Crash rules
+
+~~~text
+read before writing
+~~~
+
+LuaBNM calls native code directly. A bad call kills the game and you have to relaunch. These rules prevent most crashes.
+
+- Unity calls run on the main thread. Install `set_tick_hook` once at the top of `main.lua`.
+
+- Check every reference before use with `is_valid`. Destroyed objects stay in Lua as dead references.
+
+- Never call `find_objects_of_type` or `scene.get_objects` every frame. Cache the result and refresh it at most every 2 seconds.
+
+- Skip inactive objects before reading their components.
+
+- Wrap the body of every periodic callback in `pcall` and stop the task on the first error.
+
+- Cache `find_class` and `get_method` results in locals. Do not resolve names inside loops.
+
+- Read vectors once per frame into locals. Every `t.position` read builds a new table.
+
+- Do not call `http.request` in a frame callback. Use the async versions.
+
+- While developing, turn on `dev.debug_pcall(true)` and test risky calls inside `dev.guard`.
+
+- Never write to a field or call a method you found by walking a class dump without checking the type with `ref:list_members()` first.
+
+### Example
+
+~~~lua
 local function safe_every(seconds, fn)
   local failed = false
   return every(seconds, function()
@@ -80,33 +182,197 @@ local function safe_every(seconds, fn)
     end
   end)
 end
-```
 
-### Positioning, distances and rotation
+local cache = {}
+local cache_time = 0
 
-Most broken menus come from mixing world space and local space. Use this model and the math stays small.
+safe_every(0.5, function()
+  if get_time() - cache_time > 2 then
+    cache = find_objects_of_type("UnityEngine.Rigidbody")
+    cache_time = get_time()
+  end
+  for _, body in ipairs(cache) do
+    if is_valid(body) then
+      local velocity = body.velocity
+    end
+  end
+end)
+~~~
 
-Parent every button, label and icon to one `panel_root` object. Set their positions with `localPosition`. Move or rotate only `panel_root` in world space. Children follow, so the distance from the menu to a button is a fixed local offset and never needs a world calculation.
+## Lua and IL2CPP values
 
-Grid layout in local units (meters):
+~~~text
+argument and return conversion
+~~~
 
-```lua
+Method arguments convert by the declared IL2CPP parameter type, and return values convert back the same way. Overloads are picked by argument count first, then by types. A wrong count raises `method 'Name' expects N arguments, got M`.
+
+Structs come back boxed and readable. Reading a struct field boxes a copy, so to change the owner write the whole struct back.
+
+IL2CPP type | Lua value | Notes
+--- | --- | ---
+bool | boolean | Lua boolean
+int8 to uint64, float, double, char, IntPtr | number | Enums are plain numbers
+int64, uint64 | number or string | Pass a decimal or 0x hex string when the value can exceed 2^53, doubles round past that
+string | string | nil gives a null string, a null string comes back as nil
+Vector2/3/4, Quaternion, Color | table | From vec2, vec3, vec4, quat, color. Any table with x y z w or r g b a numbers works
+Object parameter | reference, nil or string | nil is null, a string becomes a managed string
+Other structs | boxed ref or address | Struct returns come back boxed
+ref / out parameters | address | Use memory.read* and memory.write*
+
+### Example
+
+~~~lua
+local t = some_object.transform
+local p = t.localPosition
+p.y = p.y + 1
+t.localPosition = p
+
+local bounds = some_collider.bounds
+print(bounds.center.x, bounds.size.y)
+
+player.ID = "28973212732379415"
+~~~
+
+## Object references
+
+~~~text
+reference userdata
+~~~
+
+`find_class`, `wrap`, component lookups, method returns and field reads return reference userdata. A reference stores a class and, for instances, an object pointer held by a GC handle, so the object cannot be collected while Lua holds it. A class reference has no instance and reads as the static side.
+
+Everything that is not a special member is looked up by name on the class and its parents. Properties read through the getter and write through the setter. Fields read and write directly. `ref:Name(args)` calls an instance method, `ref.Name(args)` a static one. An unknown name raises `member 'Name' not found`.
+
+Two references are equal with `==` when they point at the same object. `tostring(ref)` gives `Namespace.Class<ObjectName @ 0xADDRESS>`.
+
+### Example
+
+~~~lua
+local player = game_object.Find("GorillaPlayer")
+local body = player:get_component("UnityEngine.Rigidbody")
+body.velocity = vec3(0, 10, 0)
+player.transform.localScale = vec3(1.5, 1.5, 1.5)
+
+local pos = player.transform.position
+print(pos.x, pos.y, pos.z)
+print(tostring(player))
+~~~
+
+## Stripped builds
+
+~~~text
+has_class, list_assemblies
+~~~
+
+Games strip assemblies. `find_class` on a missing class returns an invalid reference instead of raising, so a script that assumes the class exists fails silently later. Check with `has_class` first and list what survived with `list_assemblies` and `list_classes`.
+
+Stripping also removes property accessors. Member lookup falls back to `get_X` and `set_X` methods automatically, and `list_properties` shows `getter` and `setter` flags so a script can check before reading.
+
+### Example
+
+~~~lua
+if not has_class("UnityEngine.AudioClip") then
+  error("this build has no AudioClip")
+end
+
+for _, name in ipairs(list_assemblies()) do
+  print(name)
+end
+
+for _, p in ipairs(find_class("UnityEngine.Camera"):list_properties("fieldOfView")) do
+  print(p.name, p.getter, p.setter)
+end
+~~~
+
+## MCP session
+
+~~~text
+POST /mcp
+~~~
+
+Connect to the local endpoint with an MCP client. Start with tools/list. Request `lua_api_docs` with a topic such as `arrays`. Search with `search_symbols`, reuse next_cursor as cursor until complete and check progress. Use scene_branch for children and dump_cancel to stop a scene export. Use lua_stop to request interruption. Check state after timeouts before repeating a change.
+
+### Example
+
+~~~json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"lua_api_docs","arguments":{"topic":"arrays"}}}
+~~~
+
+## Known limits
+
+~~~text
+Android · arm64-v8a
+~~~
+
+Lua numbers use doubles. Use ptr for full addresses. Method hooks require a compiled, supported register signature. A timeout cannot stop a blocking native call. Stripped builds can omit classes or methods. A hook can miss a frame while Lua is busy.
+
+Scene opens loaded scene roots on demand. Full hierarchy includes persistent objects and may stall. A dump skips complex fields and caps depth, time, size and preview. Recovery markers indicate interrupted operations, including forced app exits. Re-enable a feature only after checking the cause. Freeze covers intercepted calls only.
+
+Use a trusted debug device. Port 4192 can change memory and run code. Keep it off shared networks. Camera and game-specific samples need matching components. Device checks are pending.
+
+## Read class and instance data
+
+~~~text
+GET /api/allclasses?q=Camera&a=UnityEngine.CoreModule&limit=50&cursor=0
+~~~
+
+Use a private debug connection to port 4192. The items array contains a, ns, name and t. Pass the next_cursor string unchanged until it is null. A limit can be 1 to 500. Use path for an assembly/namespace/class filter. A request without parameters retains the legacy full array.
+
+GET /api/class accepts a, ns and n. Omit .dll or include it. The static flag is independent of the property setter flag s. val reads initialized static storage and auto-property backing fields. A null result can also mean unavailable or unsupported storage. Set values=0 to skip these reads. For a computed property, explicitly call its getter with invoke_method on the main thread. A getter can change game state.
+
+GET /api/object/info?addr=HEX&fields=1 adds bounded fields and props. Check truncated. The inspector can request live property values. Dictionary inspection skips unused and deleted entries. POST /api/invoke needs the declared argument types. Enum results use decimal text.
+
+)BNM";
+    if (topic == "menus" || topic == "panel_layout" || topic == "facing_player" || topic == "point_in_front" || topic == "hit_test" || topic == "read_game") return R"BNM(# Menus and placement
+
+## Panel layout
+
+~~~text
+localPosition grid
+~~~
+
+Most broken menus mix world space and local space. Parent every button, label and icon to one `panel_root` object, set their positions with `localPosition`, and move or rotate only `panel_root` in world space. The distance from the panel to a button is then a fixed local offset.
+
+A face that reads correctly looks along local +Z, so put children at negative local Z (-0.005 and smaller) to sit between the panel and the viewer. A world-space canvas with scale 0.001 makes one canvas unit equal one millimeter, so a 300 x 80 button is 0.3 m x 0.08 m. Do sizes and gaps in the same unit.
+
+Name | Type | Formula
+--- | --- | ---
+pitch_x | number | button_width + gap
+pitch_y | number | button_height + gap
+panel height | number | rows * pitch_y + 2 * padding
+panel width | number | cols * pitch_x + 2 * padding
+top_y | number | panel_height / 2 - padding - button_height / 2
+
+### Example
+
+~~~lua
 local function slot_position(col, row, cols, pitch_x, pitch_y, top_y)
   local x = (col - (cols - 1) / 2) * pitch_x
   local y = top_y - row * pitch_y
   return vec3(x, y, -0.005)
 end
-```
 
-- `pitch_x = button_width + gap`, `pitch_y = button_height + gap`.
-- Panel height = `rows * pitch_y + 2 * padding`. Panel width = `cols * pitch_x + 2 * padding`.
-- `top_y = panel_height / 2 - padding - button_height / 2`.
-- A face that reads correctly looks along local +Z. Put children at negative local Z (`-0.005` and smaller) so they sit between the panel and the viewer. Positive Z hides them behind the panel.
-- A world-space canvas with scale `0.001` makes one canvas unit equal one millimeter. A 300 x 80 button is then 0.3 m x 0.08 m. Do the arithmetic in the same unit for sizes and gaps.
+local button_w, button_h, gap, padding = 0.3, 0.08, 0.02, 0.03
+local cols, rows = 2, 4
+local pitch_x = button_w + gap
+local pitch_y = button_h + gap
+local panel_w = cols * pitch_x + 2 * padding
+local panel_h = rows * pitch_y + 2 * padding
+local top_y = panel_h / 2 - padding - button_h / 2
+~~~
 
-Facing the player. Text and canvases are readable from the side opposite their forward direction, so aim them away from the camera:
+## Facing the player
 
-```lua
+~~~text
+LookRotation(target - camera)
+~~~
+
+Text and canvases read correctly from the side opposite their forward direction, so aim them away from the camera. `LookRotation(target - camera)` is right. `LookRotation(camera - target)` mirrors the text. Zero the `y` component to keep the panel upright and skip the update when the vector is close to zero.
+
+### Example
+
+~~~lua
 local quaternion_class = find_class("UnityEngine.Quaternion")
 
 local function face_away_from(root_transform, camera_transform)
@@ -115,331 +381,889 @@ local function face_away_from(root_transform, camera_transform)
   if direction:length() < 0.001 then return end
   root_transform.rotation = quaternion_class.LookRotation(direction:normalized(), vec3(0, 1, 0))
 end
-```
+~~~
 
-`LookRotation(target - camera)` is correct. `LookRotation(camera - target)` mirrors the text. Zero the `y` component to keep the panel upright, and skip the update when the vector is near zero.
+## In front of a hand
 
-Placing in front of a hand or head. Take the source transform, move along its forward and up axes, and never add raw world offsets:
+~~~text
+origin + forward * d + up * h
+~~~
 
-```lua
+Take the source transform and move along its own forward and up axes. Never add raw world offsets. If the hand transform comes back nil, print the `class_name` of the candidate object and look for a child named like the controller or anchor. Do not fall back to the world origin, the menu would spawn at 0,0,0 and look invisible.
+
+### Example
+
+~~~lua
 local function point_in_front(source_transform, forward_distance, up_offset)
   local origin = source_transform.position
   local forward = source_transform.forward
   local up = source_transform.up
   return origin + forward * forward_distance + up * up_offset
 end
-```
+~~~
 
-Hit test for a poke or a ray. Convert the touch point into panel space, then compare against the button rectangle:
+## Hit test
 
-```lua
+~~~text
+InverseTransformPoint(world_point)
+~~~
+
+Convert the touch point into panel space and compare it against the button rectangle. Keep `depth` between 0.02 and 0.04 for a finger poke, smaller values miss fast hands.
+
+### Example
+
+~~~lua
 local function button_hit(panel_transform, world_point, center, half_w, half_h, depth)
   local local_point = panel_transform:InverseTransformPoint(world_point)
   return math.abs(local_point.x - center.x) <= half_w
     and math.abs(local_point.y - center.y) <= half_h
     and math.abs(local_point.z - center.z) <= depth
 end
-```
+~~~
 
-Keep `depth` between 0.02 and 0.04 for a finger poke. Smaller values miss fast hands.
+## Reading the game first
 
-If the hand transform returns nil, print `ref.class_name` of the candidate object and search for a child named like the controller or anchor. Do not fall back to the world origin: the menu spawns at 0,0,0 and looks invisible.
+~~~text
+workflow
+~~~
 
-### Reading the game before writing code
+Read before you write. The order below avoids most trial and error.
 
-1. `find_class("Namespace.Class", "Assembly-CSharp.dll")` and `:dump()` the classes that matter. Read real field names and types.
-2. Search for the singleton or the player class first: `Instance`, `Player`, `Manager`, `LocalPlayer`.
-3. Read a value, print it, and only then write to it.
-4. Hook one method, log its arguments, and build the feature from what you saw.
-5. Keep each mod in its own module and return a table with `enable`, `disable` and `update` functions. `main.lua` calls them.
+- Call `find_class("Namespace.Class", "Assembly-CSharp.dll")` and `:dump()` the classes that matter. Read the real field names and types.
 
-## Runtime facts
+- Look for the singleton or player class first: `Instance`, `Player`, `Manager`, `LocalPlayer`.
 
-- Language: Lua 5.1. Numbers are doubles, no integer type, no goto, no bitwise operators (use `bit`).
-- Standard libraries are open except these removed globals: `dofile`, `loadfile`, `module`, `package`, `io`, `os`, `debug`, `newproxy`, `gcinfo`.
-- One persistent Lua state. Globals and closures survive between Runs until Reset.
-- Chunk timeout: 5 seconds. Scheduler callback timeout: 1 second per call. A timeout raises "script timeout".
-- `print` joins values with tabs. Returned chunk values print one per line.
-- Errors are "SyntaxError: ..." (compile) or "RuntimeError: ..." with line and traceback (runtime). A scheduled task error prints `TaskError (task N): ...` and kills that task. `main_thread` errors print `MainThreadError: ...`, async http callback errors print `AsyncCallbackError: ...`, hook callback errors print "[Hook N Class::Method] ..." and the original method runs.
-- With `dev.debug_pcall(true)` every `pcall` that catches an error logs `PcallError: ...` to the output and logcat.
-- Output also lands in a log file on the device that survives a game crash: `dev.log_path()` gives the path, `dev.log_clear()` wipes it. The async output buffer caps at 65536 characters, oldest lines drop first.
-- Running a new file stops all tasks from the previous run, disables hook callbacks (trampolines stay installed and forward to the original methods) and clears the module cache.
+- Read a value and print it before you write to it.
 
-Threads:
+- Hook one method, log its arguments, and build the feature from what you saw.
 
-- A chunk started with Run requests Unity main-thread execution by default. If a compatible frame hook cannot be installed, execution is rejected with a diagnostic instead of silently falling back to a worker thread.
-- Scheduler callbacks (`every`, `after`, `on_update`, `on_game_start`) initially use the background worker while the Unity main-thread dispatcher is unavailable. The worker attempts to install the configured frame hook; after the dispatcher becomes active, the worker stops pumping and callbacks run from the main-thread pump. If dispatcher installation fails, worker fallback remains active, so Unity API calls from callbacks may be unsafe. `set_tick_hook` or `dev.main_tasks(true)` selects the main-thread dispatcher.
+- Keep each mod in its own module that returns `enable`, `disable` and `update`.
 
-## require(module_name)
+### Example
 
-Workspace modules work through `require`:
+~~~lua
+local player_class = find_class("GorillaLocomotion.Player", "Assembly-CSharp.dll")
+print(player_class:dump())
 
-```lua
-local movements = require("movements.lua")
-local utils = require("lib.utils")
-local init = require("lib/init.lua")
-```
+for _, field in ipairs(player_class:list_fields()) do
+  print(field.name, field.type)
+end
 
-- Dots become folder separators: `"lib.utils"` loads `lib/utils.lua`. A name ending in `.lua` is used as is. A folder name loads `folder/init.lua`.
-- A module runs once per Run and its return value is cached. A module that returns nothing gets `true`. Circular require raises an error.
-- Each Run clears the module cache, so edits apply on the next Run.
+local instance = player_class.Instance
+if is_valid(instance) then
+  print(instance.maxJumpSpeed)
+end
+~~~
 
-## Value conversion between Lua and IL2CPP
+)BNM";
+    if (topic == "probe") return R"BNM(# Active scripts
 
-Method arguments convert by the declared IL2CPP parameter type. Return values convert back the same way.
+## probe
 
-- `bool` - Lua boolean.
-- `int8..uint64, float, double, char, IntPtr` - Lua number. Enums are plain numbers. For `int64` and `uint64` pass a decimal or `0x` hex STRING when the value can exceed 2^53 (`self.ID = "28973212732379415"`), Lua doubles round past that.
-- `string` - Lua string. nil gives a null string, a null string comes back as nil.
-- `Vector2/3/4, Quaternion, Color` - tables from `vec2`, `vec3`, `vec4`, `quat`, `color`. Any table with `x, y, z, w` or `r, g, b, a` number fields is accepted too.
-- Object parameters - a reference, nil for null, or a string (converted to a managed string).
-- Other value types (structs) - pass a boxed struct reference or a raw address. Struct returns come back boxed and readable:
+~~~text
+probe.scan(value, type, limit)   probe.scan_signature(bytes, limit)
+~~~
 
-```lua
-local bounds = some_collider.bounds
-print(bounds.center.x, bounds.size.y)
-```
+Use the main thread. The scanner inspects numeric instance fields on active MonoBehaviours. It skips static fields and non-finite numbers. Use the string type for exact managed strings up to 128 UTF-8 bytes without embedded NUL. It does not search arbitrary memory or native instructions.
 
-- `ref` / `out` parameters arrive as raw addresses; use `memory.read*` / `memory.write*` on them.
-- Void methods return nothing. Overloads are picked by argument count first, then by types. A wrong count raises "method 'Name' expects N arguments, got M".
+The default type is int. Other choices are long, byte, float, double and any. Use a decimal string for a long above Lua's exact integer range. Call probe.scan(nil, "any") to list all numeric values. A snapshot holds at most 4096 hits by default. Pass a third argument from 1 through 50000. Check r.truncated. Enumeration stops at 8192 scripts and each object has a 128-member, 2 ms budget.
 
-Struct fields and struct returns are boxed IL2CPP objects. Reading `boxed.field` works, writing works, and struct field reads box a copy - assign through the owning object when you want to change the owner:
+For large scenes, create a job with probe.begin(value, type, limit). Call job:step() once per update until it returns true. Call job:cancel() to keep partial results. The initial script enumeration is synchronous. probe.scan runs all steps immediately and can stall a frame.
 
-```lua
-local t = some_object.transform
-local p = t.localPosition
-p.y = p.y + 1
-t.localPosition = p
-```
+Use #r, ipairs(r) or r:to_list(). Each entry includes object, address, offset, previous, value, field_name and class_name. entry:inspect() returns the object. Assigning r[i] = value writes through the existing managed field setter. The snapshot stays unchanged until r:next(value), r:changed() or r:unchanged(). Each filter replaces the result set.
 
-## Vectors, quaternions and colors
+probe.signature(r[i]) captures the current snapshot bytes. A unique numeric field may also be selected by its full Class.field path. Use sig.text, sig:save("sample"), probe.signature_load("sample") and sig:find(). probe.scan_signature("FC E0 ?? 00") compares one to eight bytes within each field. Patterns describe a value and may match unrelated fields. They expire when the value changes. In Assemblies, choose Generate Signature on a class or field, select an instance, then Copy or Send to scanner.
 
-Constructors:
+probe.find("Fixture.health") returns a managed member. Use field:get(instance), field:set(instance, value) or field:address(instance). Use method:call(instance, ...) with an unambiguous method. Pass nil for static calls. Use get_method with explicit parameter types for overloads.
 
-- `vec2(x, y) -> vector`
-- `vec3(x, y, z) -> vector`
-- `vec4(x, y, z, w) -> vector`
-- `quat(x, y, z, w) -> quaternion` - missing values default to 0 except w which defaults to 1
-- `color(r, g, b, a) -> color` - missing values default to 0 except a which defaults to 1
+Compatibility notes
 
-Fields: `x, y, z, w` on vectors and quats, `r, g, b, a` on colors. The tables are mutable.
+JSON now preserves embedded NUL in keys and values. Encode dense arrays or string-keyed objects. Sparse and mixed tables raise an error. Pass data explicitly to fs.write. Pass an empty string to truncate a file. Byte array entries must be integers from 0 to 255. Integer pack formats reject fractional and out-of-range values. Big-endian float packing now agrees with unpack. Negative unpack positions count from the end. Lua numbers still round some 64-bit values.
 
-Operators, component-wise with the shorter operand deciding the result length: `a + b`, `a - b`, `a * b`, `a / b` (division by zero gives 0), `vector * number`, `number * vector`, `vector / number`, `-a`, `a == b`. `tostring(v)` gives `(x, y, z)`.
+An ambiguous count-only get_method or get_generic_method now raises an error. For MCP search_symbols, follow next_cursor until null, even after an empty page. See docs/audit.md for verification limits.
 
-Methods: `v:length()`, `v:normalized()` (a zero vector stays zero), `v:dot(other)`, `v:distance(other)`.
+### Example
 
-```lua
+~~~lua
+local r = probe.scan(123132)
+for i, hit in ipairs(r) do
+  print(i, hit.class_name, hit.field_name, hit.value, hit.offset)
+end
+r:changed()
+~~~
+
+)BNM";
+    if (topic == "core" || topic == "print" || topic == "is_valid" || topic == "wrap" || topic == "get_time" || topic == "hex" || topic == "il2cpp_loaded" || topic == "ptr") return R"BNM(# Core and values
+
+## print / log_info
+
+~~~text
+print(...)   log_info(...)   log_warn(...)   log_error(...)
+~~~
+
+`print` joins its arguments with tabs and writes them to the output panel and the device log file. `log_info`, `log_warn` and `log_error` do the same and also write to the Android logcat with the matching priority, so you can see them with `adb logcat`.
+
+**On failure** Check types and validate references before use.
+
+### Example
+
+~~~lua
+print("hp", 100, true)
+log_info("script loaded")
+log_warn("player object is nil")
+log_error("hook failed")
+~~~
+
+## is_valid / type_name
+
+~~~text
+is_valid(value) -> boolean   type_name(value) -> string
+~~~
+
+`is_valid` answers whether a value is safe to use.
+
+- nil returns false.
+
+- Non-reference values return true.
+
+- A reference with an unresolved class returns false, which is what `find_class` gives for a class that does not exist.
+
+- An instance reference returns true when the pointer is plausible and, for UnityEngine.Object subclasses, `m_CachedPtr` is not null. Destroyed Unity objects return false.
+
+`type_name` returns the full class name for a reference, `"method"` for a method handle, `"vec"` for vector and color tables, and the Lua type name for everything else.
+
+**On failure** Check types and validate references before use.
+
+### Example
+
+~~~lua
+local player = scene.find_object("Player")
+if is_valid(player) then
+  print(type_name(player))
+end
+
+print(type_name(vec3(0, 0, 0)))
+print(type_name(42))
+~~~
+
+## wrap
+
+~~~text
+wrap(address) -> reference | nil
+~~~
+
+Casts a numeric address into a reference after plausibility checks on the pointer and its class pointer. It returns nil when the address looks invalid. Use it when you got a pointer from `memory.read64` or from a hook argument.
+
+**On failure** Check types and validate references before use.
+
+### Example
+
+~~~lua
+local address = memory.read64(base + 0x18)
+local ref = wrap(address)
+if ref then
+  print(ref.class_name, hex(ref.addr))
+end
+~~~
+
+## get_time
+
+~~~text
+get_time() -> number
+~~~
+
+Monotonic seconds. Only differences between two calls mean anything. Use it for cooldowns and for measuring how long something took.
+
+**On failure** Check types and validate references before use.
+
+### Example
+
+~~~lua
+local last_toggle = 0
+
+local function can_toggle()
+  if get_time() - last_toggle < 0.5 then return false end
+  last_toggle = get_time()
+  return true
+end
+~~~
+
+## hex / parse_hex
+
+~~~text
+hex(address) -> string   parse_hex(text) -> number
+~~~
+
+Use hex for unsigned 64-bit addresses. parse_hex converts to a Lua number and may round large values. Use ptr to keep all bits.
+
+**On failure** Check types and validate references before use.
+
+### Example
+
+~~~lua
+print(hex(ptr("18446744073709551615")), parse_hex("0x24"))
+~~~
+
+## il2cpp_loaded
+
+~~~text
+il2cpp_loaded() -> boolean
+~~~
+
+True once the IL2CPP runtime is ready. Scripts that run very early can check it before touching any class.
+
+**On failure** Check types and validate references before use.
+
+### Example
+
+~~~lua
+if not il2cpp_loaded() then
+  print("il2cpp is not ready yet")
+  return
+end
+~~~
+
+## 64-bit pointers
+
+~~~text
+ptr(address) -> pointer
+~~~
+
+Pass an exact nonnegative number through 2^53 − 1, a decimal or hex string, or another pointer. Add or subtract an exact byte offset. Compare pointers directly. Overflow and invalid input raise errors. Use the original allocation when freeing memory.
+
+**On failure** Pass a decimal or hex string when an address exceeds the exact Lua number range.
+
+### Example
+
+~~~lua
+local p = ptr("0xB400001234567890")
+print(hex(p + 4), p < p + 4)
+~~~
+
+)BNM";
+    if (topic == "vectors" || topic == "vec_ctor" || topic == "quat" || topic == "color") return R"BNM(# Vectors and colors
+
+## vec2 / vec3 / vec4
+
+~~~text
+vec2(x, y)   vec3(x, y, z)   vec4(x, y, z, w)
+~~~
+
+Constructors for vector tables. The fields are `x`, `y`, `z`, `w` and the tables are mutable. Any table with number fields named `x`, `y`, `z` or `w` is accepted wherever a vector is expected.
+
+Operators work component-wise and the shorter operand decides the result length: `a + b`, `a - b`, `a * b`, `a / b`, `vector * number`, `number * vector`, `vector / number`, `-a` and `a == b`. Division by zero gives 0. `tostring(v)` gives `(x, y, z)`.
+
+Method | Returns | Notes
+--- | --- | ---
+v:length() | number | Length of the vector
+v:normalized() | vector | A zero vector stays zero
+v:dot(other) | number | Dot product
+v:distance(other) | number | Distance between two points
+
+**On failure** Pass numeric components in the order shown.
+
+### Example
+
+~~~lua
+local a = vec3(1, 2, 3)
+local b = vec3(0, 1, 0)
+print(a + b, a * 2, -a)
+print(a == vec3(1, 2, 3))
+print(tostring(a))
+~~~
+
+### Direction and distance
+
+~~~lua
+local hand_pos = vec3(0, 1, 0)
+local target_pos = vec3(2, 1, 4)
 local dir = (target_pos - hand_pos):normalized()
+print(dir, hand_pos:distance(target_pos), dir:dot(vec3(0, 0, 1)))
+~~~
+
+## quat
+
+~~~text
+quat(x, y, z, w) -> quaternion
+~~~
+
+Creates a quaternion table. Missing values default to 0 except `w`, which defaults to 1, so `quat()` is the identity rotation.
+
+**On failure** Pass numeric components in the order shown.
+
+### Example
+
+~~~lua
+local identity = quat()
+local rot = quat(0, 0.7071, 0, 0.7071)
+some_transform.rotation = rot
+~~~
+
+## color
+
+~~~text
+color(r, g, b, a) -> color
+~~~
+
+Creates a color table with `r`, `g`, `b`, `a` from 0 to 1. Missing values default to 0 except `a`, which defaults to 1. A color with three components gets alpha 1 when returned from a hook.
+
+**On failure** Pass numeric components in the order shown.
+
+### Example
+
+~~~lua
+local red = color(1, 0, 0)
 local half_red = color(1, 0, 0, 0.5)
-```
+renderer.material.color = half_red
+~~~
 
-## Object references
+)BNM";
+    if (topic == "classes" || topic == "find_class" || topic == "has_class" || topic == "assembly" || topic == "ref_basic" || topic == "get_set_field" || topic == "get_method" || topic == "ref_new" || topic == "components" || topic == "ref_misc" || topic == "builtin_resource" || topic == "generic" || topic == "new_struct") return R"BNM(# Classes and members
 
-`find_class`, `wrap`, component lookups, method returns and field reads give back reference userdata. A reference stores a class and, for instances, an object pointer protected by a GC handle, so the object cannot be collected while Lua holds it. A class reference (from `find_class`) has no instance and reads as the static side.
+## find_class
 
-Special members on every reference:
+~~~text
+find_class(full_name, [assembly_name]) -> class reference
+~~~
 
-- `ref.addr -> number` - object address, 0 for class references
-- `ref.class_name -> string`, `ref.full_name -> string`
-- `ref:is_valid() -> boolean`
-- `ref:get_class() -> class reference`
-- `ref:get_field(name) -> value`, `ref:set_field(name, value)`
-- `ref:get_method(name, [argc]) -> method handle`
-- `ref:get_generic_method(name, [argc]) -> open generic method handle`
-- `ref:get_component(type)`, `ref:add_component(type)`, `ref:get_component_in_children(type)`
-- `ref:destroy([delay_seconds])`
-- `ref:find_objects() -> table` - all live objects of this class
-- `ref:new(...) -> reference` - constructs an instance, picking the `.ctor` overload by arguments
-- `ref:debug_info() -> string`
-- reflection sugar: `ref:list_methods([filter, inherited])`, `ref:list_fields()`, `ref:list_properties()`, `ref:list_members()`, `ref:list_parents()`, `ref:list_interfaces()`, `ref:list_nested()`, `ref:class_info()`, `ref:dump()`
+Looks up a class by its namespace-qualified name. The text after the last dot is the class name and the rest is the namespace. The optional assembly name restricts the lookup, for example `"Assembly-CSharp.dll"`. Results are cached.
 
-The `type` argument of the component functions is a full class name string like `"UnityEngine.Rigidbody"` or a class reference.
+A missing class does not raise. The returned reference is invalid, so check it with `is_valid` or `has_class`. Unqualified names can resolve a unique match. Qualify names when assemblies collide.
 
-Everything else is looked up by member name on the class and its parents:
+**On failure** Check is_valid and the declared member type. A mismatched signature can raise a Lua error.
 
-- Properties: `ref.Name` reads through the getter, `ref.Name = value` writes through the setter.
-- Fields: `ref.Name` reads, `ref.Name = value` writes.
-- Methods: `ref:Name(args)` for instance methods, `ref.Name(args)` for statics.
-- Unknown names raise "member 'Name' not found".
+### Example
 
-References compare with `==` when they point at the same object. `tostring(ref)` gives `Namespace.Class<ObjectName @ 0xADDRESS>`.
-
-```lua
-local player = game_object.Find("GorillaPlayer")
-local body = player:get_component("UnityEngine.Rigidbody")
-body.velocity = vec3(0, 10, 0)
-player.transform.localScale = vec3(1.5, 1.5, 1.5)
-local pos = player.transform.position
-print(pos.x, pos.y, pos.z)
-```
-
-### is_valid(value) -> boolean
-
-- nil -> false
-- non-reference values -> true
-- reference with an unresolved class -> false (`find_class` returns such a reference when the class does not exist)
-- instance reference -> true only when the pointer is plausible and, for UnityEngine.Object subclasses, `m_CachedPtr` is non-null. Destroyed Unity objects return false.
-
-Check `is_valid` before touching objects that can be destroyed at any time.
-
-### type_name(value) -> string
-
-reference -> full class name, method handle -> "method", vector or color table -> "vec", anything else -> the Lua type name.
-
-### wrap(address) -> reference or nil
-
-Casts a numeric address into a reference after plausibility checks on the pointer and its class pointer. Returns nil when the address looks invalid.
-
-### find_class(full_name, [assembly_name]) -> class reference
-
-Looks up a class by namespace-qualified name. The text after the last dot is the class name, the rest is the namespace. The optional assembly name restricts the lookup, for example "Assembly-CSharp.dll". Results are cached. A missing class does not raise - the returned reference is just invalid.
-
-```lua
+~~~lua
 local photon = find_class("Photon.Pun.PhotonNetwork")
-if is_valid(photon) then photon.Disconnect() end
-```
+if is_valid(photon) then
+  photon.Disconnect()
+end
 
-### has_class(full_name, [assembly_name]) -> boolean
+local player = find_class("Player", "Assembly-CSharp.dll")
+print(player.full_name)
+~~~
 
-True when the class exists right now. Use it instead of assuming a class survived stripping.
+## has_class
 
-### assembly(name)
+~~~text
+has_class(full_name, [assembly_name]) -> boolean
+~~~
 
-Assembly-scoped lookups:
+True when the class exists in this build right now. Use it up front instead of assuming a class survived stripping.
 
-- `assembly(name):namespace(ns):class(class_name, [address]) -> reference` - wraps `address` instead of looking up when a nonzero address is given
-- `assembly(name):class(full_class_name, [address]) -> reference`
+**On failure** Check is_valid and the declared member type. A mismatched signature can raise a Lua error.
 
-```lua
+### Example
+
+~~~lua
+if not has_class("UnityEngine.XR.InputDevices") then
+  error("this game does not use Unity XR")
+end
+~~~
+
+## assembly
+
+~~~text
+assembly(name):namespace(ns):class(name, [address])
+assembly(name):class(full_name, [address])
+~~~
+
+Assembly-scoped lookup. A nonzero `address` wraps that address instead of looking the class up.
+
+**On failure** Check is_valid and the declared member type. A mismatched signature can raise a Lua error.
+
+### Example
+
+~~~lua
 local player_class = assembly("Assembly-CSharp.dll"):namespace("GorillaLocomotion"):class("Player")
-```
+local same = assembly("Assembly-CSharp.dll"):class("GorillaLocomotion.Player")
+~~~
 
-### Method handles
+## ref.addr / class_name / full_name
 
-`ref:get_method(name, [argc]) -> handle` returns a method bound to that reference's instance. Class references give static handles. A missing method gives an invalid handle.
+~~~text
+ref.addr   ref.class_name   ref.full_name   ref:is_valid()   ref:get_class()
+~~~
 
-`ref:get_generic_method(name, [argc]) -> handle` explicitly selects an open generic method definition. Close it before invoking it with `handle:make_generic(type1, type2, ...)`. Each generic type can be a full managed class name or a class reference.
+Special members on every reference.
 
-- `handle(args...)` or `handle:invoke(args...)` - calls a closed method
-- `handle:is_valid()`, `handle:get_name()`, `handle:get_param_count()`, `handle:get_return_type()`
-- `handle:make_generic(type1, type2, ...)` - returns a new handle for the closed generic method
-- `handle:set_instance(ref_or_nil)` - rebinds the instance, nil for static
+- `ref.addr` is the object address, 0 for a class reference.
 
-```lua
-local generic_method = player:get_generic_method("Convert", 1)
-local convert_string = generic_method:make_generic("System.String")
-if convert_string:is_valid() then
-  local result = convert_string("value")
+- `ref.class_name` is the short class name, `ref.full_name` the namespace-qualified one.
+
+- `ref:is_valid()` is the method form of `is_valid(ref)`.
+
+- `ref:get_class()` returns the class reference of an instance.
+
+**On failure** Check is_valid and the declared member type. A mismatched signature can raise a Lua error.
+
+### Example
+
+~~~lua
+local cam = scene["Main Camera"]
+print(cam.class_name, cam.full_name, hex(cam.addr))
+print(cam:get_class().full_name)
+~~~
+
+## get_field / set_field
+
+~~~text
+ref:get_field(name) -> value   ref:set_field(name, value)
+~~~
+
+Explicit field access. Fields and properties also read and write as `ref.name`, which is shorter and usually what you want. Use `get_field` and `set_field` when the name collides with a method or a Lua keyword.
+
+A property without a getter falls back to a `get_name` method, and a missing setter falls back to `set_name`. A property that only has a setter raises `property 'X' has no getter` on read. get_field also checks properties and compiler backing fields. Check suggested names when lookup fails.
+
+**On failure** Check is_valid and the declared member type. A mismatched signature can raise a Lua error.
+
+### Example
+
+~~~lua
+local speed = player:get_field("maxJumpSpeed")
+player:set_field("maxJumpSpeed", speed * 2)
+player.maxJumpSpeed = speed * 2
+~~~
+
+## get_method / method handles
+
+~~~text
+ref:get_method(name, [argc_or_signature]) -> handle
+~~~
+
+Returns a method bound to the instance of that reference. A class reference gives static handles. A missing method gives an invalid handle, so check it before calling. Cache handles in locals.
+
+Handles are callable directly. The handle also has helper methods. Use a comma-separated signature to select a concrete overload. Prefer a closed method over an open generic. A missing signature raises an error with candidates.
+
+Member | Returns | Notes
+--- | --- | ---
+handle(args...) | any | Calls the method, same as handle:invoke
+handle:invoke(args...) | any | Calls the method
+handle:is_valid() | boolean | False when the method was not found
+handle:get_name() | string | Method name
+handle:get_param_count() | number | Declared parameter count
+handle:get_return_type() | string | Return type name
+handle:set_instance(ref_or_nil) | nothing | Rebinds the instance, nil for static
+
+**On failure** A missing signature raises a Lua error. Check list_methods and pass the declared parameter types in order.
+
+### Example
+
+~~~lua
+local method = player:get_method("Awake", 0)
+if method:is_valid() then
+  method()
 end
-```
 
-Open generic definitions cannot be invoked. Ordinary overload selection skips them until the generic arguments are supplied.
+local set_active = scene["Menu"]:get_method("SetActive", 1)
+set_active(false)
+print(set_active:get_name(), set_active:get_param_count(), set_active:get_return_type())
+~~~
 
-`System.Threading.Tasks.Task` and `Task<T>` objects are exposed as normal managed references. Their `Status`, `IsCompleted`, `IsFaulted`, `IsCanceled`, `Exception` and, for `Task<T>`, `Result` properties can be read through the normal property syntax. Read `Result` only after `IsCompleted` is true and the task is neither faulted nor canceled, because the getter blocks while the task is incomplete.
+### Rebinding one handle to many objects
 
-### get_builtin_resource(type, path) -> reference or nil
-
-Loads a built-in Unity resource through `UnityEngine.Resources.GetBuiltinResource`. Common font paths: "Arial.ttf", "LegacyRuntime.ttf".
-
-```lua
-local font = get_builtin_resource("UnityEngine.Font", "LegacyRuntime.ttf")
-```
-
-## Scene queries
-
-- `scene.get_objects() -> table` - every live `UnityEngine.GameObject`. Cache it, never call per frame.
-- `scene.find_object(name) -> reference or nil` - `GameObject.Find`, active objects only
-- `scene.find_objects_of_type(type) -> table` - references of that class
-- `scene.SomeName` or `scene["Some Name"]` - shorthand for `find_object`
-- `find_object(name)` and `find_objects_of_type(type)` exist as globals too
-- `destroy(object_or_address, [delay_seconds])` - `UnityEngine.Object.Destroy`, also `ref:destroy([delay])`
-
-```lua
-local camera = scene["Main Camera"]
+~~~lua
+local get_name = find_class("UnityEngine.Object"):get_method("get_name", 0)
 for _, body in ipairs(find_objects_of_type("UnityEngine.Rigidbody")) do
-  print(body.gameObject.name)
+  get_name:set_instance(body)
+  print(get_name())
 end
-destroy(camera, 2.0)
-```
+~~~
 
-## Scheduler and the main thread
+## ref:new
 
-All timed callbacks share one task list. Every task has a numeric id.
+~~~text
+ref:new(...) -> reference
+~~~
 
-- `on_update(fn) -> id` - repeats every pump, zero interval
-- `every(seconds, fn) -> id` - repeats every N seconds, negatives clamp to 0
-- `after(seconds, fn) -> id` - one shot after N seconds
-- `cancel(id) -> boolean`, `cancel_all()`
-- `get_time() -> number` - monotonic seconds, only differences are meaningful
-- `on_game_start(fn) -> id` - waits until the first Unity frame rendered (`Time.frameCount > 0`, checked every 0.25 s) and then runs `fn` once. Use it for code that needs a live scene.
-- `main_thread(fn)` - queues `fn` onto the Unity main thread. The queue is pumped from Unity frames once a frame hook exists; if no frame hook can be installed, registration fails with an explicit error instead of silently running the callback on a worker thread. General method invocation also rejects methods declared on `UnityEngine` namespaces or `UnityEngine.Object` subclasses when the caller is not the captured main thread; custom game/plugin methods that call Unity internally cannot be identified by this metadata-only gate.
+Constructs an instance of the class and picks the `.ctor` overload by argument count, then by types.
 
-Pumping:
+**On failure** Check is_valid and the declared member type. A mismatched signature can raise a Lua error.
 
-- By default a background worker thread pumps due tasks about every 8 ms. Unity API calls from that thread work for many things but can crash on others.
-- `set_tick_hook(full_class_name, method_name, [assembly_name]) -> boolean` installs a native hook on a zero argument void method (a game class Update or FixedUpdate for example). After it succeeds, tasks and the `main_thread` queue pump on the Unity main thread, throttled to once per 4 ms, and the background worker stops pumping.
-- Only one tick hook can exist and it cannot be removed. Guard it with `has_tick_hook()`.
-- Errors: "tick hook is already installed", "class 'X' not found", "method 'Y' without arguments not found", "method 'Y' must return void", "failed to hook 'Y'".
-- `dev.main_tasks(true)` moves all scheduler callbacks onto the main thread once frame hooks exist.
-- Re-running code manually inside one chunk stacks tasks - call `cancel_all()` first.
+### Example
 
-```lua
-if not has_tick_hook() then
-  pcall(set_tick_hook, "GorillaLocomotion.Player", "FixedUpdate", "Assembly-CSharp.dll")
+~~~lua
+local texture = find_class("UnityEngine.Texture2D"):new(2, 2, 4, false)
+local obj = find_class("UnityEngine.GameObject"):new("my_object")
+print(texture.width, obj.name)
+~~~
+
+## get_component / add_component
+
+~~~text
+ref:get_component(type)   ref:add_component(type)   ref:get_component_in_children(type)
+~~~
+
+Component lookups on a GameObject or Component reference. The `type` is a full class name string such as `"UnityEngine.Rigidbody"` or a class reference. They return a reference or nil.
+
+**On failure** Check is_valid and the declared member type. A mismatched signature can raise a Lua error.
+
+### Example
+
+~~~lua
+local go = scene["Player"]
+local body = go:get_component("UnityEngine.Rigidbody")
+if body then body.mass = 5 end
+
+local light = go:add_component("UnityEngine.Light")
+local child_renderer = go:get_component_in_children("UnityEngine.Renderer")
+~~~
+
+## destroy / find_objects / debug_info
+
+~~~text
+ref:destroy([delay])   ref:find_objects() -> table   ref:debug_info() -> string
+~~~
+
+`ref:destroy` calls `UnityEngine.Object.Destroy`, with an optional delay in seconds. On a class reference, `ref:find_objects()` returns every live object of that class. `ref:debug_info()` returns a short text with the class, pointer and validity for troubleshooting.
+
+**On failure** Check is_valid and the declared member type. A mismatched signature can raise a Lua error.
+
+### Example
+
+~~~lua
+local cubes = find_class("UnityEngine.BoxCollider"):find_objects()
+print(#cubes)
+cubes[1]:destroy(2.0)
+print(cubes[1]:debug_info())
+~~~
+
+## get_builtin_resource
+
+~~~text
+get_builtin_resource(type, path) -> reference | nil
+~~~
+
+Loads a built-in Unity resource through `UnityEngine.Resources.GetBuiltinResource`. Common font paths are `"Arial.ttf"` and `"LegacyRuntime.ttf"`.
+
+**On failure** Check is_valid and the declared member type. A mismatched signature can raise a Lua error.
+
+### Example
+
+~~~lua
+local font = get_builtin_resource("UnityEngine.Font", "LegacyRuntime.ttf")
+if font then
+  label_text.font = font
 end
+~~~
 
-on_game_start(function()
-  print("first frame", time.frameCount)
+## Generic overloads
+
+~~~text
+ref:get_generic_method(name, [argc]) -> handle
+handle:make_generic(...) -> handle
+~~~
+
+Inspect parameter types first. A numeric count alone can be ambiguous. Open generics need concrete type arguments and generated native code. Missing instantiations can fail on IL2CPP.
+
+**On failure** Check is_valid and the declared member type. A mismatched signature can raise a Lua error.
+
+### Example
+
+~~~lua
+local marshal = find_class("System.Runtime.InteropServices.Marshal")
+print(marshal:get_method("AllocHGlobal", "System.Int32"):is_valid())
+~~~
+
+## Box a value type
+
+~~~text
+new_struct(type, [fields]) -> reference
+box(type, [fields]) -> reference
+unbox(value) -> table
+~~~
+
+box is an alias of new_struct. Give a type name or class and a table keyed by instance field. Omitted fields start at zero. Pass the boxed result to methods expecting that struct. unbox copies fields into a Lua table. Unknown fields and unsupported layouts raise errors. Limit 1024 bytes.
+
+**On failure** Check the field list and type size. A class reference alone has no payload to unbox.
+
+### Example
+
+~~~lua
+local v = box("UnityEngine.Vector3", {x=2,y=3,z=4})
+print(unbox(v).x)
+print(find_class("UnityEngine.Vector3"):Dot(v, v))
+~~~
+
+)BNM";
+    if (topic == "scene" || topic == "scene_get_objects" || topic == "scene_find_object" || topic == "find_objects_of_type" || topic == "destroy" || topic == "assets") return R"BNM(# Scene
+
+## scene.get_objects
+
+~~~text
+scene.get_objects() -> table
+~~~
+
+Every live `UnityEngine.GameObject`. It can be thousands of objects, so cache the result and refresh it at most every 2 seconds. Never call it per frame.
+
+**On failure** Check main thread access and whether the object still exists.
+
+### Example
+
+~~~lua
+local all = scene.get_objects()
+print(#all)
+
+for _, go in ipairs(all) do
+  if go.activeInHierarchy and go.name:find("Button") then
+    print(go.name)
+  end
+end
+~~~
+
+## scene.find_object
+
+~~~text
+scene.find_object(name) -> reference | nil
+scene.Name   scene["Some Name"]
+find_object(name)
+~~~
+
+Wraps `GameObject.Find`, so it only sees active objects. `scene.Name` and `scene["Some Name"]` are shorthand for the same call, and `find_object` exists as a global.
+
+**On failure** Check main thread access and whether the object still exists.
+
+### Example
+
+~~~lua
+local camera = scene["Main Camera"]
+local menu = scene.find_object("Menu Root")
+if is_valid(menu) then
+  menu:SetActive(false)
+end
+~~~
+
+## find_objects_of_type
+
+~~~text
+scene.find_objects_of_type(type) -> table
+find_objects_of_type(type) -> table
+~~~
+
+All live objects of one class, returned as references. Cache the result, do not call it every frame.
+
+**On failure** Check main thread access and whether the object still exists.
+
+### Example
+
+~~~lua
+local bodies = find_objects_of_type("UnityEngine.Rigidbody")
+for _, body in ipairs(bodies) do
+  print(body.gameObject.name, body.mass)
+end
+~~~
+
+## destroy
+
+~~~text
+destroy(object_or_address, [delay_seconds])
+~~~
+
+`UnityEngine.Object.Destroy` with an optional delay. It accepts a reference or a raw address. The reference form `ref:destroy([delay])` does the same.
+
+**On failure** Check main thread access and whether the object still exists.
+
+### Example
+
+~~~lua
+destroy(panel_root, 0.5)
+panel_root:destroy()
+~~~
+
+## Loaded assets
+
+~~~text
+scene.find_objects_of_type_all(type) -> managed array
+~~~
+
+On the Unity main thread, query Resources.FindObjectsOfTypeAll for inactive objects and loaded assets. This can be expensive. A stripped or unloaded type may be unavailable.
+
+**On failure** Check main thread access and whether the object still exists.
+
+### Example
+
+~~~lua
+if has_class("TMPro.TMP_FontAsset") then
+  local fonts = scene.find_objects_of_type_all("TMPro.TMP_FontAsset")
+  print(#fonts)
+end
+~~~
+
+)BNM";
+    if (topic == "scheduler" || topic == "on_update" || topic == "cancel" || topic == "on_game_start" || topic == "main_thread" || topic == "set_tick_hook" || topic == "status") return R"BNM(# Scheduler
+
+## on_update / every / after
+
+~~~text
+on_update(fn) -> id
+every(seconds, fn) -> id
+after(seconds, fn) -> id
+~~~
+
+All timed callbacks share one task list and every task has a numeric id.
+
+- `on_update` runs on every pump with zero interval.
+
+- `every` repeats every N seconds. Negative values clamp to 0.
+
+- `after` runs once after N seconds.
+
+The background worker pumps due tasks about every 8 ms. After `set_tick_hook` succeeds, tasks pump on the Unity main thread, throttled to once per 4 ms. A callback that runs longer than 1 second raises `script timeout`.
+
+**On failure** Check the callback, task id and main thread pump.
+
+### Example
+
+~~~lua
+local count = 0
+
+local id = every(1, function()
+  count = count + 1
+  print("tick", count)
+  if count >= 5 then cancel(id) end
 end)
 
+after(10, function()
+  print("ten seconds passed")
+end)
+
+on_update(function()
+  local dt = time.deltaTime
+end)
+~~~
+
+## cancel / cancel_all
+
+~~~text
+cancel(id) -> boolean
+cancel_all()
+~~~
+
+`cancel` stops one task and returns whether it existed. `cancel_all` stops every task. Running code manually several times inside one chunk stacks tasks, so call `cancel_all()` at the top of a script you re-run often. Pressing Run on a new file already cancels the tasks of the previous run.
+
+**On failure** Check the callback, task id and main thread pump.
+
+### Example
+
+~~~lua
+cancel_all()
+
+local blink = every(0.5, function()
+  print("blink")
+end)
+
+after(3, function()
+  print(cancel(blink))
+end)
+~~~
+
+## on_game_start
+
+~~~text
+on_game_start(fn) -> id
+~~~
+
+Waits until Unity rendered its first frame (`Time.frameCount > 0`, checked every 0.25 s) and then runs `fn` once. Use it for anything that needs a live scene.
+
+**On failure** Check the callback, task id and main thread pump.
+
+### Example
+
+~~~lua
+on_game_start(function()
+  print("first frame", time.frameCount)
+  local player = scene["Player"]
+end)
+~~~
+
+## main_thread
+
+~~~text
+main_thread(fn)
+~~~
+
+Queues `fn` onto the Unity main thread. The queue pumps from Unity frames once a frame hook exists. If no hook can be installed, registration fails with an explicit error and does not run the callback on a worker thread. Errors inside `fn` print `MainThreadError: ...`.
+
+**On failure** Check the callback, task id and main thread pump.
+
+### Example
+
+~~~lua
 main_thread(function()
   scene["Main Camera"].tag = "EditorOnly"
 end)
-```
+~~~
 
-## Native method hooks
+## set_tick_hook / has_tick_hook
 
-`hook_method(class_name, method_name, selector, callback, [assembly_name]) -> hook_id`
+~~~text
+set_tick_hook(class_name, method_name, [assembly_name]) -> boolean
+has_tick_hook() -> boolean
+~~~
 
-Installs a native hook on a compiled IL2CPP method. The Lua callback runs synchronously on the calling thread of the hooked method. Lua state access is serialized with a mutex, so hooks and the console never run at the same time.
+Installs a native hook on a zero-argument void method, for example a game `Update` or `FixedUpdate`. After it succeeds, tasks and the `main_thread` queue pump on the Unity main thread and the background worker stops pumping.
 
-The selector picks the overload:
+Only one tick hook can exist and it cannot be removed, so guard the call with `has_tick_hook()`. Possible errors: `tick hook is already installed`, `class 'X' not found`, `method 'Y' without arguments not found`, `method 'Y' must return void` and `failed to hook 'Y'`.
 
-- a number - exact parameter count, not counting self
-- a string - signature like `"float,string"` using short type names (int, uint, long, ulong, short, ushort, byte, sbyte, float, bool map to their full names)
-- nil - only valid when exactly one overload exists
+**On failure** Check the callback, task id and main thread pump.
 
-When several overloads match, the error lists every candidate signature.
+### Example
 
-Callback arguments: reference-type instance methods get `self` first, then the declared parameters. Static methods get only the declared parameters. Booleans and 8/16/32-bit integers come as numbers; 64-bit integers are numbers only within Lua's exact integer range and decimal strings outside it. Strings are Lua strings, objects are references, floats and doubles are numbers, `Vector2/3/4` and `Color` are vec tables, `ref`/`out` parameters are hexadecimal address strings (raw native addresses, not typed Lua references), and supported value-type parameters are `{type, size, data}` tables containing the raw bytes. Value-type instance methods are rejected because their unboxed `this` pointer is not a managed object reference.
+~~~lua
+if not has_tick_hook() then
+  local ok, err = pcall(set_tick_hook, "GorillaLocomotion.Player", "FixedUpdate", "Assembly-CSharp.dll")
+  if not ok then print(err) end
+end
+~~~
 
-Limits: at most 16 declared parameters, but every parameter must fit the register-only thunk. IL2CPP reserves `x0` for the hidden `this` argument (null for static methods) and `x7` for the hidden `MethodInfo*`; therefore declared GP arguments can use only `x1` through `x6` (six registers). Floating-point arguments can use `v0` through `v7` (eight registers). HFA structs use the FP registers; other supported structs use GP registers or an indirect pointer. Signatures needing caller-stack arguments are rejected. General custom aggregate returns are unsupported; scalar returns plus the supported float/vector return forms are accepted. Generic methods and different `MethodInfo` records sharing one native body are rejected.
+## Main thread status
 
-Slot budget: 256 hooks for word-sized returns (numbers, bools, enums, strings, objects, void), 48 hooks for `float`, `double`, `Vector2/3/4`, `Color` returns. Re-registering the exact same `MethodInfo` updates its callback and resets its call counter. A different method metadata record with the same native address is rejected rather than aliased.
+~~~text
+is_main_thread() -> boolean
+main_thread_status() -> table
+luabnm_capabilities() -> table
+~~~
 
-Return behavior:
+Check the thread and runtime before calling Unity. An unavailable pump can cause timeouts.
 
-- void method - return `nil`, `true` or `"original"` to run the original; return `false` or any other non-nil value to skip it.
-- non-void method - return `nil` or `"original"` to run the original, return a compatible value to replace the result: numbers for numeric and enum returns, decimal strings for out-of-range 64-bit values, strings for string returns, references or strings for object returns (`{addr = 0x...}` for any pointer you built), vec tables for `Vector2/3/4` and `Color` returns (a color with 3 components gets alpha 1).
-- `hook_original(...)` can call the original from inside the callback. If it has already been called, returning `nil` or `"original"` reuses that result instead of calling it a second time.
-- `HOOK_NULL` - a null reference for string and object returns.
+**On failure** Check the callback, task id and main thread pump.
 
-Management:
+### Example
 
-- `unhook_method(hook_id) -> boolean` (alias `disable_method_hook`) - disables the callback, but leaves the Dobby detour installed and the slot permanently reserved for this process session.
-- `unhook_all_methods() -> number` - disables every active callback, returns the count; it does not remove detours or free slots.
-- `has_method_hook(hook_id) -> boolean`
-- `hook_list() -> table` - array of `{id, name, active, calls}`
-- `get_hook(hook_id) -> table or nil` - `{id, name, active, calls, is_static, param_count, return_type, address}`
-- `set_hook_callback(hook_id, fn) -> boolean` - swaps the callback without reinstalling, resets the call counter and reactivates the hook
-- `hook_original(...)` - inside a callback, calls the original and returns its result. With no arguments it forwards the current arguments; pass replacements for any prefix of the arguments.
-- `hook_caller() -> string` - inside a callback, describes the caller (managed method or module+offset)
+~~~lua
+print(is_main_thread(), main_thread_status(), luabnm_capabilities())
+~~~
 
-The callback runs synchronously on the hooked method's calling thread. The dispatcher uses a non-blocking attempt to take the Lua runtime lock; recursive hook entry or a busy Lua runtime skips the Lua callback and forwards to the original method. It attaches to IL2CPP only when the current thread is not already attached. A preflight check rejects targets with an early return/indirect branch inside Dobby's patch window and short unconditional-branch stubs, but it cannot prove the true machine-code function boundary; short or unusual methods still require device verification. Inlined methods can install no useful hook because the call site may contain no call. Exceptions escaping the native original are no longer converted into a zero return by the hook thunk, but exception unwinding through a device's Dobby trampoline still requires device-level verification.
+)BNM";
+    if (topic == "hooks" || topic == "hook_method" || topic == "unhook" || topic == "hook_inspect" || topic == "set_hook_callback" || topic == "hook_original" || topic == "hook_caller") return R"BNM(# Hooks
 
-A Lua error inside a callback prints "[Hook N Class::Method] error text" and the original method runs.
+## hook_method
 
-```lua
+~~~text
+hook_method(class_name, method_name, selector, callback, [assembly_name]) -> hook_id
+~~~
+
+Installs a native hook on a compiled IL2CPP method. The Lua callback runs synchronously on the thread that calls the hooked method. Lua state access is serialized with a mutex, so hooks and the console never run at the same time. A Lua error inside a callback prints `[Hook N Class::Method] text` and the original method runs.
+
+The selector picks the overload: a number is the exact parameter count (not counting self), a string is a signature such as `"float,string"` with short type names, and nil is only valid when exactly one overload exists. When several overloads match, the error lists every candidate.
+
+Instance methods get `self` first and then the declared parameters. Statics get only their parameters. Re-entry and lock contention skip Lua and forward to the original. Inspect hook counters. Repeated errors or overruns can disable callbacks. The 8 ms Lua budget is cooperative.
+
+Declared type | Lua value | Notes
+--- | --- | ---
+Boolean, integer, enum | number | Callback receives numbers
+String | string | Lua string
+Object | reference | nil for null
+float, double | number | 
+Vector2/3/4, Color | vec table | 
+ref / out | address | Use memory.read* and memory.write*
+
+**On failure** Check the target signature, installation state and hook id.
+
+### Example
+
+~~~lua
 local id = hook_method("PlayerHealth", "TakeDamage", "float", function(self, amount)
   print(hook_caller())
   return hook_original(self, amount * 0.5)
@@ -452,874 +1276,1506 @@ end)
 hook_method("CameraRig", "GetOffset", 0, function(self)
   return vec3(0, 2, -5)
 end)
+~~~
 
-print(get_hook(id).return_type, hook_list()[1].calls)
-set_hook_callback(id, function(self, amount) return 0 end)
-```
+For a void method, return {{true}} or {{"original"}} to also run the original, and {{false}} or nil to skip it. For a non-void method, return nil or {{"original"}} to run the original, or a compatible value to replace the result: numbers for numeric and enum returns, strings for string returns, references or strings for object returns, vec tables for Vector and Color returns. {{HOOK_NULL}} is a null reference for string and object returns.
 
-## Networking
+### Return values
 
-`http.request(options) -> response`
+~~~lua
+hook_method("Door", "Open", 0, function(self)
+  return true
+end)
 
-Blocking request. It blocks the calling thread for up to the timeout - on the main thread that freezes the game. Options table:
+hook_method("Door", "Close", 0, function(self)
+  return false
+end)
 
-- `url` - required, "http://" or "https://"
-- `method` - "GET" (default), "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"
-- `headers` - table of strings
-- `body` - request body string
-- `content_type` - defaults to "application/octet-stream", a default User-Agent "LuaBNM" is always sent
-- `timeout` - seconds, default 10
-- `follow_redirects` - default true
-- `verify` - per-request certificate check override, `ca_file` - per-request PEM bundle
+hook_method("Player", "GetSpeed", 0, function(self)
+  return nil
+end)
 
-Successful response: `{ok = true, status, body, headers}` - headers maps lowercased names. Failed connection: `{ok = false, error, error_code}`.
+hook_method("Player", "GetName", 0, function(self)
+  return HOOK_NULL
+end)
+~~~
 
-```
-http.get("http://10.0.0.5:9000/ping") ->
-  { ok = true,  status = 200, body = "pong", headers = { ["content-type"] = "text/plain" } }
-http.get("http://10.0.0.99:9000/ping") ->
-  { ok = false, error = "Connection refused", error_code = 5 }
-```
+- At most 16 parameters, and everything must fit the ARM64 calling convention registers (8 integer including self, 8 float). Stack arguments are rejected.
+- Struct parameters by value, generic methods and abstract bodies are rejected.
+- Slot budget: 256 hooks for word-sized returns (numbers, bools, enums, strings, objects, void), 48 hooks for float, double, Vector2/3/4 and Color returns.
+- Hooking the same address again replaces the callback and resets its call counter.
 
-Certificate verification:
+## unhook_method / unhook_all_methods
 
-- TLS certificate verification is disabled by default for HTTP and HTTPS requests.
-- `http.set_ssl_verify([enabled]) -> boolean` - get or set the global default. Pass `true` to enable server certificate and hostname verification; a request can override the default with the `verify` field.
-- `http.set_ca_file([path]) -> boolean` - point verification at a PEM bundle when verification is enabled. Relative paths resolve inside the workspace. Call with no argument to clear.
+~~~text
+unhook_method(hook_id) -> boolean
+disable_method_hook(hook_id) -> boolean
+unhook_all_methods() -> number
+has_method_hook(hook_id) -> boolean
+~~~
 
-Shortcuts:
+`unhook_method` disables the callback. The trampoline stays installed and forwards to the original method. `disable_method_hook` is an alias. `unhook_all_methods` disables every active callback and returns how many there were. `has_method_hook` says whether a hook id is still active.
 
-- `http.get(url, [headers], [timeout]) -> response`
-- `http.post(url, [body], [headers], [content_type]) -> response` - a string body defaults the content type to "application/json"
+**On failure** Check the target signature, installation state and hook id.
 
-Async versions never block and never touch the game frame: `http.get_async(url, callback)`, `http.post_async(url, body, callback)`, `http.request_async(options, callback)`. They return `true` right away and `callback(response)` runs from the scheduler pump with the same response table. Errors before anything is sent (bad url, https without OpenSSL) raise immediately.
+### Example
 
-```lua
-http.set_ssl_verify(false)
+~~~lua
+local id = hook_method("Player", "Jump", 0, function(self)
+  print("jump")
+  return true
+end)
+
+after(10, function()
+  print(unhook_method(id), has_method_hook(id))
+  print(unhook_all_methods())
+end)
+~~~
+
+## hook_list / get_hook
+
+~~~text
+hook_list() -> table
+get_hook(hook_id) -> table | nil
+~~~
+
+`hook_list` returns an array of `{id, name, active, calls`}. `get_hook` returns `{id, name, active, calls, is_static, param_count, return_type, address`} for one hook, or nil. Check skipped for callbacks that could not run. Re-entry and a busy runtime can cause skips.
+
+**On failure** Check the target signature, installation state and hook id.
+
+### Example
+
+~~~lua
+for _, h in ipairs(hook_list()) do
+  print(h.id, h.name, h.active, h.calls)
+end
+
+local info = get_hook(id)
+if info then print(info.return_type, hex(info.address)) end
+~~~
+
+## set_hook_callback
+
+~~~text
+set_hook_callback(hook_id, fn) -> boolean
+~~~
+
+Swaps the callback without reinstalling the hook. It resets the call counter and reactivates the hook.
+
+**On failure** Check the target signature, installation state and hook id.
+
+### Example
+
+~~~lua
+set_hook_callback(id, function(self, amount)
+  return 0
+end)
+~~~
+
+## hook_original
+
+~~~text
+hook_original([...]) -> value
+~~~
+
+Only valid inside a hook callback. It calls the original method and returns its result. With no arguments it forwards the current arguments unchanged. Pass replacements for any prefix of the arguments to change them.
+
+**On failure** Check the target signature, installation state and hook id.
+
+### Example
+
+~~~lua
+hook_method("PlayerHealth", "TakeDamage", "float", function(self, amount)
+  local result = hook_original(self, amount * 0.5)
+  print("original returned", result)
+  return result
+end)
+~~~
+
+## hook_caller
+
+~~~text
+hook_caller() -> string
+~~~
+
+Only valid inside a hook callback. Describes who called the hooked method: a managed method, or a native module plus offset.
+
+**On failure** Check the target signature, installation state and hook id.
+
+### Example
+
+~~~lua
+hook_method("Player", "Awake", 0, function(self)
+  print(hook_caller())
+  return true
+end)
+~~~
+
+)BNM";
+    if (topic == "files" || topic == "http_request" || topic == "http_shortcuts" || topic == "http_async" || topic == "http_ssl" || topic == "json" || topic == "fs" || topic == "base64" || topic == "pack" || topic == "bit" || topic == "read_file") return R"BNM(# Network and data
+
+## http.request
+
+~~~text
+http.request(options) -> response
+~~~
+
+Blocking request. It blocks the calling thread for up to the timeout, and on the main thread that freezes the game. Use the async versions in anything that runs per frame.
+
+A successful response is `{ok = true, status, body, headers`} with lowercased header names. A failed connection is `{ok = false, error, error_code`}. A default User-Agent of `LuaBNM` is always sent.
+
+TLS certificate verification is disabled by default for HTTP and HTTPS requests. Call `http.set_ssl_verify(true)` to enable server certificate and hostname verification. A request can override the global setting with its `verify` field; use `http.set_ca_file(path)` to provide a PEM bundle when verification is enabled.
+
+Field | Type | Notes
+--- | --- | ---
+url | string | Required, http:// or https://
+method | string | GET (default), POST, PUT, DELETE, PATCH, HEAD, OPTIONS
+headers | table | Table of strings
+body | string | Request body
+content_type | string | Default application/octet-stream
+timeout | number | Seconds, default 10
+follow_redirects | boolean | Default true
+verify | boolean | Per-request certificate check override
+ca_file | string | Per-request PEM bundle
+
+**On failure** Check the path, format or response before consuming the result.
+
+### Example
+
+~~~lua
+http.set_ssl_verify(true)
+
+local response = http.request({
+  url = "https://example.com/api/log",
+  method = "POST",
+  headers = { Authorization = "Bearer token" },
+  body = json.encode({ name = "lua", hp = 100 }),
+  content_type = "application/json",
+  timeout = 5
+})
+
+if response.ok then
+  print(response.status, response.body)
+else
+  print(response.error, response.error_code)
+end
+~~~
+
+## http.get / http.post
+
+~~~text
+http.get(url, [headers], [timeout]) -> response
+http.post(url, [body], [headers], [content_type]) -> response
+~~~
+
+Shortcuts over `http.request`. A string body in `http.post` defaults the content type to `application/json`.
+
+**On failure** Check the path, format or response before consuming the result.
+
+### Example
+
+~~~lua
+http.set_ssl_verify(true)
 local r = http.get("https://raw.githubusercontent.com/some/repo/main/sounds.txt")
+if r.ok then print(#r.body) end
 
-local r2 = http.post("http://example.com/api/log", json.encode({name = "Lua", hp = 100}))
+local r2 = http.post("http://example.com/api/log", json.encode({ name = "Lua", hp = 100 }))
 if r2.ok then
   local data = json.decode(r2.body)
   print(data and data.name)
 end
+~~~
 
-http.get_async("http://example.com/big.json", function(r3)
-  if not r3.ok then
-    print("download failed", r3.error)
+## http.get_async / post_async / request_async
+
+~~~text
+http.get_async(url, callback)
+http.post_async(url, body, callback)
+http.request_async(options, callback)
+~~~
+
+Async versions never block. They return `true` right away and `callback(response)` runs from the scheduler pump with the same response table. Errors before anything is sent (bad URL, https without OpenSSL) raise immediately. An error inside the callback prints `AsyncCallbackError: ...`.
+
+**On failure** Check the path, format or response before consuming the result.
+
+### Example
+
+~~~lua
+http.get_async("http://example.com/big.json", function(r)
+  if not r.ok then
+    print("download failed", r.error)
     return
   end
-  print("got", #r3.body, "bytes")
+  local data, err = json.decode(r.body)
+  if not data then print("bad json", err) return end
+  print("got", #r.body, "bytes")
 end)
-```
+~~~
 
-## JSON
+## http.set_ssl_verify / set_ca_file
 
-- `json.encode(value) -> string` - Lua value to JSON. Sequential numeric keys become arrays, string keys become objects, nil drops the key, functions and userdata error. Avoid nil holes in arrays.
-- `json.decode(text) -> value, error` - JSON to Lua tables, arrays become 1-based, null becomes nil. Bad input returns nil plus an error message.
-- `json.stringify` / `json.parse` are aliases.
+~~~text
+http.set_ssl_verify([enabled]) -> boolean
+http.set_ca_file([path]) -> boolean
+~~~
 
-## Files
+`set_ssl_verify` gets or sets the global certificate-verification default, which is disabled initially. Pass `true` to enable verification. `set_ca_file` points verification at a PEM bundle; relative paths resolve inside the workspace. Call it with no argument to clear.
 
-The workspace holds files of any type: .lua scripts, .png textures, .json data, raw .bin blobs.
+**On failure** Check the path, format or response before consuming the result.
 
-- `fs.list([dir]) -> table` - array of `{path, name, dir, lua, size}`
-- `fs.read(path) -> string or nil, error` - raw bytes, binary safe
-- `fs.write(path, data) -> boolean` - writes bytes, creates parent folders, 1 MB limit
-- `fs.exists(path) -> boolean`
-- `fs.size(path) -> number` - errors when the file is missing
-- `fs.delete(path) -> boolean`
-- `fs.mkdir(path) -> boolean`
+### Example
 
-Paths are workspace relative, `/` separated, no `..`, case sensitive.
+~~~lua
+http.set_ssl_verify(true)
+http.set_ca_file("cacert.pem")
+print(http.set_ssl_verify())
+~~~
 
-```lua
-for _, e in ipairs(fs.list()) do
-  print(e.path, e.size)
+## json.encode / json.decode
+
+~~~text
+json.encode(value) -> string
+json.decode(text) -> value, error
+~~~
+
+`encode` turns sequential numeric keys into arrays and string keys into objects. A nil value drops the key, functions and userdata raise an error, so avoid nil holes in arrays. `decode` makes arrays 1-based and turns null into nil. Bad input returns nil plus an error message. `json.stringify` and `json.parse` are aliases.
+
+**On failure** Check the path, format or response before consuming the result.
+
+### Example
+
+~~~lua
+local text = json.encode({ name = "lua", scores = { 10, 20, 30 }, alive = true })
+print(text)
+
+local data, err = json.decode(text)
+if not data then
+  print("bad json", err)
+  return
+end
+print(data.name, data.scores[2])
+~~~
+
+## fs.*
+
+~~~text
+fs.list([dir])   fs.read(path)   fs.write(path, data)   fs.exists(path)   fs.size(path)   fs.delete(path)   fs.mkdir(path)   fs.absolute(path)   fs.rename(from, to)
+~~~
+
+The workspace holds files of any type: .lua scripts, .png textures, .json data, raw .bin blobs. Paths are workspace-relative, separated with `/`, case sensitive and cannot contain `..`.
+
+- `fs.list` returns an array of `{path, name, dir, lua, size`}.
+
+- `fs.read` returns raw bytes up to 1 MiB or nil and an error. Paths reject embedded zero bytes.
+
+- `fs.rename` moves a file or directory to an unused workspace path. It returns true or nil and an error.
+
+- `fs.write` writes bytes, creates parent folders and refuses files over 1 MB.
+
+- `fs.size` raises an error when the file is missing. fs.absolute resolves an existing workspace entry without following symlinks. Invalid paths fail. Keep the workspace separate from game files.
+
+**On failure** Use a workspace-relative path with no link or parent segments. Check the 1 MiB write limit.
+
+### Example
+
+~~~lua
+for _, entry in ipairs(fs.list()) do
+  print(entry.path, entry.size)
 end
 
-local png = fs.read("icon.png")
-local tex = find_class("UnityEngine.Texture2D"):new(2, 2, 4, false)
-tex:LoadImage(make_byte_array(png))
-```
+fs.mkdir("data")
+fs.write("data/state.json", json.encode({ level = 3 }))
 
-`base64.encode(data_string) -> string`, `base64.decode(text) -> string` (stops at padding, ignores invalid characters).
+if fs.exists("data/state.json") then
+  local state = json.decode(fs.read("data/state.json"))
+  print(state.level, fs.size("data/state.json"))
+end
 
-## Memory
+print(fs.absolute("data/state.json"))
+if not fs.exists("data/archive.json") then
+  assert(fs.rename("data/state.json", "data/archive.json"))
+end
+~~~
 
-Raw memory access by address. Reads and writes use guarded kernel copy operations and return nil or an error when the target range cannot be accessed. This does not prevent a target object from being freed or changed immediately after the check.
+## base64
 
-- `memory.read8/read16/read32/read64(addr) -> number or nil`
-- `memory.read_float(addr) -> number or nil`, `memory.read_double(addr) -> number or nil`
-- `memory.read_bytes(addr, length) -> string or nil` - up to 65536 bytes
-- `memory.read_string(addr, [max_length]) -> string or nil` - C string until a zero byte, default max 256
-- `memory.write8/16/32/64(addr, value)`, `memory.write_float(addr, value)`, `memory.write_double(addr, value)`. `memory.write64` accepts a signed decimal string or an unsigned decimal/hex string for exact 64-bit values; Lua numbers are limited by double precision.
-- `memory.write_bytes(addr, data_string)` - up to 65536 bytes
-- `memory.write_floats(addr, values) -> number` - bulk write, `values` is a table of numbers or a binary string whose length is a multiple of 4. One memcpy, so 40000 floats take microseconds.
-- `memory.read_floats(addr, count) -> table or nil` - bulk read, `{v1, v2, ...}`, count up to 1000000
-- `memory.nop(addr, length) -> boolean` - fills whole instructions with ARM64 NOPs (1..1024 bytes), temporarily makes the page writable while retaining execute permission, restores its original protection and clears the instruction cache. Patching is not atomic against other threads executing the page. Memory helpers use guarded kernel copies and mapping checks, but check-then-use races remain if another thread frees or remaps the target range.
+~~~text
+base64.encode(data) -> string
+base64.decode(text) -> string
+~~~
 
-Integer reads are signed. `read64` returns a Lua number within the exact double range and a decimal string outside it. Exact `write64` values should be passed as strings.
+Standard base64. `decode` stops at padding and ignores invalid characters.
 
-```lua
-local hp = memory.read32(0x7ABC1230)
-memory.write_float(0x7ABC1234, 99.5)
-memory.write_floats(0x7ABC1234, {0.5, 1, -1, 0.25})
-local samples = memory.read_floats(arr.addr + 0x20, 48000)
-local name = memory.read_string(0x7ABC1240, 64)
-```
+**On failure** Check the path, format or response before consuming the result.
+
+### Example
+
+~~~lua
+local encoded = base64.encode("hello")
+print(encoded, base64.decode(encoded))
+~~~
+
+## string.pack / string.unpack
+
+~~~text
+string.pack(fmt, ...) -> string
+string.unpack(fmt, data, [init]) -> value..., next_position
+~~~
+
+Lua 5.1 has no binary packing, so LuaBNM adds it. The same functions exist as `pack.pack` and `pack.unpack`. `unpack` returns every decoded value and then the next byte position, which you pass as `init` to continue reading.
+
+Read a file, a network response or a memory block with `unpack`, and build binary data for `fs.write`, `memory.write_bytes` or `make_float_array` with `pack`.
+
+Char | Size | Meaning
+--- | --- | ---
+< | endian | Little endian, the default
+> | endian | Big endian
+x | pad | One zero byte
+b / B | 1 byte | Signed / unsigned
+h / H | 2 bytes | Signed / unsigned
+i / I | 4 bytes | Or i3, I5 style for 1 to 8 bytes
+l / L | 8 bytes | Signed / unsigned
+f | 4 bytes | Float
+d | 8 bytes | Double
+s | 4 + n bytes | 4-byte length, then the string bytes
+
+**On failure** Check the path, format or response before consuming the result.
+
+### Example
+
+~~~lua
+local header = string.pack("<I4fH", 123, 60.0, 2)
+local a, b, c, next_pos = string.unpack("<I4fH", header)
+print(a, b, c, next_pos)
+
+local floats = string.pack("<fff", 0.5, -1, 2.25)
+local array = make_float_array(floats)
+print(table.concat(to_table(array), " "))
+~~~
 
 ## bit
 
-Works on 64 bit values, results come back as doubles (precision to 2^53).
+~~~text
+bit.band(a, ...)  bit.bor(a, ...)  bit.bxor(a, ...)
+bit.lshift(v, n)  bit.rshift(v, n)  bit.arshift(v, n)  bit.bnot(v)
+~~~
 
-- `bit.band(a, ...)`, `bit.bor(a, ...)`, `bit.bxor(a, ...)`
-- `bit.lshift(value, shift)`, `bit.rshift(value, shift)` (logical), `bit.arshift(value, shift)` (arithmetic), `bit.bnot(value)`
+Bitwise operations on 64-bit values. Results come back as doubles, so precision holds up to 2^53. `rshift` is logical, `arshift` is arithmetic.
 
-```lua
+**On failure** Check the path, format or response before consuming the result.
+
+### Example
+
+~~~lua
 local flags = bit.band(bit.bor(0x1, 0x4), 0xFF)
-```
+print(flags, bit.rshift(0x80, 3), bit.bxor(5, 3))
+~~~
 
-## Binary data: string.pack and string.unpack
+## Read app data
 
-Lua 5.1 has no packing, so LuaBNM adds it. The same functions exist as `pack.pack`, `pack.unpack` and as `string.pack`, `string.unpack`. Format characters: `<` little endian (default), `>` big endian, `x` one zero pad byte, `b`/`B` signed/unsigned byte, `h`/`H` 2 bytes, `i`/`I` 4 bytes or `i3`/`I5` style 1..8 bytes, `l`/`L` 8 bytes, `f` 4 byte float, `d` 8 byte double, `s` a 4 byte length followed by the string bytes.
+~~~text
+game_data_dir() -> string
+list_dir([path]) -> table
+file_exists(path) -> boolean
+read_file(path, [max_bytes]) -> string
+~~~
 
-- `string.pack(fmt, ...) -> string`
-- `string.unpack(fmt, data, [init]) -> value..., next_position`
+Paths are relative to the game data root or absolute under an allowed app root. Entries have name, dir and size. read_file returns binary data. Invalid paths or denied reads can raise errors.
 
-```lua
-local header = string.pack("<I4fH", 123, 60.0, 2)
-local a, b, c, next = string.unpack("<I4fH", header)
+**On failure** Check the path, format or response before consuming the result.
 
-local floats = string.pack("<fff", 0.5, -1, 2.25)
-local arr = make_float_array(floats)        -- straight into an IL2CPP float[]
-```
+### Example
 
-## Enums
+~~~lua
+print(game_data_dir())
+for _,entry in ipairs(list_dir()) do
+  if not entry.dir and file_exists(entry.name) then
+    print(entry.name, #read_file(entry.name,64))
+    break
+  end
+end
+~~~
 
-- `enum_values(class) -> table` - `{Name = value}` for every constant
-- `enum_name(class, value) -> string or nil`
+)BNM";
+    if (topic == "memory" || topic == "mem_read" || topic == "mem_write" || topic == "mem_nop") return R"BNM(# Memory
 
-```lua
-local platform = enum_values("UnityEngine.RuntimePlatform")
-print(platform.WindowsPlayer, enum_name("UnityEngine.RuntimePlatform", 13))
-```
+## memory.read*
 
-## Reflection and search
+~~~text
+memory.read8/16/32/64(addr) -> number | nil
+memory.read_float(addr)   memory.read_double(addr)
+memory.read_bytes(addr, length)   memory.read_string(addr, [max])
+memory.read_floats(addr, count)
+~~~
 
-Search across loaded assemblies incrementally. All `find_*` functions accept a `path` filter shaped like `assembly/namespace/class` where each part is a partial case-insensitive match, `limit` (default 200, max 5000), `cursor` (default 0), and `scan_budget` (default 64 classes, max 4096) in that order. A search text may use `Class::member` or `Class.member` to scope by class. They return `hits, truncated, next_cursor, scanned`; `truncated` is true whenever more work or more hits remain, including when the per-call scan budget is exhausted. Continue with the returned cursor until it is nil. `scanned` is the number of classes examined in this call.
+Raw reads by address. Reads probe the memory first and return nil when it is unreadable. Integer reads are signed. 64-bit values pass through doubles, so precision stops at 2^53.
 
-- `find_classes(text, [path, limit, cursor, scan_budget]) -> table, truncated, next_cursor, scanned` - class references
-- `find_methods(text, [path, limit, cursor, scan_budget]) -> table, truncated, next_cursor, scanned` - hits `{kind, name, type, params, class, namespace, assembly, static, address}`
-- `find_fields(text, [path, limit, cursor, scan_budget])`, `find_properties(text, [path, limit, cursor, scan_budget])`, `find_members(text, [path, limit, cursor, scan_budget])`
-- `list_assemblies() -> table`
-- `list_classes([path, limit]) -> table` - default limit 2000
-- `dump_class(name) -> string` - one class as C# shaped text
+`read_bytes` returns up to 65536 bytes as a Lua string. `read_string` reads a C string up to a zero byte, default max 256. `read_floats` returns `{v1, v2, ...`} for up to 1000000 values.
 
-Per-class reflection on any reference: `ref:list_methods([filter, inherited])`, `ref:list_fields()`, `ref:list_properties()` (hits carry `getter`/`setter` booleans), `ref:list_members()`, `ref:list_parents()`, `ref:list_interfaces()`, `ref:list_nested()`, `ref:class_info()`, `ref:dump()`.
+**On failure** Check range and permissions. Use ptr for large addresses.
 
-```lua
-for _, m in ipairs(find_class("PlayerHealth"):list_methods("damage", true)) do
+### Example
+
+~~~lua
+local hp = memory.read32(0x7ABC1230)
+local name = memory.read_string(0x7ABC1240, 64)
+local raw = memory.read_bytes(0x7ABC1250, 12)
+local x, y, z = string.unpack("<fff", raw)
+local samples = memory.read_floats(array.addr + 0x20, 48000)
+print(hp, name, x, y, z, samples and #samples)
+~~~
+
+## memory.write*
+
+~~~text
+memory.write8/16/32/64(addr, value)
+memory.write_float(addr, v)   memory.write_double(addr, v)
+memory.write_bytes(addr, data)   memory.write_floats(addr, values) -> number
+~~~
+
+Raw writes. Writes do not probe the address, so a bad address crashes the game. `write_bytes` takes up to 65536 bytes. `write_floats` takes a table of numbers or a binary string whose length is a multiple of 4. It is one memcpy, so 40000 floats take microseconds.
+
+**On failure** Check range and permissions. Use ptr for large addresses.
+
+### Example
+
+~~~lua
+memory.write_float(0x7ABC1234, 99.5)
+memory.write_floats(0x7ABC1234, { 0.5, 1, -1, 0.25 })
+memory.write_bytes(0x7ABC1250, string.pack("<fff", 1, 2, 3))
+~~~
+
+## memory.nop
+
+~~~text
+memory.nop(addr, length) -> boolean
+~~~
+
+Fills whole instructions with ARM64 NOPs, 1 to 1024 bytes. It makes the page writable and clears the instruction cache. The length is a multiple of 4.
+
+**On failure** Check range and permissions. Use ptr for large addresses.
+
+### Example
+
+~~~lua
+local ok = memory.nop(0x7ABC2000, 8)
+print(ok)
+~~~
+
+)BNM";
+    if (topic == "reflection" || topic == "find_search" || topic == "list_assemblies" || topic == "ref_list" || topic == "enums") return R"BNM(# Reflection
+
+## find_classes / find_methods / find_fields
+
+~~~text
+find_classes(text, [path, limit]) -> table, truncated
+find_methods(text, [path, limit])   find_fields(...)   find_properties(...)   find_members(...)
+~~~
+
+Search across every loaded assembly. `path` filters as `assembly/namespace/class`, each part a partial case-insensitive match. `limit` defaults to 200 with a maximum of 5000. The search text may be `Class::member` or `Class.member` to scope by class. The second return value is true when the list hit the limit.
+
+`find_classes` returns class references. The other functions return hits with `kind, name, type, params, class, namespace, assembly, static, address`. Pass a table with cursor and scan_budget to continue a large query. A page can be empty before a match.
+
+**On failure** Check spelling, assembly and stripped metadata.
+
+### Example
+
+~~~lua
+local classes = find_classes("Player")
+print(#classes)
+
+for _, m in ipairs(find_methods("Damage", "assembly-csharp")) do
   print(m.class .. "." .. m.name .. "(" .. m.params .. ") : " .. m.type .. " @ " .. hex(m.address))
 end
+
+local hits, truncated = find_fields("health::", nil, 50)
+print(#hits, truncated)
+~~~
+
+## list_assemblies / list_classes / dump_class
+
+~~~text
+list_assemblies() -> table
+list_classes([path, limit]) -> table
+dump_class(name) -> string
+~~~
+
+`list_assemblies` returns the loaded assembly names. `list_classes` returns classes under a path filter, default limit 2000. `dump_class` returns one class as C#-shaped text, with fields, properties and method signatures.
+
+**On failure** Check spelling, assembly and stripped metadata.
+
+### Example
+
+~~~lua
+for _, name in ipairs(list_assemblies()) do print(name) end
+print(#list_classes("assembly-csharp"))
 print(dump_class("UnityEngine.GameObject"))
-```
+~~~
 
-Reading and writing members falls back automatically: if a property has no getter but a `get_name` method exists, the read goes through it, same for a missing setter and `set_name`. A property that only has a setter errors on read with `property 'X' has no getter`.
+## ref:list_methods / list_fields / list_members
 
-## Arrays and lists
+~~~text
+ref:list_methods([filter, inherited])   ref:list_fields(...)   ref:list_properties(...)   ref:list_members(...)
+ref:list_parents()   ref:list_interfaces()   ref:list_nested()   ref:class_info()   ref:dump()
+~~~
 
-- `to_table(object) -> table or nil` - converts an IL2CPP array (`T[]`) or `List<T>` into a 1-based Lua table
-- `make_array(element_class, lua_table) -> reference` - creates a real IL2CPP array. Floats keep their fraction, integers truncate toward zero, strings make managed strings, references copy the pointer, structs copy from a boxed struct or raw address, nil zeros the slot.
-- `make_byte_array(data) -> reference` - a `byte[]` from a Lua string (binary safe) or a table of numbers
-- `make_float_array(values) -> reference` - a `float[]` from a table of numbers or a binary string of little-endian 4 byte floats
-- `array_set(arr, table, [offset]) -> number` - writes the table into an existing array, returns the count written
-- `array_set_floats(arr, values, [offset]) -> number` - fast float refill
-- `array_to_string(arr) -> string` - raw little-endian bytes of a numeric or bool array; handy for `fs.write` or `memory.write_floats`
+Per-class reflection on any reference. `filter` is a case-insensitive substring and `inherited` includes parent classes. `list_properties` hits carry `getter` and `setter` booleans. For a struct, offset counts bytes from the payload, boxed_offset includes the object header and size is the field width. A class reference alone has no live instance address.
 
-```lua
-local bodies = to_table(find_objects_of_type("UnityEngine.Rigidbody"))
-for i, body in ipairs(bodies) do print(i, body.name) end
+**On failure** Check spelling, assembly and stripped metadata.
 
-local arr = make_array("System.Single", {0.5, 1, -1, 0.25})
-print(table.concat(to_table(arr), " "))    -- 0.5 1 -1 0.25
+### Example
 
-local bin = array_to_string(arr)           -- stash in a file
-fs.write("sine.bin", bin)
+~~~lua
+local health = find_class("PlayerHealth")
+for _, m in ipairs(health:list_methods("damage", true)) do
+  print(m.class, m.name, m.params)
+end
+for _, p in ipairs(health:list_properties()) do
+  print(p.name, p.getter, p.setter)
+end
+print(health:class_info())
+print(health:dump())
+~~~
+
+## enum_values / enum_name
+
+~~~text
+enum_values(class) -> table
+enum_name(class, value) -> string | nil
+~~~
+
+`enum_values` returns `{Name = value`} for every constant. `enum_name` turns a number back into the constant name.
+
+**On failure** Check spelling, assembly and stripped metadata.
+
+### Example
+
+~~~lua
+local platform = enum_values("UnityEngine.RuntimePlatform")
+print(platform.Android, enum_name("UnityEngine.RuntimePlatform", 13))
+~~~
+
+)BNM";
+    if (topic == "arrays" || topic == "to_table" || topic == "make_array" || topic == "make_byte_array" || topic == "array_set") return R"BNM(# Arrays and lists
+
+## to_table
+
+~~~text
+to_table(object) -> table | nil
+~~~
+
+Index a managed array or List<T> from 0. Use # for length. pairs and ipairs yield keys from 0. to_table copies up to 65536 entries to a 1-based Lua table. A null element becomes nil. Use the original length when a table has holes.
+
+**On failure** Use a managed array or List<T>. The copy limit is 65536 entries. Read larger collections by index.
+
+### Example
+
+~~~lua
+local a = make_array("System.Byte", {7, 9})
+print(a[0], #a, to_table(a)[1])
+for i,v in ipairs(a) do print(i,v) end
+~~~
+
+## make_array
+
+~~~text
+make_array(element_class, [lua_table]) -> reference
+~~~
+
+Creates a real IL2CPP array. Floats keep their fraction, strings become managed strings, references copy the pointer, structs copy from a boxed struct or a raw address and nil zeroes the slot. Omit the table for an empty array.
+
+**On failure** Check the element class and each value. The limits are 1,000,000 elements and 16 MiB of payload.
+
+### Example
+
+~~~lua
+local arr = make_array("System.Single", { 0.5, 1, -1, 0.25 })
+print(table.concat(to_table(arr), " "))
+
+local names = make_array("System.String", { "a", "b", "c" })
+~~~
+
+## make_byte_array / make_float_array
+
+~~~text
+make_byte_array(data) -> reference
+make_float_array(values) -> reference
+~~~
+
+`make_byte_array` builds a `byte[]` from a Lua string (binary safe) or a table of numbers. `make_float_array` builds a `float[]` from a table of numbers or a binary string of little-endian 4-byte floats.
+
+**On failure** Check the element type, length and bounds. Invalid array metadata or a mismatched write can fail.
+
+### Example
+
+~~~lua
+local bytes = make_byte_array(fs.read("icon.png"))
+local floats = make_float_array({ 0, 0.5, 1 })
+print(#to_table(floats))
+~~~
+
+## array_set / array_set_floats / array_to_string
+
+~~~text
+array_set(arr, table, [offset]) -> number
+array_set_floats(arr, values, [offset]) -> number
+array_to_string(arr) -> string
+~~~
+
+`array_set` writes a table into an existing array and returns how many values it wrote. `array_set_floats` is the fast float refill. `array_to_string` returns the raw little-endian bytes of a numeric or bool array, which is handy for `fs.write` and `memory.write_floats`.
+
+**On failure** Check the element type, length and bounds. Invalid array metadata or a mismatched write can fail.
+
+### Example
+
+~~~lua
+local arr = make_array("System.Single", { 0, 0, 0, 0 })
+print(array_set_floats(arr, { 1, 2 }, 1))
+
+fs.write("sine.bin", array_to_string(arr))
 local copy = make_float_array(fs.read("sine.bin"))
-```
+~~~
 
-## XR input
+)BNM";
+    if (topic == "xr" || topic == "xr_available" || topic == "xr_features" || topic == "xr_haptics") return R"BNM(# XR input
 
-Reads `UnityEngine.XR.InputDevices`. Needs the game to run Unity XR.
+## xr.is_available
 
-Side argument: "left" or "right" (only the first letter matters). Feature names ignore case, underscores and spaces: `grip_button`, `GripButton` and "grip button" are the same.
+~~~text
+xr.is_available() -> boolean
+~~~
 
-- `xr.is_available() -> boolean`
-- `xr.get_bool_feature(name, side) -> boolean`
-- `xr.get_float_feature(name, side) -> number`
-- `xr.get_vector2_feature(name, side) -> vector` - `{x, y}`
-- `xr.send_haptic_impulse(side, amplitude, duration) -> boolean` - channel 0
+Reads `UnityEngine.XR.InputDevices`, so the game needs to run Unity XR. A missing device gives false, 0 or `vec2(0, 0)` instead of an error.
 
-Bool features: `primary_button`, `primary_touch`, `secondary_button`, `secondary_touch`, `grip_button`, `trigger_button`, `menu_button`, `primary_2d_axis_click`, `primary_2d_axis_touch`, `secondary_2d_axis_click`, `secondary_2d_axis_touch`. Float: `trigger`, `grip`. Vector2: `primary_2d_axis`, `secondary_2d_axis`.
+**On failure** Check xr.is_available() and controller side.
 
-An unknown feature raises an error. A missing device returns false, 0 or `vec2(0, 0)`. On Quest style controllers `primary_button` is A/X, `secondary_button` is B/Y.
+### Example
 
-```lua
+~~~lua
+if not xr.is_available() then
+  print("no xr devices")
+end
+~~~
+
+## xr.get_bool_feature / get_float_feature / get_vector2_feature
+
+~~~text
+xr.get_bool_feature(name, side) -> boolean
+xr.get_float_feature(name, side) -> number
+xr.get_vector2_feature(name, side) -> vector
+~~~
+
+`side` is `"left"` or `"right"` (only the first letter matters). Feature names ignore case, underscores and spaces, so `grip_button`, `GripButton` and `"grip button"` are the same. An unknown feature raises an error. On Quest-style controllers `primary_button` is A or X and `secondary_button` is B or Y.
+
+Kind |  | Names
+--- | --- | ---
+Bool |  | primary_button, primary_touch, secondary_button, secondary_touch, grip_button, trigger_button, menu_button, primary_2d_axis_click, primary_2d_axis_touch, secondary_2d_axis_click, secondary_2d_axis_touch
+Float |  | trigger, grip
+Vector2 |  | primary_2d_axis, secondary_2d_axis
+
+**On failure** Check xr.is_available() and controller side.
+
+### Example
+
+~~~lua
+every(0.05, function()
+  local grip = xr.get_float_feature("grip", "right")
+  local stick = xr.get_vector2_feature("primary_2d_axis", "left")
+  if xr.get_bool_feature("primary_button", "right") then
+    print("A pressed", grip, stick.x, stick.y)
+  end
+end)
+~~~
+
+## xr.send_haptic_impulse
+
+~~~text
+xr.send_haptic_impulse(side, amplitude, duration) -> boolean
+~~~
+
+Sends a haptic impulse on channel 0. Amplitude runs from 0 to 1, duration is in seconds. It returns whether the device accepted it.
+
+**On failure** Check xr.is_available() and controller side.
+
+### Example
+
+~~~lua
 if xr.get_bool_feature("grip_button", "left") then
   xr.send_haptic_impulse("left", 0.5, 0.1)
 end
-```
+~~~
 
-## Audio
+)BNM";
+    if (topic == "audio" || topic == "audio_formats" || topic == "audio_load" || topic == "audio_play" || topic == "audio_mic") return R"BNM(# Audio
 
-Native wav, ogg and mp3 decoding in the mod (dr_wav, stb_vorbis, dr_mp3). `audio.formats()` returns `{"wav", "ogg", "mp3"}`. Every function takes a workspace path or raw bytes of the whole file. Decoded output caps at 32 million samples.
+## audio.formats / audio.decode
 
-- `audio.decode(path_or_bytes) -> table or nil, error` - returns `{data, rate, channels, frames}`. `data` is a binary Lua string of interleaved little-endian float32 samples.
-- `audio.load(path_or_bytes, [name]) -> clip or nil, error` - creates a real `UnityEngine.AudioClip` filled with the samples
-- `audio.play(clip, [options]) -> handle or nil, error` - options: `volume` (1), `loop` (false), `spatial_blend` (0, so 2D), `parent` (a GameObject reference). The handle is `{clip, src, go}`.
-- `audio.stop(handle) -> boolean, error`
-- `audio.route_to_mic(clip, [loop]) -> boolean, error` - plays the clip into the game's voice recorder (Gorilla Tag style builds with `GorillaTagger.Instance.myRecorder`); other games error with a clear message instead of crashing
-- `audio.restore_mic() -> boolean, error`
+~~~text
+audio.formats() -> table
+audio.decode(path_or_bytes) -> table | nil, error
+~~~
 
-`audio.load`, `audio.play`, `audio.stop` and the mic functions detect when they are off the main thread and post the work there, waiting up to 10 seconds. During a startup freeze they error with a timeout message - run them after `on_game_start` or from the console.
+The mod decodes wav, ogg and mp3 natively. Every audio function takes a workspace path or the raw bytes of the whole file. Decoded output caps at 32 million samples.
 
-```lua
+`audio.decode` returns `{data, rate, channels, frames`}. `data` is a binary Lua string of interleaved little-endian float32 samples.
+
+**On failure** Check the codec and the returned error before using a clip.
+
+### Example
+
+~~~lua
+print(table.concat(audio.formats(), " "))
+
+local decoded, err = audio.decode("Custom_Sounds/test.wav")
+if decoded then
+  print(decoded.rate, decoded.channels, decoded.frames)
+else
+  print(err)
+end
+~~~
+
+## audio.load
+
+~~~text
+audio.load(path_or_bytes, [name]) -> clip | nil, error
+~~~
+
+Creates a real `UnityEngine.AudioClip` filled with the decoded samples. It posts to the main thread and waits up to 10 seconds. During a startup freeze it errors with a timeout message, so run it after `on_game_start` or from the console.
+
+**On failure** Check the codec and the returned error before using a clip.
+
+### Example
+
+~~~lua
+local clip, err = audio.load("Custom_Sounds/test.wav", "test")
+if not clip then print("load failed", err) end
+~~~
+
+## audio.play / audio.stop
+
+~~~text
+audio.play(clip, [options]) -> handle | nil, error
+audio.stop(handle) -> boolean, error
+~~~
+
+Plays a clip on a new AudioSource. The handle is `{clip, src, go`}.
+
+Option | Type | Notes
+--- | --- | ---
+volume | number | Default 1
+loop | boolean | Default false
+spatial_blend | number | Default 0, which is 2D
+parent | reference | GameObject to attach the source to
+
+**On failure** Check the codec and the returned error before using a clip.
+
+### Example
+
+~~~lua
 on_game_start(function()
-  local clip, err = audio.load("Custom_Sounds/test.wav")
-  if not clip then
-    print("load failed", err)
-    return
-  end
-  local handle = audio.play(clip, { volume = 1, spatial_blend = 0 })
+  local clip = audio.load("Custom_Sounds/test.wav")
+  local handle = audio.play(clip, { volume = 1, loop = false, spatial_blend = 0 })
   after(5, function() audio.stop(handle) end)
 end)
-```
+~~~
 
-## dev - debugging tools
+## audio.route_to_mic / restore_mic
 
-- `dev.info() -> table` - `{tasks, main_tasks, debug_pcall, guard_calls, tick_hook, main_pumping, worker, on_main_thread}`. `on_main_thread` is the cheapest way to check which thread your code is on.
-- `dev.debug_pcall([on]) -> boolean` - get or set the pcall logging flag
-- `dev.main_tasks([on]) -> boolean` - get or set the run-tasks-on-main-thread flag
-- `dev.guard_calls([on]) -> boolean` - get or set a compatibility flag. It currently does not install a signal handler or protect native IL2CPP calls.
-- `dev.guard(fn, ...) -> ok, result_or_error` - runs `fn` in a separate Lua coroutine and catches Lua errors. It cannot catch native SIGSEGV, access violations or recover from a process crash. A yielded function returns `false, "guarded function yielded"`.
-- `dev.self_test() -> table` - array and float integrity checks against the real IL2CPP heap
-- `dev.log_path() -> string`, `dev.log_clear()`
+~~~text
+audio.route_to_mic(clip, [loop]) -> boolean, error
+audio.restore_mic() -> boolean, error
+~~~
 
-```lua
+Plays the clip into the game voice recorder. This works on Gorilla Tag-style builds that have `GorillaTagger.Instance.myRecorder`. Other games get an error message instead of a crash.
+
+**On failure** Check the codec and the returned error before using a clip.
+
+### Example
+
+~~~lua
+local clip = audio.load("Custom_Sounds/horn.wav")
+local ok, err = audio.route_to_mic(clip, false)
+if not ok then print(err) end
+
+after(4, function() audio.restore_mic() end)
+~~~
+
+)BNM";
+    if (topic == "utilities" || topic == "dev_info" || topic == "dev_flags" || topic == "dev_guard" || topic == "dev_misc" || topic == "timescale" || topic == "prelude" || topic == "create_primitive") return R"BNM(# Dev and utilities
+
+## dev.info
+
+~~~text
+dev.info() -> table
+~~~
+
+Returns `{tasks, main_tasks, debug_pcall, guard_calls, tick_hook, main_pumping, worker, on_main_thread`}. `on_main_thread` is the cheapest way to check which thread you are on.
+
+**On failure** Check runtime state and argument types.
+
+### Example
+
+~~~lua
+local info = dev.info()
+print(info.tasks, info.tick_hook, info.main_pumping, info.on_main_thread)
+~~~
+
+## dev.debug_pcall / main_tasks / guard_calls
+
+~~~text
+dev.debug_pcall([on]) -> boolean
+dev.main_tasks([on]) -> boolean
+dev.guard_calls([on]) -> boolean
+~~~
+
+Each one gets or sets a flag. `debug_pcall` logs every `pcall` failure. `main_tasks` runs scheduler tasks on the main thread. `guard_calls` (on by default) wraps IL2CPP method calls in a signal checkpoint, so a segfault inside a call becomes the Lua error `native crash (signal) inside 'Name'; the call was aborted` instead of killing the game. It costs time, so turn it off in hot paths after testing.
+
+**On failure** Check runtime state and argument types.
+
+### Example
+
+~~~lua
 dev.debug_pcall(true)
-local ok, result = dev.guard(function() return risky_ref:SomeNativeCall() end)
+dev.main_tasks(true)
+print(dev.guard_calls())
+~~~
+
+## dev.guard
+
+~~~text
+dev.guard(fn, ...) -> ok, result_or_error
+~~~
+
+Runs `fn` in a crash sandbox one level deep. A native segfault inside becomes `ok = false` with a text error. After a caught fault the process is alive but may be unstable, so restart the game before you trust it again.
+
+**On failure** Check runtime state and argument types.
+
+### Example
+
+~~~lua
+local ok, result = dev.guard(function()
+  return risky_ref:SomeNativeCall()
+end)
 if not ok then print("survived", result) end
-```
+~~~
 
-## Introspection and stripped builds
+## dev.self_test / log_path / log_clear
 
-Games strip assemblies. `find_class` on a missing class returns an invalid reference instead of raising, so scripts that assume a class exists hang silently. Check with `has_class` up front, and list what did survive with `list_assemblies()` / `list_classes()`.
+~~~text
+dev.self_test() -> table
+dev.log_path() -> string
+dev.log_clear()
+~~~
 
-```lua
-if not has_class("UnityEngine.AudioClip") then
-  error("this build has no AudioClip, audio is impossible here")
-end
-```
+`self_test` runs array and float integrity checks against the real IL2CPP heap. `log_path` returns the device log file path and `log_clear` empties it.
 
-Stripping also eats property accessors. The member lookup falls back to `get_X` / `set_X` methods automatically, and `list_properties` shows `getter` / `setter` booleans so a script can check before it reads.
+**On failure** Check runtime state and argument types.
 
-## Utility functions
+### Example
 
-- `luabnm_capabilities() -> table` - build-declared capabilities and limits. Values are compile-time declarations, not runtime ABI probing; `native_crash_recovery` and `async_task_observation` are currently false.
-- `hex(number) -> string`, `parse_hex(text) -> number`
-- `set_timescale(value)`, `get_timescale() -> number` - `Time.timeScale`
-- `log_info(...)`, `log_warn(...)`, `log_error(...)` - like print but also writes to the Android logcat
-- `il2cpp_loaded() -> boolean`
-- `destroy(object_or_address, [delay])`
+~~~lua
+print(dev.log_path())
+dev.log_clear()
+local report = dev.self_test()
+print(json.encode(report))
+~~~
 
-Prelude globals defined before every script:
+## set_timescale / get_timescale
 
-- `game_object` - UnityEngine.GameObject class reference
-- `unity_object` - UnityEngine.Object
-- `time` - UnityEngine.Time, so `time.frameCount` and `time.deltaTime` work
-- `shader` - UnityEngine.Shader, `shader.Find(name)`
-- `quaternion`, `mathf`, `physics` - matching UnityEngine classes
-- `force_mode` - `{force = 0, impulse = 1, velocity_change = 2, acceleration = 5}`
-- `primitive_type` - `{sphere = 0, capsule = 1, cylinder = 2, cube = 3, plane = 4, quad = 5}`
+~~~text
+set_timescale(value)
+get_timescale() -> number
+~~~
 
-Prelude helpers:
+Reads and writes `Time.timeScale`.
 
-- `find_shader([name]) -> reference or nil` - with a name it calls `shader.Find(name)`. Without one it tries "Standard", "GorillaTag/UberShader", "Universal Render Pipeline/Lit", "Unlit/Color" and returns the first hit.
-- `create_primitive(kind, [color], [shader_name]) -> reference` - `GameObject.CreatePrimitive` with a shader and color applied.
+**On failure** Check runtime state and argument types.
 
-```lua
+### Example
+
+~~~lua
+set_timescale(0.5)
+print(get_timescale())
+~~~
+
+## Prelude globals
+
+~~~text
+game_object   unity_object   time   shader   quaternion   mathf   physics   force_mode   primitive_type
+~~~
+
+Defined before every script. `game_object` is `UnityEngine.GameObject`, `unity_object` is `UnityEngine.Object`, `time` is `UnityEngine.Time`, `shader` is `UnityEngine.Shader`, and `quaternion`, `mathf` and `physics` are the matching UnityEngine classes.
+
+Name | Type | Values
+--- | --- | ---
+force_mode | table | force = 0, impulse = 1, velocity_change = 2, acceleration = 5
+primitive_type | table | sphere = 0, capsule = 1, cylinder = 2, cube = 3, plane = 4, quad = 5
+
+**On failure** Check runtime state and argument types.
+
+### Example
+
+~~~lua
+print(time.frameCount, time.deltaTime)
+local object = game_object.Find("Player")
+body:AddForce(vec3(0, 5, 0), force_mode.impulse)
+~~~
+
+## create_primitive / find_shader
+
+~~~text
+create_primitive(kind, [color], [shader_name]) -> reference
+find_shader([name]) -> reference | nil
+~~~
+
+`create_primitive` calls `GameObject.CreatePrimitive` and applies a shader and color. `find_shader` with a name calls `shader.Find(name)`. Without a name it tries `Standard`, `GorillaTag/UberShader`, `Universal Render Pipeline/Lit` and `Unlit/Color` and returns the first hit.
+
+**On failure** Check runtime state and argument types.
+
+### Example
+
+~~~lua
 local cube = create_primitive(primitive_type.cube, color(1, 0, 0, 1), "Unlit/Color")
 cube.transform.position = vec3(0, 2, 0)
 cube:destroy(5.0)
-```
 
-## Signal - live picture and input in the explorer page
+print(find_shader())
+~~~
 
-The explorer page has a Signal tab. It displays a live game camera and forwards keyboard and mouse input to Lua. The recommended capture path is `signal.start_camera`, which owns the private capture camera, RenderTexture, render callbacks, GPU readback, and H.264 encoder. The bundled `signal_stream_ws.lua` script tries native capture first. On the Built-in Render Pipeline only, it can fall back to a main-thread Lua capture loop that calls `Camera.Render`, `ReadPixels`, `EncodeToJPG`, and `signal.push_frame`. The Lua fallback is not supported by URP or HDRP.
+)BNM";
+    if (topic == "signal" || topic == "signal_overview" || topic == "signal_cameras" || topic == "signal_lifecycle" || topic == "signal_render_texture_encoder" || topic == "signal_push" || topic == "signal_input" || topic == "signal_http" || topic == "native_camera") return R"BNM(# Signal
 
-Four bundled scripts feed the Signal tab. `signal_stream_ws.lua` mirrors a game camera as it is (native capture first, Lua JPEG fallback). `freecamera.lua` is the older Lua JPEG free camera. `freecamera_native.lua` uses the BNM-owned native camera path. `freecamera_h265.lua` keeps the proven Lua-created Camera and RenderTexture flow, but sends frames to the native H.265 MediaCodec encoder instead of JPEG. On GLES3 it feeds the RenderTexture directly to the encoder surface; on other graphics APIs it submits raw RGBA to the native YUV420 buffer encoder. They replace each other: starting one stops the other.
+## Signal overview
 
-### Camera capture
+~~~text
+signal.*
+~~~
 
-- `signal.cameras([include_inactive]) -> table` - Unity cameras, `include_inactive` defaults to true. Each entry contains `id`, `name`, `enabled`, `active`, `depth`, `target_width`, `target_height`, and `is_main`
-- `signal.refresh_cameras([include_inactive]) -> table` - force a camera rescan
-- `signal.camera_diagnostics() -> table` - scan counters for troubleshooting an empty camera list
-- `signal.select_camera(id_or_camera) -> camera` - select by a camera id returned by `signal.cameras()` or pass a live `UnityEngine.Camera` object directly. Passing the object avoids a camera-list rescan.
-- `signal.selected_camera() -> camera or nil` - return the selected source camera
-- `signal.set_codec("h264" | "h265")` - choose the encoder used by the next native encoder start; h265 falls back to h264 when unavailable
-- `signal.start_camera([width], [height], [fps], [bitrate]) -> true` - create a private BNM-owned capture camera and stream with the selected codec. Defaults are 960, 540, 30, and 4000000. Width is clamped to 320-1920, height to 180-1080, fps to 5-60, and bitrate to 1000000-30000000. Width and height are rounded down to even values
-- `signal.start_render_texture_encoder(render_texture, [width], [height], [fps], [bitrate]) -> "texture" | "async_buffer" | "buffer"` - use a Lua-created RenderTexture as the source for the native encoder. GLES3 returns `"texture"`. Other graphics APIs return `"async_buffer"` when Unity AsyncGPUReadback is supported, otherwise `"buffer"`
-- `signal.request_render_texture_readback(render_texture) -> boolean` - on the main thread, queue an asynchronous RGBA32 readback for the RenderTexture passed to `start_render_texture_encoder`. Call after `Camera.Render()` in `"async_buffer"` mode. Returns false while a previous readback is pending or the encoder is not ready
-- `signal.stop_camera() -> true` - stop the encoder and destroy the private capture objects
-- `signal.camera_status() -> table` - inspect the selected camera, capture camera, RenderTexture, graphics API, backend, encoder, readback state, submitted frames, dropped frames, captured frames, EGL hook state, and last error
-- `signal.push_frame(data, [content_type]) -> frame_id` - submit a custom JPEG or PNG frame, 1 byte to 8 MiB. Use this only when a script already owns its own finished image
-- `signal.push_rgba(data, width, height) -> boolean` - submit exactly `width * height * 4` raw RGBA bytes to the native limited-range BT.709 YUV420/MediaCodec input queue. Unity `GetPixels32()` bottom-up rows are flipped during submission
+Signal displays the encoded camera stream in the explorer page and forwards keyboard and mouse input to Lua callbacks. The H.265 examples use one capture workflow: Lua creates a Camera and RenderTexture, calls Camera.Render() on the configured Unity main-thread tick, and sends the RenderTexture to the MediaCodec encoder. `signal_stream_ws_h265.lua` mirrors the selected game camera. `freecamera_h265.lua` uses the same encoder sequence with a detached free camera. `freecamera.lua` remains the legacy Lua JPEG example. Run one capture script at a time. See the Examples tab.
 
-The byte-buffer encoder reads the negotiated MediaCodec input format after startup and validates its color format, stride, slice height, and input-buffer capacity before sending frames. It does not infer padded chroma-plane offsets from buffer capacity alone. If stride metadata is unavailable, it accepts only a buffer whose capacity exactly matches the requested unpadded layout.
+**On failure** Check the main thread, selected camera and camera_status().
 
-The native capture camera is created and owned by `signal.start_camera`; scripts should not create a second Camera for native capture. It copies the source camera settings and inherits its transform, but it does not replace, enable, or switch the original source camera. `signal.set_view_rotation(yaw, pitch)` changes the private capture camera local rotation. `signal.set_view_transform(x, y, z, yaw, pitch)` sets its world-space position and rotation and is intended for native free-camera scripts. Angles are degrees and pitch is clamped to -89 through 89. `signal.reset_view()` restores the inherited local rotation. When `signal.camera_status().capture_backend` is `sync_read_pixels_builtin` or `sync_read_pixels_srp`, this Unity build does not expose the async readback API and frame transfer uses synchronous `ReadPixels`, so capture can still be slower. The native free-camera script avoids the extra Lua camera, repeated camera enumeration, and per-tick `CopyFrom` work, but it does not turn a synchronous Unity backend into an asynchronous one.
+### Example
 
-All Signal functions that enumerate, select, start, stop, or inspect Unity cameras are main-thread-only. This includes `signal.cameras`, `signal.refresh_cameras`, `signal.select_camera`, `signal.selected_camera`, `signal.start_camera`, `signal.start_render_texture_encoder`, `signal.request_render_texture_readback`, `signal.stop_camera`, `signal.camera_status`, `signal.set_view_rotation`, `signal.set_view_transform`, and `signal.reset_view`. Install a valid tick hook first, then call them inside `main_thread(function() ... end)`. Calls made from a worker-thread Lua task return an explicit Lua error instead of invoking Unity APIs from that worker. `signal.push_frame`, `signal.push_rgba`, and `signal.camera_diagnostics` do not require a Unity camera operation and may be used independently.
-
-Use this pattern instead of calling `signal.start_camera` directly from the script's worker thread:
-
-```lua
-if not has_tick_hook() then
-  local hook_ok, hook_result = pcall(set_tick_hook, "OVRManager", "LateUpdate")
-  if not hook_ok or hook_result ~= true then
-    error("Could not install the Unity main-thread tick hook: " .. tostring(hook_result))
-  end
+~~~lua
+local cameras = signal.cameras()
+for _, camera in ipairs(cameras) do
+  print(camera.id, camera.name, camera.enabled, camera.is_main)
 end
+~~~
 
-main_thread(function()
-  local cameras = signal.refresh_cameras(true)
-  assert(#cameras > 0, "No Unity cameras were found")
-  signal.select_camera(cameras[1].id)
-  signal.start_camera(960, 540, 30, 4000000)
-end)
-```
+## signal.cameras / refresh_cameras / camera_diagnostics
 
-`OVRManager.LateUpdate` is only an example: choose a method that exists in the target game and is a zero-argument `void` method. Do not call Unity camera APIs from a worker-thread `every`, `after`, or `on_update` callback unless that callback is explicitly moved to the main-thread scheduler.
+~~~text
+signal.cameras([include_inactive]) -> table
+signal.refresh_cameras([include_inactive]) -> table
+signal.camera_diagnostics() -> table
+~~~
 
-When synchronous GPU readback is required, native capture tries progressively smaller even resolutions, down to 320x180, for both the RenderTexture and the ReadPixels Texture2D. If none can be allocated, capture stops with a specific allocation error; no lower-resolution success is reported as the requested resolution.
+`cameras` lists cameras with `id, name, enabled, active, depth, target_width, target_height, is_main`. `refresh_cameras` forces a rescan and returns the same table. `camera_diagnostics` returns scan counters, which helps when the list comes back empty.
 
-Built-in Render Pipeline capture uses `Camera.Render`. Scriptable Render Pipeline capture keeps the private camera enabled so it is included in the SRP render and reads its completed render from `RenderPipelineManager.endCameraRendering`. The SRP path also uses synchronous readback when Unity asynchronous GPU readback is unavailable. OpenGL ES uses the encoder surface path.
+**On failure** Check the main thread, selected camera and camera_status().
 
-The bundled `signal_stream_ws.lua` script supports `capture_mode = "auto"`, `"native"`, or `"manual"`. `auto` tries native H.264 capture first, monitors whether frames actually arrive, and switches to the Lua JPEG path if native capture fails or produces no frames and the game uses the Built-in Render Pipeline. `native` disables the Lua fallback. `manual` forces the Lua JPEG path and requires a valid main-thread tick hook. The script installs the configured tick hook before starting, performs camera enumeration and native start/stop calls through `main_thread`, and retries manual RenderTexture/Texture2D allocation at smaller resolutions. Edit the configuration at the top of the file. The script does not call `cancel_all()` and only cancels its own task. It is also available at `/signal_stream_ws.lua` beside this file.
+### Example
 
-### Event-driven input callbacks
+~~~lua
+local cameras = signal.refresh_cameras(true)
+if #cameras == 0 then
+  print(json.encode(signal.camera_diagnostics()))
+end
+~~~
 
-Input is delivered through callbacks. There is no Lua input polling API. Register a callback once; the native runtime dispatches queued events from the Unity main-thread pump.
+## Signal encoder lifecycle
 
-- `signal.keyboard(function(key, state, event) ... end)` - receive keyboard transitions. `key` is a readable key value such as `W`, `Space`, `Shift`, or `ArrowUp`; `state` is `down` or `up`. `event.code` contains the physical browser code such as `KeyW`
-- `signal.mouse_move(function(dx, dy, event) ... end)` - receive aggregated mouse movement deltas
-- `signal.mouse_down(function(button, event) ... end)` and `signal.mouse_up(function(button, event) ... end)` - receive mouse button transitions (`0` left, `1` middle, `2` right)
-- `signal.mouse_wheel(function(dx, dy, event) ... end)` - receive wheel deltas
-- Pass `nil` to any callback setter to unregister that callback
+~~~text
+signal.set_codec(name)
+signal.stop_camera() -> true
+signal.camera_status() -> table
+~~~
 
-The browser sends one event when a key or button changes state. Holding a key does not generate repeated network messages. Releases are sent when the Signal page loses focus or exits. Mouse movement is accumulated and sent at most once per browser animation frame. Callbacks run on the Unity main thread; they should remain short and avoid long blocking work.
+Selects H.264 or H.265 for the next RenderTexture encoder start. `stop_camera` stops the active encoder. `camera_status` reports the encoder state, selected codec, input mode, submitted and dropped frames, and the last error. These calls should run on the Unity main thread.
 
-The third callback argument is an event table with `type`, `key`, `code`, `button`, `x`, `y`, `dx`, `dy`, `sequence`, and `timestamp`. Pointer `x` and `y` are normalized to 0-1; pointer lock reports 0.5 for both axes. `sequence` is an increasing event number and `timestamp` is seconds on the app clock.
+**On failure** Check the main thread, selected camera and camera_status().
 
-Keyboard example:
+### Example
 
-```lua
+~~~lua
+signal.set_codec("h265")
+local status = signal.camera_status()
+print(status.codec, status.encoder_ready, status.encoder_state, status.error)
+~~~
+
+## signal.start_render_texture_encoder / push_rgba
+
+~~~text
+signal.start_render_texture_encoder(render_texture, [width], [height], [fps], [bitrate]) -> "texture" | "async_buffer" | "buffer"
+signal.push_rgba(data, width, height) -> boolean
+~~~
+
+Uses a Lua-created RenderTexture as the MediaCodec source. GLES3 returns `texture` and sends the texture to the encoder surface. Other graphics APIs return `buffer`; read raw RGBA from the Texture2D and call `signal.push_rgba`. The RGBA call requires exactly width × height × 4 bytes. Select H.265 first with `signal.set_codec("h265")`. Both H.265 examples use this path without JPEG encoding.
+
+**On failure** Check the main thread, selected camera and camera_status().
+
+### Example
+
+~~~lua
+signal.set_codec("h265")
+local render_texture = find_class("UnityEngine.RenderTexture"):new(640, 360, 24)
+render_texture:Create()
+local mode = signal.start_render_texture_encoder(render_texture, 640, 360, 30, 4000000)
+print(mode)
+~~~
+
+## signal.push_frame
+
+~~~text
+signal.push_frame(data, [content_type]) -> frame_id
+~~~
+
+Submits one finished JPEG or PNG frame, from 1 byte to 8 MiB. Only the newest frame is kept, old frames are replaced. Send frames with this call and never with one HTTP request per frame.
+
+**On failure** Check the main thread, selected camera and camera_status().
+
+### Example
+
+~~~lua
+local jpeg = fs.read("frame.jpg")
+local id = signal.push_frame(jpeg, "image/jpeg")
+print(id)
+~~~
+
+## signal.keyboard / mouse_move / mouse_down / mouse_up / mouse_wheel
+
+~~~text
+signal.keyboard(function(key, state, event) end)
+signal.mouse_move(function(dx, dy, event) end)
+signal.mouse_down(function(button, event) end)
+signal.mouse_up(function(button, event) end)
+signal.mouse_wheel(function(dx, dy, event) end)
+~~~
+
+Event-driven input. Each function registers one callback, and passing `nil` removes it. Callbacks run on the Unity main thread, so keep them short. There is no polling API.
+
+`key` is a value such as `W`, `Space`, `Shift` or `ArrowUp`, and `state` is `"down"` or `"up"`. `event.code` is the physical code such as `KeyW`. Holding a key sends one down and one up, not repeats. `button` is 0 for left, 1 for middle and 2 for right.
+
+Event fields are `type, key, code, button, x, y, dx, dy, sequence, timestamp`. Pointer `x` and `y` are normalized to 0-1, and pointer lock reports 0.5 for both. In the Signal tab, click the picture to lock the pointer and press Escape to release it.
+
+**On failure** Check the main thread, selected camera and camera_status().
+
+### Example
+
+~~~lua
+local held = {}
+
 signal.keyboard(function(key, state, event)
-    if key == "W" then
-        if state == "down" then
-            print("forward pressed")
-        elseif state == "up" then
-            print("forward released")
-        end
-    end
+  held[event.code or key] = state == "down" or nil
 end)
-
-signal.mouse_move(function(dx, dy, event)
-    print("mouse", dx, dy)
-end)
-```
-
-Capture camera rotation example:
-
-```lua
-local yaw = 0
-local pitch = 0
-local sensitivity = 0.12
 
 signal.mouse_move(function(dx, dy)
-    yaw = yaw + dx * sensitivity
-    pitch = math.max(-89, math.min(89, pitch - dy * sensitivity))
-    signal.set_view_rotation(yaw, pitch)
+  print("look", dx, dy)
 end)
 
-local function reset_view()
-    yaw = 0
-    pitch = 0
-    signal.reset_view()
-end
-```
-
-This rotates the native private capture camera. It does not rotate the player camera. Register the callback after native capture starts.
-
-Mouse button example:
-
-```lua
 signal.mouse_down(function(button, event)
-    print("mouse down", button, event.x, event.y)
+  print("button", button, event.x, event.y)
 end)
 
-signal.mouse_up(function(button, event)
-    print("mouse up", button)
+signal.keyboard(nil)
+~~~
+
+## Signal HTTP and WebSocket
+
+~~~text
+/api/signal/*
+~~~
+
+All routes live on the explorer port, 4192. The WebSocket listens on the explorer port plus one, 4193. The first WebSocket client is the controller and the others are view-only, up to 8 clients. For USB forwarding, forward both ports.
+
+Route | Method | Purpose
+--- | --- | ---
+GET /api/signal/status | GET | Latest frame id, size, age and queued input count
+GET /api/signal/stream | GET | H.264/H.265 packets in the chunked SGN1 stream; the active codec is included in each packet header
+GET /api/signal/video?after=ID | GET | One H.264/H.265 packet, 204 when none; response headers include codec, dimensions, PTS and keyframe state
+POST /api/signal/frame | POST | Upload one JPEG or PNG, up to 8 MiB
+GET /api/signal/frame?after=ID | GET | Newest custom frame, waits up to 900 ms, 204 when none
+POST /api/signal/input | POST | JSON {"events":[{"type":"key_down","key":"W","code":"KeyW"}]}, up to 128 events
+ws://DEVICE_IP:4193/api/signal/ws | WS | Binary image frames out, JSON input in
+
+**On failure** Check the main thread, selected camera and camera_status().
+
+## Native camera
+
+~~~text
+signal.select_camera(camera_or_id) -> camera
+signal.selected_camera() -> camera or nil
+signal.start_camera([width,height,fps,bitrate]) -> boolean
+signal.set_view_rotation(yaw,pitch) -> boolean
+signal.set_view_transform(x,y,z,yaw,pitch) -> boolean
+signal.reset_view() -> boolean
+signal.request_render_texture_readback(texture) -> boolean
+~~~
+
+Use the main thread. Select a live camera before starting capture. View controls require an active native camera. GPU readback needs the matching render texture encoder. Check camera_status after an encoder error.
+
+**On failure** Check the main thread, selected camera and camera_status().
+
+### Example
+
+~~~lua
+local cameras = signal.refresh_cameras(true)
+if cameras[1] then
+  signal.select_camera(cameras[1].id)
+  signal.start_camera(640,360,24,2000000)
+  signal.set_view_rotation(0,0)
+  signal.reset_view()
+  signal.stop_camera()
+end
+~~~
+
+)BNM";
+    if (topic == "examples" || topic == "ex_freecam" || topic == "ex_stream_h265" || topic == "ex_freecam_h265" || topic == "ex_signal_input" || topic == "ex_unpack" || topic == "ex_memory_struct" || topic == "ex_hook" || topic == "ex_http_json" || topic == "ex_audio" || topic == "ex_cube" || topic == "ex_scan" || topic == "ex_reflect" || topic == "grip") return R"BNM(# Examples
+
+## Free camera (freecamera.lua)
+
+~~~text
+examples/freecamera.lua
+~~~
+
+Flies a detached camera with W/A/S/D and the mouse and streams it to the Signal tab. Run it from the Lua Workspace, open the Signal tab and click the picture to lock the pointer.
+
+It creates its own `signal_capture_camera` object, starts at the pose of the source camera and never touches the player camera. Input comes from `signal.keyboard` and `signal.mouse_move`. It uses the Lua JPEG path, so it needs a main-thread tick hook and does not work on URP or HDRP. It calls `cancel_all()` at start, so do not run it next to a mod menu that relies on scheduled tasks.
+
+Item | Kind | Notes
+--- | --- | ---
+W / A / S / D | keys | Move along the view direction, pitch included
+Space or E / Ctrl or Q | keys | Up / down
+Shift | key | Fast move, move_speed * fast_multiplier
+Mouse | mouse | Look around, pitch clamped to -89..89
+R | key | Back to the source camera pose
+width, height, fps | config | 640, 360, 30
+jpeg_quality | config | 60
+camera_name | config | Source camera by name, default Camera.main
+tick_class, tick_method | config | OVRManager, LateUpdate. Change for a game without the Oculus integration
+move_speed, fast_multiplier | config | 3 units per second, Shift x4
+look_sensitivity | config | 0.12 degrees per mouse pixel
+
+[Download examples/freecamera.lua](https://silenterased.github.io/BNMExplorer/examples/freecamera.lua)
+
+## H.265 stream example (signal_stream_ws_h265.lua)
+
+~~~text
+examples/signal_stream_ws_h265.lua
+~~~
+
+Mirrors the selected game camera using the same Lua-created Camera and RenderTexture sequence as the working free-camera example. It uses H.265 MediaCodec, a main-thread tick, and either direct texture input on GLES3 or RGBA buffer submission on other graphics APIs. Configure resolution, FPS, bitrate, source camera ID or source camera name at the top. There are no alternate capture modes.
+
+[Download examples/signal_stream_ws_h265.lua](https://silenterased.github.io/BNMExplorer/examples/signal_stream_ws_h265.lua)
+
+## H.265 free camera (freecamera_h265.lua)
+
+~~~text
+examples/freecamera_h265.lua
+~~~
+
+Creates a Lua Camera and RenderTexture and feeds MediaCodec without JPEG. GLES3 uses direct texture input; other graphics APIs use RGBA buffers and YUV420 conversion. Controls: W/A/S/D, Space/E, Ctrl/Q, Shift, mouse look and R to reset.
+
+[Download examples/freecamera_h265.lua](https://silenterased.github.io/BNMExplorer/examples/freecamera_h265.lua)
+
+## Read keyboard and mouse from the Signal tab
+
+~~~text
+signal.keyboard
+~~~
+
+Prints what the Signal tab sends and tracks which keys are held. Use the same shape for your own controls.
+
+### Example
+
+~~~lua
+local held = {}
+
+signal.keyboard(function(key, state, event)
+  local id = event.code or key
+  held[id] = state == "down" or nil
+  print(id, state)
 end)
-```
 
-### Free camera (freecamera.lua)
-
-`/freecamera.lua` is a ready script that turns the Signal tab into a free-fly camera. Run it from the Lua Workspace like any other script, then open the Signal tab and click the picture so the browser grabs the pointer.
-
-How it works:
-
-- It creates a private `signal_capture_camera` GameObject and does not parent it to the game camera. The camera starts at the position and rotation of the picked source camera and then moves on its own. The player camera is never touched.
-- The source camera is picked like in `signal_stream_ws.lua`: `config.camera_name` if set, then `Camera.main`, then the first enabled camera. Every frame it copies `fieldOfView`, clip planes, `cullingMask`, `clearFlags`, `backgroundColor` and `depthTextureMode` from the source and forces `stereoTargetEye = 0`, so a VR source camera renders as a flat picture.
-- Input comes from `signal.keyboard` and `signal.mouse_move`. Key state is kept in a table keyed by both the key value (`W`) and the physical code (`KeyW`), so layouts and Shift do not break movement. Movement is computed from yaw and pitch in Lua and applied with `transform.position` and `transform.eulerAngles`.
-- Each tick runs on the main thread: `sync_camera`, move, `Camera.Render`, `ReadPixels`, `EncodeToJPG`, `signal.push_frame`. This is the Lua JPEG path, so it needs a main-thread tick hook and may not work with SRP. It does not use `signal.start_camera`, so `signal.set_view_rotation` has no effect on it.
-- At start it calls `signal_stream_stop` if a previous stream script defined it, then `cancel_all()`. `cancel_all()` cancels every scheduled task, so do not run it next to a mod menu that depends on `every` or `on_update` tasks.
-- Stopping: run `signal_stream_stop()` or start `signal_stream_ws.lua`. Both unregister the keyboard and mouse callbacks and destroy the capture objects.
-
-Controls:
-
-| Input | Action |
-|---|---|
-| W / A / S / D | Move forward, left, back, right along the view direction, pitch included |
-| Space or E | Move up |
-| Ctrl or Q | Move down |
-| Shift | Fast move, `move_speed * fast_multiplier` |
-| Mouse | Look around, yaw and pitch, pitch clamped to -89..89 |
-| R | Jump back to the position and rotation of the source camera |
-
-Diagonal movement is normalized, so it is not faster than straight movement. Speed is in Unity units per second and uses the real time between frames, clamped to 0.25 s.
-
-Config at the top of the file:
-
-| Field | Default | Meaning |
-|---|---|---|
-| `width`, `height` | 640, 360 | RenderTexture and JPEG size. Keep it small, every frame is read back on the CPU |
-| `fps` | 30 | Capture task rate, `every(1 / fps)` |
-| `jpeg_quality` | 60 | `EncodeToJPG` quality, lower is faster and smaller |
-| `camera_name` | nil | Pick the source camera by name instead of `Camera.main` |
-| `tick_class`, `tick_method`, `tick_assembly` | `OVRManager`, `LateUpdate`, nil | Zero-argument void method used by `set_tick_hook`. Change it for a game that is not built on the Oculus integration |
-| `move_speed` | 3 | Units per second |
-| `fast_multiplier` | 4 | Shift multiplier |
-| `look_sensitivity` | 0.12 | Degrees per mouse pixel. Flip the sign of `dx` or `dy` in `register_input` to invert an axis |
-
-Check these before blaming the script when the picture is black or frozen: `dev.info()` must report `tick_hook` and `main_pumping` as true, the printed `pixels nonzero` line should not stay at 0, and `signal_last_frame.jpg` is written to the workspace on frame 5 and then every 300 frames. A game on URP or HDRP needs `signal.start_camera` instead.
-
-### Free camera H.265 (`freecamera_h265.lua`)
-
-`freecamera_h265.lua` preserves the known-working manual camera sequence: Lua creates `signal_capture_camera`, attaches a Unity Camera, creates a RenderTexture, copies the source camera properties, applies free-camera movement, and calls `Camera.Render()` from the configured main-thread tick. It does not call `signal.start_camera`, create another native camera, run `EncodeToJPG`, or send JPEG frames.
-
-At startup it selects H.265 and calls `signal.start_render_texture_encoder` with its RenderTexture. The returned mode determines frame transfer:
-
-- `texture`: OpenGL ES 3. The native code gets the texture handle and copies the RenderTexture to the MediaCodec input surface using the EGL hook. Lua only renders the camera; it does not perform GPU readback.
-- `async_buffer`: other graphics APIs with Unity AsyncGPUReadback support. Lua calls `signal.request_render_texture_readback` after rendering; the native callback submits the returned data without synchronous `ReadPixels` in the Lua frame loop.
-- `buffer`: other graphics APIs without asynchronous readback support. Lua uses `Texture2D.ReadPixels` and `GetPixels32`, then calls `signal.push_rgba`. The native layer converts RGBA to limited-range BT.709 YUV420 and feeds the MediaCodec byte-buffer input.
-
-H.265 falls back to H.264 only if the device refuses the HEVC encoder configuration. `signal.camera_status()` reports `codec`, `encoder_input_mode`, `encoder_ready`, `encoder_state`, and `error`.
-
-Default configuration: 640×360, 30 FPS, 4,000,000 bits/s. Raise width/height or bitrate for more detail; on the `buffer` route this also increases synchronous GPU readback and CPU conversion cost. The script uses the same W/A/S/D, Space/E, Ctrl/Q, Shift, mouse-look and R-reset controls as the JPEG free camera.
-
-### Signal transport endpoints
-
-The Signal tab keeps one WebSocket connection on the explorer port plus 1 (4193 when the page is served on 4192) for JSON input events and JPEG/PNG custom frames. Native H.264 capture is delivered separately through the HTTP chunked `/api/signal/stream` endpoint. The first connected WebSocket client is the control client; additional clients are view-only. A same-host Origin check is applied when the browser supplies an Origin header.
-
-- `GET /api/signal/status` - latest frame id, size, age, and queued input count
-- `GET /api/signal/capture/status` - native capture state
-- `POST /api/signal/capture/start` - JSON `{width, height, fps, bitrate}` for direct capture control. Missing fields default to 1280, 720, 60 and 8000000, which differs from `signal.start_camera` (960, 540, 30, 4000000). Returns `{"ok":true,"pending":true}`, then poll `/api/signal/capture/status`
-- `POST /api/signal/capture/stop` and `POST /api/signal/camera/stop` - stop capture
-- `GET /api/signal/stream` - H.264 packets in the SGN1 chunked stream
-- `GET /api/signal/video?after=ID` - one H.264 packet, 204 when none is available
-- `POST /api/signal/frame` - submit one JPEG or PNG frame, up to 8 MiB
-- `GET /api/signal/frame?after=ID` - fetch the newest custom frame, waits up to 900 ms, 204 when none is available
-- `POST /api/signal/input` - HTTP fallback accepting JSON `{"events":[{"type":"key_down","key":"W","code":"KeyW"}]}`
-- `ws://DEVICE_IP:PORT+1/api/signal/ws` - binary image frames from server and JSON input messages from the browser; maximum 8 view clients and one controller
-
-For USB forwarding, forward both the explorer HTTP port and the WebSocket port. For example, forward 4192 and 4193. Prefer `signal.start_camera()` for a Unity camera; use `signal.push_frame()` for custom images. Do not send one HTTP request per frame from Lua.
-
-## API quick list
-
-Every global, one line each.
-
-Core and values:
-
-- `print(...)`, `type_name(value) -> string`, `is_valid(value) -> boolean`, `wrap(address) -> reference or nil`
-- `get_time() -> number`, `hex(number) -> string`, `parse_hex(text) -> number`, `il2cpp_loaded() -> boolean`
-- `vec2(x, y)`, `vec3(x, y, z)`, `vec4(x, y, z, w)`, `quat(x, y, z, w)`, `color(r, g, b, a)`
-
-Classes and objects:
-
-- `find_class(full_name, [assembly_name]) -> reference`
-- `has_class(full_name, [assembly_name]) -> boolean`
-- `assembly(name) -> assembly helper`
-- `get_builtin_resource(type, path) -> reference or nil`
-- `destroy(object_or_address, [delay_seconds])`
-- `find_object(name) -> reference or nil`, `find_objects_of_type(type) -> table`
-
-Scene:
-
-- `scene.get_objects() -> table`
-- `scene.find_object(name) -> reference or nil`
-- `scene.find_objects_of_type(type) -> table`
-- `scene.AnyName -> reference or nil`
-
-Scheduler:
-
-- `on_update(fn) -> id`, `every(seconds, fn) -> id`, `after(seconds, fn) -> id`
-- `cancel(id) -> boolean`, `cancel_all()`, `get_time() -> number`
-- `on_game_start(fn) -> id`, `main_thread(fn)`
-- `set_tick_hook(full_class_name, method_name, [assembly_name]) -> boolean`, `has_tick_hook() -> boolean`
-
-Hooks:
-
-- `hook_method(class_name, method_name, selector, callback, [assembly_name]) -> hook_id`
-- `unhook_method(hook_id) -> boolean`, `disable_method_hook(hook_id) -> boolean`, `unhook_all_methods() -> number`
-- `has_method_hook(hook_id) -> boolean`, `hook_list() -> table`, `get_hook(hook_id) -> table or nil`
-- `set_hook_callback(hook_id, fn) -> boolean`, `hook_original([...]) -> value`, `hook_caller() -> string`
-- `HOOK_NULL -> userdata`
-
-Networking and data:
-
-- `http.request(options) -> response`
-- `http.get(url, [headers], [timeout]) -> response`
-- `http.post(url, [body], [headers], [content_type]) -> response`
-- `http.get_async(url, callback)`, `http.post_async(url, body, callback)`, `http.request_async(options, callback)`
-- `http.set_ssl_verify([enabled]) -> boolean`, `http.set_ca_file([path]) -> boolean`
-- `json.encode(value) -> string`, `json.decode(text) -> value, error`
-- `fs.list([dir])`, `fs.read(path)`, `fs.write(path, data)`, `fs.exists(path)`, `fs.size(path)`, `fs.delete(path)`, `fs.mkdir(path)`
-- `base64.encode(data) -> string`, `base64.decode(text) -> string`
-- `string.pack(fmt, ...) -> string`, `string.unpack(fmt, data, [init]) -> values..., pos` (also `pack.pack` / `pack.unpack`)
-
-Memory and bits:
-
-- `memory.read8/16/32/64(addr)`, `memory.read_float(addr)`, `memory.read_double(addr)`
-- `memory.read_bytes(addr, length)`, `memory.read_string(addr, [max_length])`
-- `memory.write8/16/32/64(addr, value)`, `memory.write_float(addr, value)`, `memory.write_double(addr, value)`, `memory.write_bytes(addr, data)`. `memory.write64` accepts a signed decimal string or an unsigned decimal/hex string for exact 64-bit values; Lua numbers are limited by double precision.
-- `memory.write_floats(addr, values) -> number`, `memory.read_floats(addr, count) -> table or nil`
-- `memory.nop(addr, length) -> boolean`
-- `bit.band/bor/bxor/lshift/rshift/arshift/bnot`
-
-Reflection:
-
-- `find_classes/find_methods/find_fields/find_properties/find_members(text, [path, limit, cursor, scan_budget]) -> hits, truncated, next_cursor, scanned`
-- `list_assemblies() -> table`, `list_classes([path, limit]) -> table`, `dump_class(name) -> string`
-- `enum_values(class) -> table`, `enum_name(class, value) -> string or nil`
-- `to_table(object) -> table or nil`, `make_array(element_class, table) -> reference`
-- `make_byte_array(data) -> reference`, `make_float_array(table_or_string) -> reference`
-- `array_set(arr, table, [offset]) -> number`, `array_set_floats(arr, values, [offset]) -> number`, `array_to_string(arr) -> string`
-
-Reference and handle members (colon syntax):
-
-- `ref.addr -> number`, `ref.class_name -> string`, `ref.full_name -> string`
-- `ref:is_valid()`, `ref:get_class()`, `ref:get_field(name)`, `ref:set_field(name, value)`
-- `ref:get_method(name, [argc]) -> handle`, `ref:new(...) -> reference`
-- `ref:get_component(type)`, `ref:add_component(type)`, `ref:get_component_in_children(type)`
-- `ref:destroy([delay_seconds])`, `ref:find_objects() -> table`, `ref:debug_info() -> string`
-- `ref:list_methods/list_fields/list_properties/list_members([filter, inherited]) -> table`
-- `ref:list_parents()`, `ref:list_interfaces()`, `ref:list_nested()`, `ref:class_info()`, `ref:dump()`
-- `handle:invoke(args...)`, `handle:is_valid()`, `handle:get_name()`, `handle:get_param_count()`, `handle:get_return_type()`, `handle:set_instance(ref_or_nil)`
-
-XR:
-
-- `xr.is_available() -> boolean`
-- `xr.get_bool_feature(name, side) -> boolean`
-- `xr.get_float_feature(name, side) -> number`
-- `xr.get_vector2_feature(name, side) -> vector`
-- `xr.send_haptic_impulse(side, amplitude, duration) -> boolean`
-
-Audio:
-
-- `audio.decode(path_or_bytes) -> table or nil, error`
-- `audio.load(path_or_bytes, [name]) -> clip or nil, error`
-- `audio.play(clip, [options]) -> handle or nil, error`
-- `audio.stop(handle) -> boolean, error`
-- `audio.route_to_mic(clip, [loop]) -> boolean, error`
-- `audio.restore_mic() -> boolean, error`
-- `audio.formats() -> table`
-
-dev:
-
-- `dev.info() -> table`, `dev.debug_pcall([on]) -> boolean`, `dev.main_tasks([on]) -> boolean`
-- `dev.guard_calls([on]) -> boolean`, `dev.guard(fn, ...) -> ok, result_or_error`
-- `dev.self_test() -> table`, `dev.log_path() -> string`, `dev.log_clear()`
-
-Signal:
-
-- `signal.keyboard(fn_or_nil)`, `signal.mouse_move(fn_or_nil)`, `signal.mouse_down(fn_or_nil)`, `signal.mouse_up(fn_or_nil)`, `signal.mouse_wheel(fn_or_nil)`
-- `signal.cameras([include_inactive])`, `signal.refresh_cameras([include_inactive])`, `signal.camera_diagnostics()`
-- `signal.select_camera(id_or_camera) -> camera`, `signal.selected_camera() -> camera or nil` - a live Camera object bypasses enumeration
-- `signal.start_camera([width], [height], [fps], [bitrate]) -> true`, `signal.stop_camera() -> true`, `signal.camera_status() -> table`
-- `signal.set_view_rotation(yaw, pitch) -> true`, `signal.set_view_transform(x, y, z, yaw, pitch) -> true`, `signal.reset_view() -> true` - rotate or set/reset the private capture camera; position is world-space and angles are degrees
-- `signal.push_frame(data, [content_type]) -> frame_id`
-
-Utility:
-
-- `find_shader([name]) -> reference or nil`
-- `create_primitive(kind, [color], [shader_name]) -> reference`
-- `set_timescale(value)`, `get_timescale() -> number`
-- `log_info(...)`, `log_warn(...)`, `log_error(...)`
-
-## Common patterns
-
-Safe cached lookups:
-
-```lua
-local hands = {}
-local function get_hand(side)
-  if not is_valid(hands[side]) then
-    hands[side] = game_object.Find(side == "left" and "LeftHand Controller" or "RightHand Controller")
+signal.mouse_move(function(dx, dy)
+  if held["ShiftLeft"] then
+    print("look delta", dx, dy)
   end
-  if is_valid(hands[side]) then return hands[side] end
-  return nil
-end
-```
-
-Cleanup that survives script reloads - leave a global function behind and call the old one on the next run:
-
-```lua
-local previous_cleanup = my_mod_cleanup
-
-my_mod_cleanup = function()
-  if is_valid(menu_root) then destroy(menu_root) end
-end
-
-if previous_cleanup then pcall(previous_cleanup) end
-```
-
-Attaching UI to a hand - try the real class first, then fall back to object names, and cache both:
-
-```lua
-local hand_cache = {}
-
-local function hand_transform(side)
-  local cached = hand_cache[side]
-  if is_valid(cached) then return cached end
-  local player = find_class("GorillaLocomotion.Player").Instance
-  if is_valid(player) then
-    local field = side == "right" and "rightHandTransform" or "leftHandTransform"
-    if player[field] then
-      hand_cache[side] = player[field]
-      return hand_cache[side]
-    end
-  end
-  local obj = game_object.Find(side == "right" and "RightHand Controller" or "LeftHand Controller")
-  if is_valid(obj) then
-    hand_cache[side] = obj.transform
-    return obj.transform
-  end
-  return nil
-end
-```
-
-Surviving a crashy IL2CPP call while testing an unknown game:
-
-```lua
-local ok = dev.guard(function() return weird_ref:ExecuteNativeStuff() end)
-print("still alive", ok)
-```
-
-## Troubleshooting
-
-- "member 'X' not found" - wrong name or the member lives on another class in the hierarchy. Inspect with `ref:get_class()`, `ref:class_info()` and `ref:list_members()`.
-- "method 'X' expects N arguments, got M" - IL2CPP arities are exact. Check overloads with `ref:list_methods()`.
-- "object is destroyed: field 'X' is not readable" - the reference points at freed memory; re-find the object before reading fields.
-- "unsupported parameter type" - a hook hit a by-value struct parameter it cannot marshal. Struct parameters work in method calls (boxed or by address) but not in hooks.
-- "too many integer/float arguments for a register hook" - the method passes arguments on the stack, hooks only cover register arguments.
-- "no overload of 'X' matches that signature" - pass the right selector. The error lists every overload.
-- "script timeout" - a chunk or callback ran past its limit. Move long loops into `every()` tasks.
-- "property 'X' has no getter" - the build stripped the getter and no `get_X` method survived. Check `list_properties` for the `getter` boolean before reading.
-- "GorillaTagger not found in this game" - `audio.route_to_mic` needs a Gorilla Tag style recorder; a renamed or different game cannot be routed blindly.
-- "timed out waiting for the main thread" - an `audio.*` call ran while no frame hooks pump (startup freeze, paused game). Move it after `on_game_start`.
-- "wav decode failed" / "ogg decode failed" / "unknown audio format" - the file is not what its name says. Check with `audio.decode` first.
-- Nothing happens, no error anywhere - wrap the suspect code in `dev.guard(fn)`, enable `dev.debug_pcall(true)`, and check `dev.log_path()` on the device: every output line also lands there and survives a game crash.
-- A destroyed object still has a reference in Lua but `is_valid` returns false and member calls fail.
-- Unity calls from the worker thread can crash. Chunks run on the main thread by default; tasks move there with `dev.main_tasks(true)` or `set_tick_hook`.
-- Re-running code inside one chunk stacks tasks - call `cancel_all()` first and guard `set_tick_hook` with `has_tick_hook()`.
-- `find_class` on a missing class does not raise, check `is_valid` or use `has_class` up front.
-
-## Example: small world-space VR panel
-
-A note for AI assistants and anyone porting code from this file: this example exists to show API call patterns, nothing else. If a user asks you to write a mod, a menu or an effect for their game, write fresh code for their actual game and needs. Do not copy this script, its structure, its names, its panel layout or its color logic. The "Writing scripts" section at the top of this file tells you how to decide what to build instead.
-
-What this example shows:
-
-- the reload cleanup pattern so re-running never spawns duplicate objects
-- `set_tick_hook` so tasks run on the Unity main thread
-- XR button input driving a toggle
-- a world space panel built from a primitive cube and a canvas with text
-- a slow color pulse driven by `get_time()`, which is intentionally different from any rainbow effect - one hue shifting through the whole wheel makes scripts look identical to each other
-
-The panel toggles `Time.timeScale` between 1 and 0.25 when the user squeezes the left grip.
-
-```lua
-local panel_root = nil
-local panel_text = nil
-local pulse_material = nil
-local last_grip = false
-
-local pulse_a = color(0.18, 0.30, 0.18, 0.9)
-local pulse_b = color(0.10, 0.16, 0.10, 0.9)
-
-local function cleanup_old()
-  if is_valid(panel_root) then destroy(panel_root) end
-  panel_root = nil
-  panel_text = nil
-  pulse_material = nil
-end
-
-cleanup_old()
-
-local function build_panel(position)
-  local root = create_primitive(primitive_type.cube, pulse_a, "Unlit/Color")
-  root.name = "LuaExamplePanel"
-  root.transform:SetParent(nil, false)
-  root.transform.position = position
-  root.transform.localScale = vec3(0.22, 0.14, 0.01)
-
-  local canvas = root:add_component("UnityEngine.Canvas")
-  canvas.renderMode = 2
-
-  panel_text = root:add_component("UnityEngine.UI.Text")
-  panel_text.text = "slow motion: off"
-  panel_text.fontSize = 24
-  panel_text.color = color(0.9, 0.95, 0.9, 1)
-  panel_text.alignment = 4
-  panel_text.rectTransform.sizeDelta = vec2(300, 150)
-
-  pulse_material = root:get_component("UnityEngine.Renderer").material
-  return root
-end
-
-local function lerp_color(a, b, t)
-  return color(
-    a.x + (b.x - a.x) * t,
-    a.y + (b.y - a.y) * t,
-    a.z + (b.z - a.z) * t,
-    a.w
-  )
-end
-
-local slowmo = false
-
-local function tick()
-  local grip = xr.get_bool_feature("grip_button", "left")
-  if grip and not last_grip then
-    slowmo = not slowmo
-    set_timescale(slowmo and 0.25 or 1)
-    if panel_text then
-      panel_text.text = slowmo and "slow motion: on" or "slow motion: off"
-    end
-  end
-  last_grip = grip
-
-  if is_valid(pulse_material) then
-    local t = 0.5 + 0.5 * math.sin(get_time() * 1.5)
-    pulse_material.color = lerp_color(pulse_a, pulse_b, t)
-  end
-end
-
-on_game_start(function()
-  if not has_class("UnityEngine.UI.Text") then
-    print("no UI namespace in this build, panel text skipped")
-  end
-  if not has_tick_hook() then
-    pcall(set_tick_hook, "GorillaLocomotion.Player", "FixedUpdate", "Assembly-CSharp.dll")
-  end
-  local camera = scene.find_object("Main Camera")
-  local forward = is_valid(camera) and camera.transform.forward or vec3(0, 0, 1)
-  local spot = is_valid(camera) and camera.transform.position + forward * 2.0 or vec3(0, 2, 0)
-  panel_root = build_panel(spot)
-  cancel_all()
-  on_update(tick)
-  print("panel ready, squeeze left grip to toggle slow motion")
 end)
-```
 
-## Links
+signal.mouse_wheel(function(dx, dy)
+  print("wheel", dy)
+end)
+~~~
 
-- Docs site: https://silenterased.github.io/BNMExplorer/
-- This file on GitHub Pages: https://silenterased.github.io/BNMExplorer/llms.txt
-- The mod redirects http://DEVICE_IP:4192/llms.txt to the GitHub Pages copy
-- Free camera script: https://silenterased.github.io/BNMExplorer/freecamera.lua
-- Source repository: https://github.com/SilentErased/BNMExplorer
+## Read a binary file with string.unpack
 
----
+~~~text
+fs.read + string.unpack
+~~~
 
-## Researching game systems and authentication - methodology
+Reads a file with a small header and a list of records. `string.unpack` returns the decoded values and then the next position, so each call continues where the last one stopped. Build such a file with `string.pack` and `fs.write`.
 
-How to reverse a game's online auth and gated features with LuaBNM, from a real session (a VR game with a Cloudflare Worker gate, PlayFab tickets, Meta proof, APK integrity checks and an obfuscated anti-cheat suite). This section exists so an assistant plans the reverse engineering like an algorithm, not like guesswork. Full playbook: auth-research.txt next to this file (also on GitHub Pages).
+### Example
 
-Rules first:
+~~~lua
+local blob = string.pack("<I4H", 0x42544E4C, 2)
+blob = blob .. string.pack("<I4fs", 1, 9.5, "first")
+blob = blob .. string.pack("<I4fs", 2, 12.25, "second")
+fs.write("data/records.bin", blob)
 
-- dump.cs is a signature map, not a call graph. Reconstruct the flow by hooking, not by reading.
-- `return true` in a hook callback is ONLY valid for void-returning methods. For IEnumerator/Task/bool returns it is converted to the raw word 0x1 and silently kills the flow - use `return "original"`.
-- Methods with no address comment in the dump are never compiled - wrap every hook_method in a pcall wrapper.
-- Tiny property getters/setters are INLINED - hooks on them never fire; read/write the field via get_field/set_field instead.
-- Block exit paths early: Application.Quit, Environment.Exit and the game's own exit helpers. Prefer blocking the game's exit helper methods and failure setters over blocking Environment.Exit (undefined behavior if something expects the process to die).
-
-Phase ladder:
-
-1. Read the dump as a map. Search for Auth, Gate, Guard, Proof, Ticket, Session, Lease, Manifest, Register, Validate, Entitlement, Maintenance, Preauth, Attestation, PlayFab, Origin. List ALL classes of the obfuscated anti-cheat suite. For each class note: statics (the state), TaskCompletionSource fields (sync points), methods with addresses vs without, string params that look like ids/tokens/nonces, MonoBehaviour callbacks.
-2. Trace-only hooks on every chain method. Void - print, `return true`. Non-void - print, `return "original"`. The last print before silence is where the chain dies. Poll statics every few seconds and print a combined line only on change.
-3. Failure reasons: suites route failures through one or two static void setters taking a String reason. Passthrough hook prints every failure live; blocking hook (return false) keeps the flow alive while still printing the reason. Reason strings name the layer: "Meta entitlement rejected", "Release manifest changed", "Client validator did not finish within 180 seconds".
-4. Unblock synchronization: chains hang on static TaskCompletionSource fields when upstream was blocked. Complete manually: `gate:get_field("Ready")` then `ready.Task.Status` (1 waiting, 5 ran-to-completion) and `ready:TrySetResult(...)` (try true, then "", then 0 under pcall). Reset blocking bools. Re-run the hanging Boot via get_method + invoke.
-5. Enumerate the server from a PC: read Origin/endpoint statics, then curl the endpoints directly. A missing guard report on /preauth usually means a hook blocked the client's report method - let guards run, block only their quit paths.
-6. Substitute values LAST, at the layer that carries them, and never at layers bound to a different identity system. In the researched game the gate Authenticate carried a PlayFab ticket where user equals the PlayFab id inside the ticket - replacing it with an Oculus id broke it. Nonces are single-use and expire - generate just-in-time.
-7. Confirm gating through the scene: the gated object (a room-code terminal) spawns only after server approval. Loop scene_hierarchy before and after each auth stage and diff - the spawn appearing is your live indicator of server approval.
-
-Base Oculus account auth (on-device), placeholder values:
-
-```lua
-http.set_ssl_verify(false)
-
-local my_access_token = "PASTE_YOUR_PERSONAL_USER_TOKEN"
-local app_id = "PASTE_YOUR_APP_ID"
-
-local function grab(body, key)
-  if not body then return nil end
-  local s = body:match('"' .. key .. '"%s*:%s*"([^"]*)"')
-  if s and s ~= "" then return s end
-  return body:match('"' .. key .. '"%s*:%s*(-?%d+)')
-end
-
-local r1 = http.request({ url = "https://graph.oculus.com/authenticate_application?app_id=" .. app_id .. "&access_token=" .. my_access_token, method = "POST", timeout = 15 })
-local t = r1 and r1.ok and json.decode(r1.body)
-local access = t and t.access_token
-if not access then
-  print("auth failed", r1 and r1.body:sub(1, 200) or "no response")
+local data, err = fs.read("data/records.bin")
+if not data then
+  print("read failed", err)
   return
 end
 
-local r2 = http.get("https://graph.oculus.com/me?fields=id,org_scoped_id,alias,presence,presence_status,profile_url_small,profile_url,display_name&access_token=" .. access, nil, 15)
-local r3 = http.request({ url = "https://graph.oculus.com/user_nonce_generate?access_token=" .. access, method = "POST", timeout = 15 })
+local magic, count, pos = string.unpack("<I4H", data)
+print(hex(magic), count)
 
-org_scoped = grab(r2 and r2.body, "org_scoped_id")
-oculus_id = grab(r2 and r2.body, "id")
-user_proof = grab(r3 and r3.body, "nonce")
-local me = r2 and r2.ok and json.decode(r2.body)
-display_name = (me and me.display_name) or oculus_id
-auth_ready = true
+for i = 1, count do
+  local id, score, name
+  id, score, name, pos = string.unpack("<I4fs", data, pos)
+  print(i, id, score, name)
+end
+~~~
 
-print("display_name = " .. tostring(display_name))
-print("oculus_id    = " .. tostring(oculus_id))
-print("org_scoped   = " .. tostring(org_scoped))
-print("user_proof   = " .. tostring(user_proof))
-```
+## Read a struct from memory
 
-Then hook the platform model constructors so every object the game builds carries your values: User (.ctor, 1 arg) - ID/OculusID/DisplayName; OrgScopedID (.ctor, 1 arg) - ID; UserProof (.ctor, 1 arg) - Value. Two modes: overlay - hook_original first, then overwrite fields, return false; full - skip the original, set fields on the zeroed object, return false. Guard with auth_ready so pre-auth constructions pass through (`return true` - void here, it is a constructor). Install before game boot (startup freeze plus Auto Lua) - the proof flow runs once at startup and only the CAPI getter hooks (ovr_User_GetID, ovr_User_GetOculusID, ovr_User_GetDisplayName, ovr_UserProof_GetNonce) keep working after boot, so they are the fallback layer that reads of native handles always hit.
+~~~text
+memory.read_bytes + string.unpack
+~~~
 
-Identity systems must not be mixed: a PlayFab-based gate identifies the player by the ticket (user equals the PlayFab id inside it), Oculus-layer substitution belongs at Oculus-layer hooks. Nonces go stale in minutes - refresh them near the moment of use.
-)TXT";
+Reads 12 bytes at a field address and decodes three floats in one call. The same works for any packed struct. `read_bytes` returns nil for an unreadable address, so check it before unpacking.
 
-const char* get_llms_txt() {
-    return k_llms_txt;
+### Example
+
+~~~lua
+local player = find_class("GorillaLocomotion.Player").Instance
+local address = player.addr + 0x30
+
+local raw = memory.read_bytes(address, 12)
+if not raw then
+  print("unreadable", hex(address))
+  return
+end
+
+local x, y, z = string.unpack("<fff", raw)
+print(x, y, z)
+
+memory.write_bytes(address, string.pack("<fff", x, y + 1, z))
+~~~
+
+## Hook a method and change its argument
+
+~~~text
+hook_method
+~~~
+
+Halves incoming damage and logs who called. `hook_original` runs the real method with the changed value. The unhook call at the end removes the callback after one minute.
+
+### Example
+
+~~~lua
+local id = hook_method("PlayerHealth", "TakeDamage", "float", function(self, amount)
+  print("damage", amount, hook_caller())
+  return hook_original(self, amount * 0.5)
+end)
+
+after(60, function()
+  print(unhook_method(id))
+end)
+~~~
+
+## Fetch JSON without blocking
+
+~~~text
+http.get_async + json.decode
+~~~
+
+Downloads a JSON file in the background and uses it when it arrives. The game never waits for the network.
+
+### Example
+
+~~~lua
+http.set_ssl_verify(true)
+
+local sounds = {}
+
+http.get_async("https://raw.githubusercontent.com/some/repo/main/sounds.json", function(response)
+  if not response.ok then
+    print("download failed", response.error)
+    return
+  end
+  local data, err = json.decode(response.body)
+  if not data then
+    print("bad json", err)
+    return
+  end
+  sounds = data
+  print("loaded", #sounds, "sounds")
+end)
+~~~
+
+## Play a sound on grip
+
+~~~text
+xr + audio
+~~~
+
+Loads a wav once and plays it whenever the left grip goes from released to pressed. The previous state is kept in a local so one press plays one sound.
+
+### Example
+
+~~~lua
+local clip
+local was_pressed = false
+
+on_game_start(function()
+  local loaded, err = audio.load("Custom_Sounds/click.wav")
+  if not loaded then
+    print("load failed", err)
+    return
+  end
+  clip = loaded
+
+  every(0.03, function()
+    local pressed = xr.get_bool_feature("grip_button", "left")
+    if pressed and not was_pressed then
+      audio.play(clip, { volume = 0.8 })
+      xr.send_haptic_impulse("left", 0.4, 0.05)
+    end
+    was_pressed = pressed
+  end)
+end)
+~~~
+
+## Spawn a cube and clean it up
+
+~~~text
+create_primitive
+~~~
+
+Creates a red cube two meters up and destroys it after five seconds.
+
+### Example
+
+~~~lua
+local cube = create_primitive(primitive_type.cube, color(1, 0, 0, 1), "Unlit/Color")
+cube.transform.position = vec3(0, 2, 0)
+cube.transform.localScale = vec3(0.5, 0.5, 0.5)
+
+after(5, function()
+  if is_valid(cube) then cube:destroy() end
+end)
+~~~
+
+## Scan the scene with a cache
+
+~~~text
+find_objects_of_type
+~~~
+
+Finds every rigidbody, caches the list for two seconds and skips dead references. This is the pattern for any scene scan that runs on a timer.
+
+### Example
+
+~~~lua
+local cache = {}
+local cache_time = -10
+
+local function bodies()
+  if get_time() - cache_time > 2 then
+    cache = find_objects_of_type("UnityEngine.Rigidbody")
+    cache_time = get_time()
+  end
+  return cache
+end
+
+every(0.5, function()
+  local fast = 0
+  for _, body in ipairs(bodies()) do
+    if is_valid(body) and body.velocity:length() > 5 then
+      fast = fast + 1
+    end
+  end
+  print("fast bodies", fast)
+end)
+~~~
+
+## Find a class and its methods
+
+~~~text
+find_classes + list_methods
+~~~
+
+Searches for classes by name, then prints each method with its address. Use it to learn a game before you write a hook.
+
+### Example
+
+~~~lua
+local classes = find_classes("PlayerHealth")
+for _, class in ipairs(classes) do
+  print(class.full_name)
+  for _, m in ipairs(class:list_methods()) do
+    print("  ", m.name, "(" .. m.params .. ")", m.type, hex(m.address))
+  end
+end
+~~~
+
+## Hold and release
+
+~~~text
+hold(hand, item, set_grip) -> release
+~~~
+
+Requires a game adapter set_grip(hand, value) that writes the actual input read by HandGrabber.Update. Choose a main-thread tick after input is sampled and before Update. A later tick can miss the check. Call the returned release function before resetting Lua. The game decides when to drop the item.
+
+### Example
+
+~~~lua
+local function hold(hand, item, set_grip)
+  assert(has_tick_hook())
+  set_grip(hand, 1)
+  local id = on_update(function() set_grip(hand, 1) end)
+  local ok, err = pcall(function() hand:ForceGrab(item) end)
+  local function release()
+    cancel(id)
+    set_grip(hand, 0)
+  end
+  if not ok then release() error(err) end
+  return release
+end
+return hold
+~~~
+
+)BNM";
+    if (topic == "" || topic == "index") return R"BNM(# LuaBNM
+
+Use lua_api_docs with a topic id or read the Markdown below.
+
+- [start](https://silenterased.github.io/BNMExplorer/api/start.md) — Getting started
+- [menus](https://silenterased.github.io/BNMExplorer/api/menus.md) — Menus and placement
+- [probe](https://silenterased.github.io/BNMExplorer/api/probe.md) — Active scripts
+- [core](https://silenterased.github.io/BNMExplorer/api/core.md) — Core and values
+- [vectors](https://silenterased.github.io/BNMExplorer/api/vectors.md) — Vectors and colors
+- [classes](https://silenterased.github.io/BNMExplorer/api/classes.md) — Classes and members
+- [scene](https://silenterased.github.io/BNMExplorer/api/scene.md) — Scene
+- [scheduler](https://silenterased.github.io/BNMExplorer/api/scheduler.md) — Scheduler
+- [hooks](https://silenterased.github.io/BNMExplorer/api/hooks.md) — Hooks
+- [files](https://silenterased.github.io/BNMExplorer/api/files.md) — Network and data
+- [memory](https://silenterased.github.io/BNMExplorer/api/memory.md) — Memory
+- [reflection](https://silenterased.github.io/BNMExplorer/api/reflection.md) — Reflection
+- [arrays](https://silenterased.github.io/BNMExplorer/api/arrays.md) — Arrays and lists
+- [xr](https://silenterased.github.io/BNMExplorer/api/xr.md) — XR input
+- [audio](https://silenterased.github.io/BNMExplorer/api/audio.md) — Audio
+- [utilities](https://silenterased.github.io/BNMExplorer/api/utilities.md) — Dev and utilities
+- [signal](https://silenterased.github.io/BNMExplorer/api/signal.md) — Signal
+- [examples](https://silenterased.github.io/BNMExplorer/api/examples.md) — Examples
+
+[All topics](https://silenterased.github.io/BNMExplorer/llms-full.txt)
+)BNM";
+    return nullptr;
 }

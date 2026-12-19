@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                     ./calls.hpp
+             Record watched method calls
+*/
+
 #pragma once
 #include <atomic>
 #include <chrono>
@@ -32,20 +42,33 @@ struct call_entry {
     std::string cls;
     std::string name;
     std::string params;
+    std::string assembly, owner, replay_error;
+    bool returns_void=false;
+    nlohmann::json schema=nlohmann::json::array();
     std::string target;
     bool is_static = false;
     bool dead = false;
     int param_count = 0;
     value_kind kinds[16];
+    Il2CppClass* expected[17]{};
+    std::atomic<unsigned> failures{0};
     std::atomic<bool> ignored{false};
     std::atomic<uint64_t> count{0};
-    std::atomic<uint64_t> dropped{0};
+    std::atomic<uint64_t> dropped{0}, recorded{0}, muted{0};
     std::atomic<int64_t> window_start{0};
     std::atomic<int> window_recorded{0};
 };
 
 static const int call_stack_depth = 3;
 
+// Shared between the bounded log and temporary poll batches. Never root a scene
+// object for the lifetime of the log, and never reconstruct it from a text address.
+struct recorded_ref {
+    Il2CppGCHandle handle{};
+    Il2CppClass* actual=nullptr;
+    unsigned slot=0;
+    ~recorded_ref(){free_handle(handle);}
+};
 struct call_record {
     uint64_t seq;
     int64_t t_ms;
@@ -54,6 +77,11 @@ struct call_record {
     uint64_t self;
     uint64_t stack[call_stack_depth];
     std::string args;
+    // End positions in the display text preserve boundaries even for commas inside strings.
+    uint16_t ends[16]{};
+    uint16_t incomplete=0;
+    std::vector<std::pair<int,std::string>> full_strings;
+    std::vector<std::shared_ptr<recorded_ref>> references;
 };
 
 struct call_target {
@@ -89,6 +117,54 @@ static call_job_state g_call_job;
 static std::atomic<uint64_t> g_call_callback_errors{0};
 
 static const int call_max_assembly_methods = 40000;
+
+static const std::string calls_session=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+
+static int l_recorded_object(lua_State* L){
+    if(!mt_on_main_thread()) return luaL_error(L,"Recorded objects require the Unity main thread");
+    if(calls_session!=luaL_checkstring(L,1)) return luaL_error(L,"Call belongs to another game session");
+    auto seq=luaL_checknumber(L,2);
+    int slot=luaL_checkinteger(L,3);
+    std::shared_ptr<recorded_ref> ref;
+    {
+        std::lock_guard lock(g_call_log_mtx);
+        auto it=std::lower_bound(g_call_log.begin(),g_call_log.end(),seq,
+            [](const call_record& row,double id){return row.seq<id;});
+        if(it!=g_call_log.end() && it->seq==seq)
+            for(const auto& item:it->references) if(item->slot==slot){ref=item;break;}
+    }
+    if(!ref) return luaL_error(L,"Call expired or cleared. Record a fresh call.");
+    auto get=BNM::Internal::il2cppMethods.il2cpp_gchandle_get_target;
+    auto* obj=get?get(ref->handle):nullptr;
+    Il2CppClass* actual=nullptr;
+    if(!obj || !safe_copy_bytes(obj,&actual,sizeof(actual)) || actual!=ref->actual || !unity_object_alive(obj)){
+        ref.reset();
+        return luaL_error(L,"Recorded object expired. Record again or choose another live object.");
+    }
+    push_object(L,obj);
+    ref.reset();
+    if(lua_isnil(L,-1)) return luaL_error(L,"Recorded object unavailable");
+    return 1;
+}
+
+static void calls_remember(call_record& row,const call_entry* entry,unsigned slot,uintptr_t address){
+    auto expected=entry->expected[slot];
+    auto& api=BNM::Internal::il2cppMethods;
+    if(!expected || !address_plausible(address) || !api.il2cpp_gchandle_new_weakref ||
+       !api.il2cpp_gchandle_free || !api.il2cpp_gchandle_get_target || !BNM::CurrentIl2CppThread()) return;
+    Il2CppClass* actual=nullptr;
+    if(!safe_copy_bytes((void*)address,&actual,sizeof(actual))) return;
+    auto* k=actual;
+    for(int depth=0;k && k!=expected && depth<32;++depth){
+        if(!class_metadata_readable(k) || !safe_copy_bytes(&k->parent,&k,sizeof(k))) return;
+    }
+    if(k!=expected) return;
+    auto ref=std::make_shared<recorded_ref>();
+    ref->slot=slot;
+    ref->actual=actual;
+    ref->handle=api.il2cpp_gchandle_new_weakref(reinterpret_cast<Il2CppObject*>(address),false);
+    if(ref->handle) row.references.push_back(std::move(ref));
+}
 
 static int64_t calls_now_ms() {
     static const auto start = std::chrono::steady_clock::now();
@@ -162,29 +238,47 @@ static void calls_append_utf8(std::string& out, uint32_t cp) {
     }
 }
 
-static std::string calls_format_string(uint64_t ptr) {
+static std::string calls_format_string(uint64_t ptr, bool& complete,call_record& record,int index) {
     if (!ptr) return "null";
-    int32_t length = 0;
-    if (!calls_safe_read((uintptr_t)ptr + 0x10, &length, sizeof(length))) return "<unreadable string>";
-    if (length < 0 || length > 100000) return "<invalid string>";
-    int take = length > 120 ? 120 : length;
-    std::string out = "\"";
-    uint16_t chars[120];
-    if (take > 0 && !calls_safe_read((uintptr_t)ptr + 0x14, chars, (size_t)take * 2)) return "<unreadable string>";
-    for (int i = 0; i < take; i++) {
-        uint16_t c = chars[i];
-        if (c == '"') out += "\\\"";
-        else if (c == '\\') out += "\\\\";
-        else if (c == '\n') out += "\\n";
-        else if (c == '\r') out += "\\r";
-        else if (c == '\t') out += "\\t";
-        else if (c < 0x20) out += '?';
-        else if (c >= 0xD800 && c <= 0xDFFF) out += '?';
-        else calls_append_utf8(out, c);
+    int32_t length=0;
+    if (!calls_safe_read(ptr+0x10,&length,sizeof(length))) return "<unreadable string>";
+    if(length<0 || length>100000) return "<invalid string>";
+    constexpr int preview=120;
+    size_t remaining=16384;
+    for(const auto& item:record.full_strings) remaining-=item.second.size();
+    complete=length<=4096;
+    int count=complete?length:std::min(length,preview);
+    std::string text,short_text;
+    uint16_t buf[256];
+    uint16_t high=0;
+    for(int pos=0;pos<count;){
+        int n=std::min(256,count-pos);
+        if(!calls_safe_read(ptr+0x14+2*pos,buf,n*2)) return "<unreadable string>";
+        for(int i=0;i<n;++i){
+            uint16_t c=buf[i];
+            if(high && c>=0xdc00 && c<=0xdfff){
+                unsigned cp=0x10000+((high-0xd800)<<10)+(c-0xdc00);
+                text+=char(0xf0|(cp>>18));text+=char(0x80|((cp>>12)&63));
+                text+=char(0x80|((cp>>6)&63));text+=char(0x80|(cp&63));
+                high=0;
+            }else{
+                if(high){complete=false;high=0;}
+                if(c>=0xd800 && c<=0xdbff) high=c;
+                else if(!c || (c>=0xdc00 && c<=0xdfff)){complete=false;text+='?';}
+                else calls_append_utf8(text,c);
+            }
+            if(pos+i+1==preview && length>preview) short_text=text+"...";
+        }
+        pos+=n;
     }
-    if (length > take) out += "...";
-    out += "\"";
-    return out;
+    if(high)complete=false;
+    if(length<=preview)return nlohmann::json(text).dump();
+    if(complete){
+        auto encoded=nlohmann::json(text).dump();
+        if(encoded.size()<=remaining)record.full_strings.emplace_back(index,std::move(encoded));
+        else complete=false;
+    }
+    return nlohmann::json(short_text).dump();
 }
 
 #pragma GCC diagnostic push
@@ -207,20 +301,25 @@ static std::string calls_format_object(uint64_t ptr) {
 
 static std::string calls_format_float(double v) {
     char buf[48];
-    snprintf(buf, sizeof(buf), "%.6g", v);
+    snprintf(buf, sizeof(buf), "%.17g", v);
     return buf;
 }
 
 #if defined(__aarch64__)
-static std::string calls_format_args(const call_entry* e, DobbyRegisterContext* ctx, uint64_t& self_out) {
+static std::string calls_format_args(const call_entry* e, DobbyRegisterContext* ctx, call_record& record) {
+    auto& self_out=record.self;
     int gi = 0;
     int fi = 0;
     self_out = 0;
-    if (!e->is_static) self_out = ctx->general.x[gi++];
+    if (!e->is_static) {
+        self_out = ctx->general.x[gi++];
+        calls_remember(record,e,0,self_out);
+    }
     std::string out;
     bool stop = false;
     for (int i = 0; i < e->param_count && !stop; i++) {
         if (i) out += ", ";
+        bool complete=true;
         value_kind k = e->kinds[i];
         std::string v;
         auto take_int = [&](uint64_t& dst) -> bool {
@@ -293,10 +392,13 @@ static std::string calls_format_args(const call_entry* e, DobbyRegisterContext* 
                 break;
             }
             case value_kind::string:
-                v = take_int(x) ? calls_format_string(x) : "?";
+                v = take_int(x) ? calls_format_string(x,complete,record,i) : "?";
                 break;
             case value_kind::object:
-                v = take_int(x) ? calls_format_object(x) : "?";
+                if(take_int(x)) {
+                    v=calls_format_object(x);
+                    if(x && e->replay_error.empty()) calls_remember(record,e,i+1,x);
+                } else v="?";
                 break;
             default:
                 v = "<struct>";
@@ -304,12 +406,15 @@ static std::string calls_format_args(const call_entry* e, DobbyRegisterContext* 
                 break;
         }
         out += v;
+        record.ends[i]=static_cast<uint16_t>(out.size());
+        if (!complete || v=="?" || v.starts_with("<")) record.incomplete |= uint16_t(1u<<i);
     }
     if (stop) out += ", ...";
     return out;
 }
 #else
-static std::string calls_format_args(const call_entry*, DobbyRegisterContext*, uint64_t& self_out) {
+static std::string calls_format_args(const call_entry*, DobbyRegisterContext*, call_record& record) {
+    auto& self_out=record.self;
     self_out = 0;
     return "";
 }
@@ -331,9 +436,12 @@ static void calls_capture_stack(DobbyRegisterContext* ctx, uint64_t* out) {
 #endif
 }
 
+static std::atomic<uint64_t> call_busy{0}, call_reentered{0};
+
 static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
     static thread_local bool in_callback = false;
-    if (in_callback) return;
+    if (in_callback) { ++call_reentered; return; }
+    if (!ctx) return;
     in_callback = true;
     struct callback_scope {
         bool& value;
@@ -342,14 +450,16 @@ static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
     call_entry* entry = nullptr;
     try {
         {
-            std::shared_lock<std::shared_mutex> lock(g_call_mtx);
+            std::shared_lock<std::shared_mutex> lock(g_call_mtx, std::try_to_lock);
+            if (!lock.owns_lock()) { ++call_busy; return; }
             auto it = g_call_by_addr.find(address);
             if (it == g_call_by_addr.end()) return;
             entry = it->second;
+            if (entry && entry->dead) return;
         }
         if (!entry) return;
         entry->count.fetch_add(1, std::memory_order_relaxed);
-        if (g_call_paused.load(std::memory_order_relaxed) || entry->ignored.load(std::memory_order_relaxed)) return;
+        if (g_call_paused.load(std::memory_order_relaxed) || entry->ignored.load(std::memory_order_relaxed)) { ++entry->muted; return; }
         int64_t now = calls_now_ms();
         int64_t window = entry->window_start.load(std::memory_order_relaxed);
         if (now - window >= 1000) {
@@ -366,18 +476,29 @@ static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
         record.tid = (int)syscall(SYS_gettid);
         record.entry_id = entry->id;
         record.self = 0;
-        calls_capture_stack(ctx, record.stack);
-        record.args = calls_format_args(entry, ctx, record.self);
+#if defined(__aarch64__)
+        record.stack[0] = ctx->lr;
+#endif
+        record.args = calls_format_args(entry, ctx, record);
         {
-            std::lock_guard<std::mutex> lock(g_call_log_mtx);
+            if (calls_now_ms() - now > 2) {
+                ++entry->dropped;
+                if (++entry->failures >= 3) { entry->ignored.store(true); ++g_call_callback_errors; }
+                return;
+            }
+            entry->failures.store(0);
+            std::unique_lock lock(g_call_log_mtx, std::try_to_lock);
+            if (!lock.owns_lock()) { ++entry->dropped; return; }
+            if (entry->ignored.load()) { ++entry->muted; return; }
             record.seq = ++g_call_seq;
             g_call_log.push_back(std::move(record));
+            ++entry->recorded;
             size_t max_log = g_call_max_log.load(std::memory_order_relaxed);
             while (g_call_log.size() > max_log) g_call_log.pop_front();
         }
     } catch (...) {
         g_call_callback_errors.fetch_add(1, std::memory_order_relaxed);
-        if (entry) entry->dropped.fetch_add(1, std::memory_order_relaxed);
+        if (entry) { ++entry->dropped; if (++entry->failures >= 3) entry->ignored.store(true); }
     }
 }
 
@@ -393,24 +514,87 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const
     char method_name[512];
     if (!safe_copy_cstring(mi->name, method_name, sizeof(method_name))) return false;
     void* addr = (void*)mi->methodPointer;
+    static std::mutex install_mutex;
+    std::lock_guard install(install_mutex);
     {
-        std::shared_lock<std::shared_mutex> lk(g_call_mtx);
-        if (g_call_by_addr.count(addr)) return false;
+        std::unique_lock lk(g_call_mtx);
+        auto existing = g_call_by_addr.find(addr);
+        if (existing != g_call_by_addr.end()) {
+            auto* prior = existing->second;
+            if (!prior->dead || prior->cls != cls_full || prior->name != method_name) return false;
+            prior->dead = false;
+            prior->count.store(0);
+            prior->recorded.store(0);
+            prior->muted.store(0);
+            prior->dropped.store(0);
+            prior->window_recorded.store(0);
+            prior->ignored.store(false);
+            prior->failures.store(0);
+            out_id = prior->id;
+            return true;
+        }
+        if (g_call_by_addr.size() >= 64) return false;
     }
+    std::string reason;
+    if (!lua_hook_target_patchable(addr, nullptr, reason)) return false;
     auto entry = std::make_unique<call_entry>();
     entry->address = addr;
     entry->cls = cls_full;
     entry->name = method_name;
     entry->target = target_label;
     entry->is_static = (mi->flags & 0x10) != 0;
+    auto* owner=method_owner_class(mi,0);
+    if (!class_metadata_readable(owner)) return false;
+    entry->owner=lua_class_full_name(owner);
+    entry->returns_void=kind_from_type(mi->return_type)==value_kind::nothing;
+    if(owner->image && is_readable_bytes(owner->image,sizeof(Il2CppImage)))
+        entry->assembly=reflect_safe_string(owner->image->name);
+    if(entry->assembly.empty() || entry->owner=="?" || entry->name.starts_with(".") || mi->is_inflated)
+        entry->replay_error="Missing metadata, constructor or generic method.";
+    if(!entry->is_static && is_unity_object_class(owner)) entry->expected[0]=owner;
+    else if(!entry->is_static) entry->replay_error="Unsupported receiver layout.";
+#ifndef __aarch64__
+    entry->replay_error="Argument recording requires ARM64.";
+#endif
     entry->param_count = (int)mi->parameters_count;
     for (int i = 0; i < entry->param_count; i++) {
         const Il2CppType* parameter_type = bnm_method_parameter_type(mi, static_cast<uint32_t>(i));
         entry->kinds[i] = kind_from_type(parameter_type);
         if (entry->kinds[i] == value_kind::enumeration) entry->kinds[i] = enum_underlying_kind(parameter_type);
+        const auto kind=entry->kinds[i];
+        const char* editor="number";
+        switch(kind){
+            case value_kind::string: editor="string"; break;
+            case value_kind::boolean: editor="bool"; break;
+            case value_kind::object: editor="object"; break;
+            case value_kind::vec2: case value_kind::vec3: case value_kind::vec4: case value_kind::color: editor="vector";break;
+            case value_kind::float32: case value_kind::float64: break;
+            default:
+                if(kind<value_kind::int8 || kind>value_kind::uint64)
+                    entry->replay_error="Unsupported parameter layout. No call was made.";
+                else editor=(kind==value_kind::int8 || kind==value_kind::int16 || kind==value_kind::int32 || kind==value_kind::int64)?"int":"uint";
+        }
+        if(!parameter_type || parameter_type->byref || parameter_type->type==IL2CPP_TYPE_BYREF ||
+           parameter_type->type==IL2CPP_TYPE_PTR || parameter_type->type==IL2CPP_TYPE_FNPTR || parameter_type->type==IL2CPP_TYPE_I || parameter_type->type==IL2CPP_TYPE_U)
+            entry->replay_error="Pointer and ref/out parameters cannot be reconstructed.";
+        auto full=type_full_name(parameter_type);
+        if(full.empty() || full.find('\x60')!=std::string::npos)
+            entry->replay_error="Missing or generic parameter type. Exact overload cannot be verified.";
+        std::string objectAssembly;
+        if(kind==value_kind::object && parameter_type && !parameter_type->byref){
+            Class cls(parameter_type);
+            auto* k=cls.IsValid()?cls.GetClass():nullptr;
+            if(class_metadata_readable(k)) entry->expected[i+1]=k;
+            if(class_metadata_readable(k) && is_unity_object_class(k) && k->image && is_readable_bytes(k->image,sizeof(Il2CppImage)))
+                objectAssembly=reflect_safe_string(k->image->name);
+        }
+        entry->schema.push_back({{"type",full},{"editor",editor},{"assembly",objectAssembly},
+            {"size",kind_size(kind)},{"components",kind_components(kind)}});
         if (i) entry->params += ", ";
-        entry->params += calls_short_type(type_full_name(bnm_method_parameter_type(mi, static_cast<uint32_t>(i))));
+        entry->params += calls_short_type(full);
     }
+    journal_scope marker("watch", cls_full + "." + method_name);
+    if (!marker.ok || !native_hook_target_reserve(addr)) return false;
     call_entry* raw = entry.get();
     {
         std::unique_lock<std::shared_mutex> lk(g_call_mtx);
@@ -421,6 +605,7 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const
     int rc = DobbyInstrument(addr, calls_on_enter);
     if (rc != RT_SUCCESS) {
         std::unique_lock<std::shared_mutex> lk(g_call_mtx);
+        native_hook_target_release(addr);
         g_call_by_addr.erase(addr);
         raw->dead = true;
         return false;
@@ -619,7 +804,7 @@ struct scene_watch_state {
     std::atomic<bool> on{false};
     std::atomic<bool> auto_new{true};
     std::atomic<int> generation{0};
-    std::atomic<int> classes{0};
+    std::atomic<int> classes{0}, matched{0}, excluded{0};
     std::atomic<int> queued{0};
     std::atomic<int> hooked{0};
     std::atomic<int> failed{0};
@@ -654,13 +839,13 @@ static void calls_scene_new_classes(std::unordered_set<Il2CppClass*>& seen, std:
         }
     }
     if (!arr) return;
-    for (decltype(arr->capacity) i = 0; i < arr->capacity; i++) {
-        Il2CppObject* o = arr->m_Items[i];
-        if (!o || !is_valid_pointer(o)) continue;
-        Il2CppClass* k = o->klass;
-        if (!k || !is_valid_pointer(k)) continue;
-        for (Il2CppClass* cur = k; cur && is_valid_pointer(cur); cur = cur->parent) {
-            if (!cur->name || !is_valid_pointer(cur->name)) break;
+    std::vector<Il2CppObject*> entries;
+    if (!scene_copy_object_array(arr,entries)) return;
+    for (auto* object : entries) {
+        Il2CppObject snapshot{};
+        if (!object || !safe_copy_bytes(object,&snapshot,sizeof(snapshot))) continue;
+        size_t depth = 0;
+        for (auto* cur = snapshot.klass; depth++ < 64 && class_metadata_readable(cur); cur = cur->parent) {
             if (calls_class_is_engine(cur)) break;
             if (!seen.insert(cur).second) break;
             out.push_back(cur);
@@ -677,7 +862,30 @@ static void calls_target_add(int target_id, int entry_id) {
         }
 }
 
-static void calls_start_scene_watch(bool auto_new) {
+static bool scene_class_match(const std::string& full, const std::string& filter) {
+    if (filter.empty()) return true;
+    std::istringstream input(filter);
+    std::string token;
+    while (std::getline(input,token,',')) {
+        auto start = token.find_first_not_of(" \t");
+        if (start == std::string::npos) continue;
+        token = token.substr(start,token.find_last_not_of(" \t")-start+1);
+        if (full == token || full.substr(full.rfind('.')+1) == token) return true;
+    }
+    return false;
+}
+
+static int scene_method_priority(MethodInfo* method) {
+    char name[512];
+    if (!method || !safe_copy_cstring(method->name,name,sizeof(name))) return 2;
+    if (name[0]=='.' || !strcmp(name,"Awake") || !strcmp(name,"OnEnable") ||
+        !strcmp(name,"OnDisable") || !strcmp(name,"OnDestroy")) return 2;
+    return !strncmp(name,"get_",4) || !strncmp(name,"set_",4) ? 1 : 0;
+}
+
+static void calls_start_scene_watch(bool auto_new, std::string filter) {
+    g_scene_watch.matched.store(0);
+    g_scene_watch.excluded.store(0);
     int gen = g_scene_watch.generation.fetch_add(1) + 1;
     g_scene_watch.on.store(true);
     g_scene_watch.auto_new.store(auto_new);
@@ -690,7 +898,7 @@ static void calls_start_scene_watch(bool auto_new) {
         std::unique_lock<std::shared_mutex> lk(g_call_mtx);
         call_target target;
         target.id = g_call_next_target++;
-        target.label = "scene components";
+        target.label = filter.empty() ? "scene components" : "scene: " + filter;
         tid = target.id;
         g_call_targets.push_back(std::move(target));
     }
@@ -706,11 +914,32 @@ static void calls_start_scene_watch(bool auto_new) {
             *last_scan = now;
             std::vector<Il2CppClass*> fresh;
             calls_scene_new_classes(*seen, fresh);
+            using candidate = std::pair<MethodInfo*, std::string>;
+            std::vector<std::deque<candidate>> buckets;
             for (auto* k : fresh) {
                 Class cls(k);
-                std::vector<std::pair<MethodInfo*, std::string>> found;
+                std::vector<candidate> found;
                 calls_collect_class(cls, found);
-                for (auto& f : found) queue->push_back(f);
+                if (found.empty() || !scene_class_match(found.front().second,filter)) continue;
+                ++g_scene_watch.matched;
+                std::deque<candidate> normal, accessors;
+                for (auto& f : found) {
+                    int priority = scene_method_priority(f.first);
+                    if (priority == 2) { ++g_scene_watch.excluded; continue; }
+                    (priority ? accessors : normal).push_back(std::move(f));
+                }
+                while (!accessors.empty()) {
+                    normal.push_back(std::move(accessors.front()));
+                    accessors.pop_front();
+                }
+                if (!normal.empty()) buckets.push_back(std::move(normal));
+            }
+            while (!buckets.empty()) {
+                for (auto& bucket : buckets) {
+                    queue->push_back(std::move(bucket.front()));
+                    bucket.pop_front();
+                }
+                std::erase_if(buckets,[](const auto& b){return b.empty();});
             }
             g_scene_watch.classes.store((int)seen->size());
         }
@@ -734,8 +963,8 @@ static void calls_start_scene_watch(bool auto_new) {
             if (std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count() > 2000) break;
         }
         g_scene_watch.queued.store((int)queue->size());
-        if (!auto_new && queue->empty() && !first) return true;
-        if (!auto_new && queue->empty() && first && g_scene_watch.hooked.load() + g_scene_watch.failed.load() > 0) return true;
+        if (!auto_new && queue->empty()) return true;
+
         return false;
     }, false);
     if (!queued) {
@@ -755,9 +984,8 @@ static void calls_stop_scene_watch() {
 
 static void calls_unhook_entry(call_entry* e) {
     if (!e || e->dead) return;
-    DobbyDestroy(e->address);
+    e->ignored.store(true);
     e->dead = true;
-    g_call_by_addr.erase(e->address);
 }
 
 static int calls_unwatch(int target_id) {
@@ -805,12 +1033,22 @@ static void register_calls_routes(httplib::Server& svr) {
                 targets.push_back(item);
             }
         }
+        j["callback_errors"] = g_call_callback_errors.load();
+        j["busy"] = call_busy.load();
+        j["reentered"] = call_reentered.load();
+        {
+            std::shared_lock lock(g_call_mtx);
+            j["occupied"] = g_call_by_addr.size();
+        }
+        j["capacity"] = 64;
         j["hooked"] = live;
         {
             nlohmann::json sc;
             sc["on"] = g_scene_watch.on.load();
             sc["auto"] = g_scene_watch.auto_new.load();
             sc["classes"] = g_scene_watch.classes.load();
+            sc["matched"] = g_scene_watch.matched.load();
+            sc["excluded"] = g_scene_watch.excluded.load();
             sc["queued"] = g_scene_watch.queued.load();
             sc["hooked"] = g_scene_watch.hooked.load();
             sc["failed"] = g_scene_watch.failed.load();
@@ -869,6 +1107,23 @@ static void register_calls_routes(httplib::Server& svr) {
                     item["c"] = e->cls;
                     item["f"] = e->name;
                     item["st"] = e->is_static;
+                    item["owner"]=e->owner;
+                    item["assembly"]=e->assembly;
+                    item["blocked"]=e->replay_error;
+                    item["schema"]=e->schema;
+                    item["session"]=calls_session;
+                    item["void"]=e->returns_void;
+                    auto& slots=item["refs"]=nlohmann::json::array();
+                    for(auto& ref:r.references) slots.push_back(ref->slot);
+                    auto& values=item["values"]=nlohmann::json::array();
+                    size_t start=0;
+                    for(int i=0;i<e->param_count;++i) {
+                        auto end=r.ends[i];
+                        if(end<=start || end>r.args.size() || (r.incomplete & (1u<<i))) values.push_back(nullptr);
+                        else values.push_back(r.args.substr(start,end-start));
+                        start=end+2;
+                    }
+                    for(const auto& item:r.full_strings) values[item.first]=item.second;
                 }
                 char self_buf[24];
                 snprintf(self_buf, sizeof(self_buf), "0x%llX", (unsigned long long)r.self);
@@ -1003,6 +1258,9 @@ static void register_calls_routes(httplib::Server& svr) {
                 item["p"] = e->params;
                 item["st"] = e->is_static;
                 item["n"] = e->count.load();
+                item["recorded"] = e->recorded.load();
+                item["muted"] = e->muted.load();
+                item["failures"] = e->failures.load();
                 item["d"] = e->dropped.load();
                 item["i"] = e->ignored.load();
                 char addr_buf[24];
@@ -1057,7 +1315,10 @@ static void register_calls_routes(httplib::Server& svr) {
         }
         if (on) {
             if (g_scene_watch.on.load()) calls_stop_scene_watch();
-            calls_start_scene_watch(auto_new);
+            std::string filter;
+            if (body.is_object() && body.contains("classes") && body["classes"].is_string())
+                filter = body["classes"].get<std::string>().substr(0,512);
+            calls_start_scene_watch(auto_new,filter);
         } else {
             calls_stop_scene_watch();
         }
@@ -1132,6 +1393,13 @@ static void register_calls_routes(httplib::Server& svr) {
             }
         }
         j["ok"] = true;
+        if (ignored && changed) {
+            std::lock_guard<std::mutex> guard(g_call_log_mtx);
+            std::erase_if(g_call_log, [](const auto& record) {
+                auto id = record.entry_id;
+                return size_t(id) < g_call_entries.size() && g_call_entries[id]->ignored.load();
+            });
+        }
         j["changed"] = changed;
         calls_reply(res, j);
     });
@@ -1149,12 +1417,16 @@ static void register_calls_routes(httplib::Server& svr) {
         {
             std::lock_guard<std::mutex> lk(g_call_log_mtx);
             g_call_log.clear();
+            call_busy.store(0);
+            call_reentered.store(0);
         }
         {
             std::shared_lock<std::shared_mutex> lk(g_call_mtx);
             for (auto& e : g_call_entries) {
                 e->count.store(0);
                 e->dropped.store(0);
+                e->recorded.store(0);
+                e->muted.store(0);
             }
         }
         nlohmann::json j;

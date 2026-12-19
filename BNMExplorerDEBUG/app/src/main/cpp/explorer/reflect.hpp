@@ -1,3 +1,13 @@
+/*
+█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
+█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
+▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
+                           ▀
+
+                    ./reflect.hpp
+         Inspect managed types and instances
+*/
+
 #pragma once
 #include <algorithm>
 #include <cctype>
@@ -35,12 +45,17 @@ struct reflect_hit {
     bool is_static = false;
     bool has_getter = false;
     bool has_setter = false;
+    int offset = -1;
+    int boxed_offset = -1;
+    size_t size = 0;
     uintptr_t address = 0;
     Il2CppClass* klass = nullptr;
 };
 
 struct reflect_result {
     std::vector<reflect_hit> hits;
+    size_t indexed = 0;
+    bool indexing = false;
     size_t scanned = 0;
     bool truncated = false;
     bool has_more = false;
@@ -182,6 +197,14 @@ static reflect_hit reflect_field_hit(Il2CppClass* k, FieldInfo* fi) {
     reflect_hit hit = reflect_make_hit(k, "field", name);
     hit.type = (fi && field_metadata_readable(fi)) ? reflect_type_name(fi->type) : "?";
     hit.is_static = fi && field_metadata_readable(fi) && (fi->type->attrs & 0x10) != 0;
+    if (field_metadata_readable(fi)) {
+        hit.boxed_offset = fi->offset;
+        hit.offset = fi->offset;
+        auto& api = BNM::Internal::il2cppMethods;
+        if (!hit.is_static && api.il2cpp_class_is_valuetype && api.il2cpp_class_is_valuetype(k) && hit.offset >= (int)sizeof(Il2CppObject))
+            hit.offset -= sizeof(Il2CppObject);
+        hit.size = lua_type_storage_size(fi->type);
+    }
     return hit;
 }
 
@@ -219,7 +242,10 @@ struct reflect_query {
     int kinds = reflect_all;
     size_t limit = 400;
     size_t cursor = 0;
+    int budget_ms = 25;
     size_t scan_limit = 64;
+    std::string assembly;
+    bool full_class_name = false;
 };
 
 struct reflect_class_record {
@@ -276,7 +302,7 @@ static const std::vector<reflect_class_record>* reflect_classes(size_t build_bud
 
     size_t built = 0;
     const size_t budget = std::max<size_t>(1, build_budget);
-    while (built < budget && g_reflect_cache.image_index < g_reflect_cache.images.size()) {
+    while (built < budget && (g_reflect_cache.image_index < g_reflect_cache.images.size() || g_reflect_cache.class_index < g_reflect_cache.active_classes.size())) {
         if (g_reflect_cache.class_index >= g_reflect_cache.active_classes.size()) {
             g_reflect_cache.active_classes.clear();
             g_reflect_cache.class_index = 0;
@@ -310,6 +336,21 @@ static const std::vector<reflect_class_record>* reflect_classes(size_t build_bud
     return &g_reflect_cache.records;
 }
 
+static void warm_symbol_index() noexcept {
+    try {
+        il2cpp_thread_scope scope;
+        if (!BNM::CurrentIl2CppThread()) return;
+        bool more = true;
+        while (more) {
+            {
+                std::lock_guard lock(g_reflect_mutex);
+                reflect_classes(64, more);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(12));
+        }
+    } catch (...) {}
+}
+
 static reflect_result reflect_search(const reflect_query& query) {
     il2cpp_thread_scope thread_scope;
     if (!BNM::CurrentIl2CppThread()) return {};
@@ -323,7 +364,7 @@ static reflect_result reflect_search(const reflect_query& query) {
         split_at = member_part.rfind('.');
         skip = 1;
     }
-    if (split_at != std::string::npos && split_at > 0 && split_at + skip < member_part.size()) {
+    if (!query.full_class_name && split_at != std::string::npos && split_at > 0 && split_at + skip < member_part.size()) {
         class_part = member_part.substr(0, split_at);
         member_part = member_part.substr(split_at + skip);
     }
@@ -331,8 +372,11 @@ static reflect_result reflect_search(const reflect_query& query) {
     const auto path_parts = reflect_split_path(query.path);
 
     bool cache_has_more = false;
-    const auto* class_records = reflect_classes(query.scan_limit, cache_has_more);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(query.budget_ms);
+    const auto* class_records = reflect_classes(std::min<size_t>(query.scan_limit, 128), cache_has_more);
     const size_t class_count = class_records->size();
+    result.indexed = class_count;
+    result.indexing = cache_has_more;
     size_t cursor_class = 0;
     uint32_t cursor_hit = 0;
     reflect_unpack_cursor(query.cursor, cursor_class, cursor_hit);
@@ -355,7 +399,7 @@ static reflect_result reflect_search(const reflect_query& query) {
     };
 
     for (size_t class_index = cursor_class; class_index < class_count; ++class_index) {
-        if (scanned >= std::max<size_t>(1, query.scan_limit)) {
+        if (scanned >= std::max<size_t>(1, query.scan_limit) || (scanned && std::chrono::steady_clock::now() >= deadline)) {
             result.has_more = true;
             result.next_cursor = reflect_pack_cursor(class_index, 0);
             break;
@@ -367,15 +411,16 @@ static reflect_result reflect_search(const reflect_query& query) {
         ++scanned;
         ++result.scanned;
         if (!class_metadata_readable(k)) continue;
+        if (!query.assembly.empty() && record.assembly_name != query.assembly) continue;
         if (record.name.empty() || !reflect_path_match_lower(record.assembly_lower, record.namespace_lower, record.name_lower, path_parts)) continue;
         if (qualified && !reflect_contains_lower(record.name_lower, class_part)) continue;
 
-        if (!qualified && (query.kinds & reflect_class) && reflect_contains_lower(record.name_lower, member_part)) {
+        if (!qualified && (query.kinds & reflect_class) && reflect_contains_lower(query.full_class_name ? record.namespace_lower + "." + record.name_lower : record.name_lower, member_part)) {
             reflect_hit hit = reflect_make_hit(k, "class", record.name);
             hit.type = reflect_class_kind(k);
             if (!push(std::move(hit))) return result;
         }
-        if (!member_part.empty()) {
+        if (query.kinds & (reflect_method | reflect_field | reflect_property)) {
             if ((query.kinds & reflect_method) && k->methods && k->method_count <= 8192 &&
                 address_plausible((uintptr_t)k->methods) && is_readable_bytes(k->methods, (size_t)k->method_count * sizeof(MethodInfo*))) {
                 for (uint16_t i = 0; i < k->method_count; ++i) {
