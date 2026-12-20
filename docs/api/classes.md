@@ -124,7 +124,7 @@ handle:is_valid() | boolean | False when the method was not found
 handle:get_name() | string | Method name
 handle:get_param_count() | number | Declared parameter count
 handle:get_return_type() | string | Return type name
-handle:set_instance(ref_or_nil) | nothing | Rebinds the instance, nil for static
+handle:set_instance(ref_or_nil) | nothing | Checks the live receiver and its class before rebinding. Pass nil to clear it.
 
 **On failure** A missing signature raises a Lua error. Check list_methods and pass the declared parameter types in order.
 

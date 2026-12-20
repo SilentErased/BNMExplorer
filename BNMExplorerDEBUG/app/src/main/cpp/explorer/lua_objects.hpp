@@ -614,7 +614,17 @@ static MethodInfo* choose_overload(lua_State* L, const std::vector<MethodInfo*>&
                 if (kind==value_kind::enumeration) kind=enum_underlying_kind(pt);
                 if (arg_shape_of(pt) == arg_shape::inplace) ok = lua_matches_struct(L, first + i, pt, pass == 0);
                 else if (pt && pt->byref) ok=lua_isuserdata(L,first+i) || lua_isnumber(L,first+i);
-                else ok = lua_matches_kind(L, first + i, kind, pass == 0);
+                else {
+                    ok = lua_matches_kind(L, first + i, kind, pass == 0);
+                    if (ok && kind == value_kind::object) {
+                        auto* reference = (lua_ref*)test_udata(L, first + i, mt_ref);
+                        if (reference) {
+                            Class expected(pt);
+                            ok = reference->inst && expected.IsValid() &&
+                                managed_argument_fits((Il2CppObject*)reference->inst, expected.GetClass());
+                        }
+                    }
+                }
             }
             if (!ok) continue;
             if (!selected) { selected=mi; continue; }
@@ -794,7 +804,7 @@ static int invoke_method_info(lua_State* L, MethodInfo* mi, Il2CppObject* inst, 
         return 1;
     }
     if (rk == value_kind::enumeration) rk = enum_underlying_kind(mi->return_type);
-    if (ret && rk == value_kind::uint64 && (mi->return_type->type == IL2CPP_TYPE_I || mi->return_type->type == IL2CPP_TYPE_U ||
+    if (ret && (rk == value_kind::uint64 || rk == value_kind::uint32) && (mi->return_type->type == IL2CPP_TYPE_I || mi->return_type->type == IL2CPP_TYPE_U ||
         type_full_name(mi->return_type) == "System.IntPtr" || type_full_name(mi->return_type) == "System.UIntPtr")) {
         uintptr_t address = 0;
         if (!safe_copy_bytes((const uint8_t*)ret + sizeof(Il2CppObject), &address, sizeof(address))) return luaL_error(L, "unreadable pointer return");
@@ -1571,9 +1581,18 @@ static int l_method_set_instance(lua_State* L) {
     lua_method* m = method_closure_self(L, off);
     bool is_ref = false;
     uintptr_t addr = lua_isnil(L, off + 1) ? 0 : ref_address_at(L, off + 1, is_ref);
+    if (addr) {
+        if (!method_metadata_readable(m->info)) return luaL_error(L,"method unavailable");
+        if (m->info->flags & 0x10) return luaL_error(L,"static method has no receiver");
+        auto* owner=method_owner_class(m->info,0);
+        if (!managed_argument_fits((Il2CppObject*)addr,owner))
+            return luaL_error(L,"receiver is destroyed or incompatible with '%s'",m->info->name);
+    }
+    auto retained = new_handle((Il2CppObject*)addr);
+    if (addr && !retained) return luaL_error(L,"could not retain receiver");
     free_handle(m->handle);
     m->inst = addr;
-    m->handle = new_handle((Il2CppObject*)addr);
+    m->handle = retained;
     return 0;
 }
 

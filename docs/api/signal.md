@@ -67,7 +67,7 @@ signal.start_render_texture_encoder(render_texture, [width], [height], [fps], [b
 signal.push_rgba(data, width, height) -> boolean
 ~~~
 
-Uses a Lua-created RenderTexture as the MediaCodec source. GLES3 returns `texture` and sends the texture to the encoder surface. Other graphics APIs return `buffer`; read raw RGBA from the Texture2D and call `signal.push_rgba`. The RGBA call requires exactly width × height × 4 bytes. Select H.265 first with `signal.set_codec("h265")`. Both H.265 examples use this path without JPEG encoding.
+Uses a Lua-created RenderTexture as the MediaCodec source. GLES3 returns `texture` and sends the texture to the encoder surface. Other graphics APIs return `buffer`; read raw RGBA from the Texture2D and call `signal.push_rgba`. Pass a binary string with exactly width × height × 4 bytes or a live UnityEngine.Color32[] from GetPixels32 on the main thread. Select H.265 first with `signal.set_codec("h265")`. Both H.265 examples use this path without JPEG encoding.
 
 **On failure** Check the main thread, selected camera and camera_status().
 
@@ -157,7 +157,7 @@ ws://DEVICE_IP:4193/api/signal/ws | WS | Binary image frames out, JSON input in
 
 **On failure** Check the main thread, selected camera and camera_status().
 
-## Native camera
+## Follow a camera
 
 ~~~text
 signal.select_camera(camera_or_id) -> camera
@@ -169,20 +169,34 @@ signal.reset_view() -> boolean
 signal.request_render_texture_readback(texture) -> boolean
 ~~~
 
-Use the main thread. Select a live camera before starting capture. View controls require an active native camera. GPU readback needs the matching render texture encoder. Check camera_status after an encoder error.
+Use the main thread. Select a live camera before starting capture. View controls require an active capture. The camera helper uses the same RenderTexture path as freecamera_h265.lua. A separate camera renders the scene again. Start at 640×360 and 24 or 30 fps. GPU readback needs the matching render texture encoder. Check camera_status after an encoder error.
 
 **On failure** Check the main thread, selected camera and camera_status().
 
 ### Example
 
 ~~~lua
-local cameras = signal.refresh_cameras(true)
-if cameras[1] then
-  signal.select_camera(cameras[1].id)
-  signal.start_camera(640,360,24,2000000)
-  signal.set_view_rotation(0,0)
-  signal.reset_view()
-  signal.stop_camera()
-end
+assert(is_main_thread())
+local camera = find_class("UnityEngine.Camera").main
+assert(camera and is_valid(camera), "No main camera")
+signal.set_codec("h265")
+signal.select_camera(camera)
+signal.start_camera(640,360,24,2000000)
+~~~
+
+## GPU readback lifetime
+
+~~~text
+signal.encoder_running() -> boolean
+signal.readback_pending() -> boolean
+signal.retire_texture(render_texture) -> boolean
+~~~
+
+Check for a pending readback before rendering another frame. In custom capture cleanup, stop the encoder and detach the texture first. A true return from retire_texture transfers destruction of the pending texture to Signal. If false, the caller still owns it.
+
+### Example
+
+~~~lua
+print(signal.readback_pending())
 ~~~
 

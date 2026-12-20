@@ -128,6 +128,7 @@ namespace signal_capture {
         static std::mutex g_input_mutex;
         static std::condition_variable g_input_cv;
         static std::deque<raw_frame> g_input_queue;
+        static std::vector<uint8_t> g_spare_rgba;
         static std::atomic<uint64_t> g_dropped_input_frames{0};
         static std::atomic<uint64_t> g_submitted_input_frames{0};
         static std::mutex g_video_mutex;
@@ -256,19 +257,21 @@ namespace signal_capture {
             packet.codec = g_codec_name;
             packet.width = g_active_width;
             packet.height = g_active_height;
+            auto payload = std::make_shared<std::vector<uint8_t>>();
             if (keyframe && !g_codec_config.empty()) {
-                packet.data.reserve(g_codec_config.size() + normalized.size());
-                packet.data.insert(packet.data.end(), g_codec_config.begin(), g_codec_config.end());
-                packet.data.insert(packet.data.end(), normalized.begin(), normalized.end());
+                payload->reserve(g_codec_config.size() + normalized.size());
+                payload->insert(payload->end(), g_codec_config.begin(), g_codec_config.end());
+                payload->insert(payload->end(), normalized.begin(), normalized.end());
             } else {
-                packet.data = std::move(normalized);
+                *payload = std::move(normalized);
             }
+            packet.data = std::move(payload);
             std::lock_guard<std::mutex> lock(g_video_mutex);
             packet.id = ++g_video_sequence;
-            g_video_queue_bytes += packet.data.size();
+            g_video_queue_bytes += packet.data->size();
             g_video_queue.push_back({std::move(packet)});
             while (g_video_queue.size() > 180 || g_video_queue_bytes > 16 * 1024 * 1024) {
-                g_video_queue_bytes -= g_video_queue.front().packet.data.size();
+                g_video_queue_bytes -= g_video_queue.front().packet.data->size();
                 g_video_queue.pop_front();
             }
             g_video_cv.notify_all();
@@ -549,6 +552,10 @@ namespace signal_capture {
                     const media_status_t released = AMediaCodec_queueInputBuffer(codec, static_cast<size_t>(index), 0, 0, static_cast<uint64_t>(std::max<int64_t>(1, frame.pts_us)), 0);
                     if (released != AMEDIA_OK) set_error("MediaCodec failed to release an input buffer after YUV420 conversion failed");
                     continue;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(g_input_mutex);
+                    if (g_spare_rgba.empty()) g_spare_rgba.swap(frame.rgba);
                 }
                 int64_t pts = std::max<int64_t>(frame.pts_us, last_pts + 1);
                 last_pts = pts;
@@ -1150,6 +1157,10 @@ bool submit_rgba(const uint8_t* data, size_t size, int width, int height, bool f
     const size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
     if (size < expected) return false;
     raw_frame frame;
+    {
+        std::lock_guard<std::mutex> lock(g_input_mutex);
+        g_spare_rgba.swap(frame.rgba);
+    }
     frame.rgba.resize(expected);
     if (flip_vertical) {
         const size_t stride = static_cast<size_t>(width) * 4;
@@ -1164,7 +1175,7 @@ bool submit_rgba(const uint8_t* data, size_t size, int width, int height, bool f
     frame.pts_us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     {
         std::lock_guard<std::mutex> lock(g_input_mutex);
-        while (g_input_queue.size() >= 2) {
+        while (!g_input_queue.empty()) {
             g_input_queue.pop_front();
             g_dropped_input_frames.fetch_add(1, std::memory_order_relaxed);
         }
@@ -1228,6 +1239,7 @@ void stop() {
     {
         std::lock_guard<std::mutex> lock(g_input_mutex);
         g_input_queue.clear();
+        std::vector<uint8_t>().swap(g_spare_rgba);
     }
     g_input_cv.notify_all();
     g_video_cv.notify_all();

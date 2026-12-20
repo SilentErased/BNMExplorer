@@ -1143,13 +1143,13 @@ static void lua_hook_fill_regs(lua_State* L, const lua_hook_entry& entry, lua_ho
             lua_getfield(L, index, "size");
             bool size_matches = lua_isnumber(L, -1) && static_cast<size_t>(lua_tointeger(L, -1)) == p.raw_size;
             lua_pop(L, 1);
-            if (!size_matches) luaL_error(L, "hook_original: argument %d expects a struct size of %zu", i + 1, p.raw_size);
+            if (!size_matches) luaL_error(L, "hook_original: argument %d expects a struct size of %d", i + 1, (int)p.raw_size);
             lua_getfield(L, index, "data");
             size_t data_size = 0;
             const char* data = lua_tolstring(L, -1, &data_size);
             if (!data || data_size != p.raw_size) {
                 lua_pop(L, 1);
-                luaL_error(L, "hook_original: argument %d expects exactly %zu raw bytes", i + 1, p.raw_size);
+                luaL_error(L, "hook_original: argument %d expects exactly %d raw bytes", i + 1, (int)p.raw_size);
             }
             if (p.raw_abi == lua_hook_struct_abi::indirect) {
                 uintptr_t destination = static_cast<uintptr_t>(regs.x[p.reg]);

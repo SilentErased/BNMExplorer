@@ -109,7 +109,9 @@ static bool require_module(lua_State* L, const char* name, char* error, size_t e
 }
 
 static int l_require(lua_State* L) {
-    const char* name = luaL_checkstring(L, 1);
+    size_t length = 0;
+    const char* name = luaL_checklstring(L, 1, &length);
+    if (memchr(name,0,length)) return luaL_error(L,"module name contains a zero byte");
     char error[512];
     if (!require_module(L, name, error, sizeof(error))) return luaL_error(L, "%s", error);
     return 1;

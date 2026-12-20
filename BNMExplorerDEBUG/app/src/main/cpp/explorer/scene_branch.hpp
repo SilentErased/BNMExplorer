@@ -29,6 +29,25 @@ static Il2CppObject* scene_invoke(MethodBase method, void* instance, void** args
     return value;
 }
 
+static bool scene_register_inspected_game_object(Il2CppObject* go) {
+    if (!scene_live_game_object(go)) return false;
+    const auto address = reinterpret_cast<uintptr_t>(go);
+    if (scene_registry_contains(address)) return true;
+    auto get_scene = Class("UnityEngine", "GameObject").GetMethod("get_scene", 0);
+    auto loaded = Class("UnityEngine.SceneManagement", "Scene").GetMethod("get_isLoaded", 0);
+    auto* box = scene_invoke(get_scene, go, nullptr);
+    int handle = 0;
+    if (!box || !safe_copy_bytes(reinterpret_cast<uint8_t*>(box) + sizeof(Il2CppObject), &handle, sizeof(handle)) || !handle) return false;
+    auto* state = scene_invoke(loaded, &handle, nullptr);
+    uint8_t ready = 0;
+    if (!state || !safe_copy_bytes(reinterpret_cast<uint8_t*>(state) + sizeof(Il2CppObject), &ready, sizeof(ready)) || !ready) return false;
+    std::lock_guard lock(g_scene_registry_mutex);
+    if (g_scene_registry.size() >= 250000 && !g_scene_registry.count(address)) return false;
+    g_scene_registry.insert(address);
+    g_scene_registry_ready = true;
+    return true;
+}
+
 static bool scene_scalar(MethodBase method, void** args, int& value) {
     auto* box = scene_invoke(method, nullptr, args);
     return box && safe_copy_bytes(reinterpret_cast<uint8_t*>(box) + sizeof(Il2CppObject), &value, sizeof(value));

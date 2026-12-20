@@ -19,6 +19,9 @@ Use lua_api_docs with a topic id or read the Markdown below.
 - [audio](https://silenterased.github.io/BNMExplorer/api/audio.md) — Audio
 - [utilities](https://silenterased.github.io/BNMExplorer/api/utilities.md) — Dev and utilities
 - [signal](https://silenterased.github.io/BNMExplorer/api/signal.md) — Signal
+- [web](https://silenterased.github.io/BNMExplorer/api/web.md) — Web server
+- [highlight](https://silenterased.github.io/BNMExplorer/api/highlight.md) — Scene bounds
+- [textures](https://silenterased.github.io/BNMExplorer/api/textures.md) — Texture assets
 - [examples](https://silenterased.github.io/BNMExplorer/api/examples.md) — Examples
 
 [All topics](https://silenterased.github.io/BNMExplorer/llms-full.txt)
@@ -27,6 +30,7 @@ Also there is readytouse projects inside
 https://silenterased.github.io/BNMExplorer/readytouse/LivCamera.zip - livcamera ported from c#
 https://silenterased.github.io/BNMExplorer/readytouse/S1lentsClientTemplate.zip - working mod menu using builtinresources
 https://silenterased.github.io/BNMExplorer/readytouse/SilentsClientTMPRO.zip - working mod menu using textmesh pro
+https://silenterased.github.io/BNMExplorer/readytouse/ZenithMenu.zip - Most beauty mod menu (use this if you will make mod menus for games) with sounds, corners and etc
 
 READ THIS SKILL IF YOU WILL GENERATE ANY 3D PROPS
 https://silenterased.github.io/BNMExplorer/unityllm.txt
@@ -500,7 +504,7 @@ Compatibility notes
 
 JSON now preserves embedded NUL in keys and values. Encode dense arrays or string-keyed objects. Sparse and mixed tables raise an error. Pass data explicitly to fs.write. Pass an empty string to truncate a file. Byte array entries must be integers from 0 to 255. Integer pack formats reject fractional and out-of-range values. Big-endian float packing now agrees with unpack. Negative unpack positions count from the end. Lua numbers still round some 64-bit values.
 
-An ambiguous count-only get_method or get_generic_method now raises an error. For MCP search_symbols, follow next_cursor until null, even after an empty page. See docs/audit.md for verification limits.
+An ambiguous count-only get_method or get_generic_method now raises an error. For MCP search_symbols, follow next_cursor until null, even after an empty page. Android runtime verification depends on the Unity version and device.
 
 ### Example
 
@@ -864,7 +868,7 @@ handle:is_valid() | boolean | False when the method was not found
 handle:get_name() | string | Method name
 handle:get_param_count() | number | Declared parameter count
 handle:get_return_type() | string | Return type name
-handle:set_instance(ref_or_nil) | nothing | Rebinds the instance, nil for static
+handle:set_instance(ref_or_nil) | nothing | Checks the live receiver and its class before rebinding. Pass nil to clear it.
 
 **On failure** A missing signature raises a Lua error. Check list_methods and pass the declared parameter types in order.
 
@@ -1586,15 +1590,15 @@ The workspace holds files of any type: .lua scripts, .png textures, .json data, 
 
 - `fs.list` returns an array of `{path, name, dir, lua, size`}.
 
-- `fs.read` returns raw bytes up to 1 MiB or nil and an error. Paths reject embedded zero bytes.
+- `fs.read` returns raw bytes up to 64 MiB or nil and an error. Paths reject embedded zero bytes.
 
 - `fs.rename` moves a file or directory to an unused workspace path. It returns true or nil and an error.
 
-- `fs.write` writes bytes, creates parent folders and refuses files over 1 MB.
+- `fs.write` writes bytes and creates parent folders. Workspace supports multi-file upload, drag and drop and moving files by entering their destination path. The browser uploads in 512 KiB chunks. Use Download for large files. In-memory ZIP operations allow 4096 files and 64 MiB total.
 
 - `fs.size` raises an error when the file is missing. fs.absolute resolves an existing workspace entry without following symlinks. Invalid paths fail. Keep the workspace separate from game files.
 
-**On failure** Use a workspace-relative path with no link or parent segments. Check the 1 MiB write limit.
+**On failure** Use a workspace-relative path with no link or parent segments. Use Download if a file is too large to open in memory.
 
 ### Example
 
@@ -1904,7 +1908,7 @@ make_array(element_class, [lua_table]) -> reference
 
 Creates a real IL2CPP array. Floats keep their fraction, strings become managed strings, references copy the pointer, structs copy from a boxed struct or a raw address and nil zeroes the slot. Omit the table for an empty array.
 
-**On failure** Check the element class and each value. The limits are 1,000,000 elements and 16 MiB of payload.
+**On failure** Check the element class and each value. Table input supports up to 1,000,000 elements. make_byte_array accepts binary strings up to 16 MiB. General array helpers are limited to 1,000,000 elements and 16 MiB of payload.
 
 ### Example
 
@@ -2332,7 +2336,7 @@ signal.start_render_texture_encoder(render_texture, [width], [height], [fps], [b
 signal.push_rgba(data, width, height) -> boolean
 ~~~
 
-Uses a Lua-created RenderTexture as the MediaCodec source. GLES3 returns `texture` and sends the texture to the encoder surface. Other graphics APIs return `buffer`; read raw RGBA from the Texture2D and call `signal.push_rgba`. The RGBA call requires exactly width × height × 4 bytes. Select H.265 first with `signal.set_codec("h265")`. Both H.265 examples use this path without JPEG encoding.
+Uses a Lua-created RenderTexture as the MediaCodec source. GLES3 returns `texture` and sends the texture to the encoder surface. Other graphics APIs return `buffer`; read raw RGBA from the Texture2D and call `signal.push_rgba`. Pass a binary string with exactly width × height × 4 bytes or a live UnityEngine.Color32[] from GetPixels32 on the main thread. Select H.265 first with `signal.set_codec("h265")`. Both H.265 examples use this path without JPEG encoding.
 
 **On failure** Check the main thread, selected camera and camera_status().
 
@@ -2422,7 +2426,7 @@ ws://DEVICE_IP:4193/api/signal/ws | WS | Binary image frames out, JSON input in
 
 **On failure** Check the main thread, selected camera and camera_status().
 
-## Native camera
+## Follow a camera
 
 ~~~text
 signal.select_camera(camera_or_id) -> camera
@@ -2434,21 +2438,158 @@ signal.reset_view() -> boolean
 signal.request_render_texture_readback(texture) -> boolean
 ~~~
 
-Use the main thread. Select a live camera before starting capture. View controls require an active native camera. GPU readback needs the matching render texture encoder. Check camera_status after an encoder error.
+Use the main thread. Select a live camera before starting capture. View controls require an active capture. The camera helper uses the same RenderTexture path as freecamera_h265.lua. A separate camera renders the scene again. Start at 640×360 and 24 or 30 fps. GPU readback needs the matching render texture encoder. Check camera_status after an encoder error.
 
 **On failure** Check the main thread, selected camera and camera_status().
 
 ### Example
 
 ~~~lua
-local cameras = signal.refresh_cameras(true)
-if cameras[1] then
-  signal.select_camera(cameras[1].id)
-  signal.start_camera(640,360,24,2000000)
-  signal.set_view_rotation(0,0)
-  signal.reset_view()
-  signal.stop_camera()
+assert(is_main_thread())
+local camera = find_class("UnityEngine.Camera").main
+assert(camera and is_valid(camera), "No main camera")
+signal.set_codec("h265")
+signal.select_camera(camera)
+signal.start_camera(640,360,24,2000000)
+~~~
+
+## GPU readback lifetime
+
+~~~text
+signal.encoder_running() -> boolean
+signal.readback_pending() -> boolean
+signal.retire_texture(render_texture) -> boolean
+~~~
+
+Check for a pending readback before rendering another frame. In custom capture cleanup, stop the encoder and detach the texture first. A true return from retire_texture transfers destruction of the pending texture to Signal. If false, the caller still owns it.
+
+### Example
+
+~~~lua
+print(signal.readback_pending())
+~~~
+
+
+# Web server
+
+## Host a page on your network
+
+~~~text
+web.start([port, html, bind, signal_video]) -> url
+web.asset(path, bytes, mime)
+web.url() -> url or nil
+web.poll() -> string or nil
+web.publish(text)
+web.stop()
+~~~
+
+Serve a full HTML document or a fragment without a camera. The default is port 4194, bind address `0.0.0.0`, video disabled. Open the full printed URL from another device on the same permitted network. If the reported IP belongs to another interface, replace just the host with the phone's Wi-Fi IPv4 address. The bind address is not the browser address.
+
+The server uses unencrypted HTTP. Anyone with the random URL can access the page and its controls. Use only a trusted network. Bind to `127.0.0.1` for local use. True and false also select all interfaces and loopback respectively. One server per Lua runtime. Stop, Reset, workspace restart or process exit closes it.
+
+Use relative paths like `style.css`. Only explicitly published assets are served, never the workspace directory. For example, use `web.asset("icon.png", assert(fs.read("icon.png")), "image/png")` after start. Files stay in memory until replaced or stopped. Browser scripts, styles and images may use the same origin. External resources are restricted.
+
+The injected browser helper `web.send(value)` posts a string or JSON. Lua receives strings with `web.poll()`. Only process known actions. `web.onstate` receives the latest published text when it changes. Events are FIFO, up to 128 messages of 16 KiB each. State is limited to 256 KiB. The downloadable counter example works without Unity camera access.
+
+The full token URL accepts requests with or without the trailing slash. The short form redirects to the canonical URL.
+
+[Download examples/web_lan.lua](https://silenterased.github.io/BNMExplorer/examples/web_lan.lua)
+
+### Example
+
+~~~lua
+local url = web.start(4194, [[
+<h1>Hello from LuaBNM</h1>
+<button onclick="web.send('ping')">Ping</button>
+<output id="reply"></output>
+<script>web.onstate=t=>document.getElementById('reply').textContent=t</script>
+]], "0.0.0.0")
+print(url)
+every(0.1,function()
+    if web.poll()=="ping" then web.publish("Pong "..get_time()) end
+end)
+~~~
+
+## Optional Signal video
+
+~~~text
+web.start(4194, html_fragment, "127.0.0.1", true)
+~~~
+
+Pass true as the fourth argument to add a Signal canvas behind your controls. Start capture in the same workspace script. Use `adb forward tcp:4194 tcp:4194` and the full printed URL on a PC with WebCodecs and HEVC. LAN HTTP may lack WebCodecs. Switching tabs keeps the overlay feed active. Exit stops capture. web.stop() closes only the page server.
+
+A plain LAN HTTP origin may not expose WebCodecs. If the page says video needs a secure context, bind to loopback and use ADB forwarding. The controls work on LAN independently of the decoder. The draggable Signal debug example is available in `examples/signal_imgui.lua`.
+
+[Download examples/signal_imgui.lua](https://silenterased.github.io/BNMExplorer/examples/signal_imgui.lua)
+
+### Example
+
+~~~lua
+local camera = find_class("UnityEngine.Camera").main
+assert(camera and is_valid(camera))
+signal.select_camera(camera)
+signal.start_camera(640,360,24)
+print(web.start(4194,"<h2>Live</h2>","127.0.0.1",true))
+~~~
+
+
+# Scene bounds
+
+## Scene bounds
+
+~~~text
+highlight.object(game_object_or_component) -> count
+highlight.box(qualified_type, [name_contains, limit, assembly]) -> count
+highlight.settings([options]) -> settings
+highlight.get_settings() -> settings
+highlight.stop()
+~~~
+
+No script needed. In Scene Viewer select an object and click Highlight. In Assemblies open a class and click Highlight for up to 64 active instances, or use Instances and click Highlight beside one row. Clear highlight removes the current selection. Each new selection replaces the last. Plain managed classes without scene objects cannot be marked.
+
+On the Unity main thread, mark active objects with orange LineRenderers. The first Renderer, Collider or child Renderer supplies world bounds. Otherwise a 30 cm marker indicates the transform origin. The renderer prefers GUI/Text Shader with white texture and render queue 4000 for through-wall debug bounds. Other included shaders are fallbacks and may be depth-tested. In Settings > Highlight change the width multiplier, start/end width, color and opacity, then Apply. The browser remembers applied preferences and sends them before every new highlight. Active lines update without recreation. Lua settings accepts snake_case and camelCase keys, with width multiplier 0.1–10, widths 0–2 and RGBA channels 0–1.
+
+Search in Object Explorer, filter by name, then click 3D box. Clear boxes removes them. The default limit is 16 and the maximum is 64. Up to four markers refresh per 50 ms tick. Repeat the search after spawning new objects. Tools can save a search, copy Lua or compare name counts across snapshots. Copy TSV uses the currently filtered results.
+
+[Download examples/highlight.lua](https://silenterased.github.io/BNMExplorer/examples/highlight.lua)
+
+### Example
+
+~~~lua
+assert(is_main_thread(), "Run on the Unity main thread")
+highlight.settings({width_multiplier=1,start_width=0.025,end_width=0.025,start_color=color(1,0.47,0.12,1),end_color=color(1,0.47,0.12,1)})
+local count = highlight.box("UnityEngine.GameObject","RocketShip_Prefab",1)
+print("Visible boxes",count)
+~~~
+
+
+# Texture assets
+
+## Texture assets
+
+~~~text
+assets.texture(path) -> UnityEngine.Texture2D
+assets.release(path)
+~~~
+
+Upload a PNG, JPEG or SVG through Workspace. On SVG upload the browser rasterizes it once at up to 512 pixels on the longest side and writes a sibling PNG, for example icon.svg.png. After ZIP import click PNG beside the SVG to create the sibling. Self-contained SVGs work best. The original XML stays in the workspace.
+
+Call on the Unity main thread. The loader reads binary data, creates a managed byte array and calls ImageConversion.LoadImage with markNonReadable enabled. The cache uses the input path. Detach users of the texture before release. Release and reload after changes. Workspace restart, Stop or Reset attempts to dispose cached textures, so use them only for script-owned UI.
+
+[Download examples/svg_texture.lua](https://silenterased.github.io/BNMExplorer/examples/svg_texture.lua)
+
+### Example
+
+~~~lua
+assert(is_main_thread(), "Run on the Unity main thread")
+local texture = assets.texture("icon.svg")
+assert(is_valid(texture), "No texture")
+print("Icon",texture.width,texture.height)
+local function set_icon(raw_image)
+    assert(raw_image and is_valid(raw_image), "Provide a live UnityEngine.UI.RawImage")
+    raw_image.texture = texture
 end
+return set_icon
 ~~~
 
 

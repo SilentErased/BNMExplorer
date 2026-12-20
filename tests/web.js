@@ -57,6 +57,8 @@ async function exercise(){
     window.fetch=async (url,options)=>{
       const reply=data=>({ok:true,json:async()=>data});
       if(url==='/api/scanner/scripts')return reply({addresses:[...Array.from({length:940},(_,i)=>(i+4096).toString(16)),'AB'],total:941});
+      if(url==='/api/object/info?addr=ab')return reply({ok:true,kind:'component',go:'fa'});
+      if(url==='/api/scene/inspect?addr=fa')return reply({addr:'fa',name:'Player',active:true,transform:{},scripts:[{category:'script',name:'Motor',ns:'Game',asm:'Assembly-CSharp.dll',addr:'ab',enabled:true,fields:[{name:'jumpMultiplier',type:'System.Single',val:'1.1',canWrite:true}]}]});
       const bulk=url.startsWith('/api/scanner/batch?');
       if(bulk||url.startsWith('/api/object/info?numeric=')){
         const ids=bulk?JSON.parse(options.body):[];
@@ -76,6 +78,11 @@ async function exercise(){
     await scanRun(false);
     check(scanRows.size===1&&scanEl('list').textContent.includes('jumpMultiplier'),'exact field');
     check(batches===8,'941 scripts in 8 batch requests');
+    await open_object_ref('AB','jumpMultiplier');
+    check(ue_active?.component?.addr==='ab'&&ue('filter').value==='jumpMultiplier','scanner opens component outside expanded hierarchy');
+    check(ue('members').textContent.includes('jumpMultiplier'),'scanner field visible');
+    ue_close();
+    switch_tab('scanner');
     batches=0;
     scanEl('mode').value='bytes';
     scanEl('value').value='FC E0 ?? 00';
@@ -225,7 +232,7 @@ async function exercise(){
       check(getComputedStyle(form).fontSize==='16px'&&getComputedStyle(form).fontFamily.includes('Consolas'),'font and size');
       check(!document.querySelector('#inspector_home svg').getBoundingClientRect().width,'icons off');
       form.querySelector('button').click();
-      check(getComputedStyle(form).fontSize==='13px'&&document.querySelector('#inspector_home svg').getBoundingClientRect().width>0,'restore preferences');
+      check(getComputedStyle(form).fontSize==='13px'&&[...document.querySelectorAll('#inspector_home svg,#inspector_home .bnm-symbol')].some(el=>el.getBoundingClientRect().width>0),'restore preferences');
     }
     if(id==='ctrl'){
       const names=['field','property','method'].map(k=>document.querySelector('#insp-list .k-'+k));

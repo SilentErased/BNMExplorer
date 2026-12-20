@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <memory>
 
 namespace signal_capture {
 
@@ -26,7 +27,7 @@ struct encoded_packet {
     std::string codec;
     int width = 0;
     int height = 0;
-    std::vector<uint8_t> data;
+    std::shared_ptr<const std::vector<uint8_t>> data;
 };
 
 void install_hook();

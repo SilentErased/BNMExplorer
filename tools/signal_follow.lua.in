@@ -1,0 +1,64 @@
+local source, stop, select_source = signal._source, signal.stop_camera, signal.select_camera
+signal._source = nil
+local active, options
+local function start_capture(...)
+@capture
+end
+function signal.stop_camera()
+    assert(is_main_thread(), "Run on the Unity main thread")
+    if active then
+        local cleanup = active
+        active, options = nil, nil
+        cleanup()
+        return true
+    end
+    return stop()
+end
+function signal.select_camera(value)
+    if active then signal.stop_camera() end
+    if type(value)=="userdata" then
+        assert(is_main_thread() and is_valid(value),"Expected a live camera on the Unity main thread")
+        local id=value:GetInstanceID()
+        local camera={id=id,name=value.name,enabled=value.enabled,active=value.gameObject.activeInHierarchy,depth=value.depth,target_width=0,target_height=0}
+        local target=value.targetTexture
+        if target and is_valid(target) then camera.target_width,camera.target_height=target.width,target.height end
+        local main=find_class("UnityEngine.Camera").main
+        camera.is_main=main and is_valid(main) and main:GetInstanceID()==id or false
+        return select_source(value,id,camera)
+    end
+    return select_source(value)
+end
+local function bound(x, default, low, high)
+    local n = tonumber(x) or default
+    assert(n == n and math.abs(n) < math.huge, "Expected finite camera settings")
+    return math.max(low, math.min(high, math.floor(n)))
+end
+function signal.start_camera(width, height, fps, bitrate)
+    local camera = source()
+    signal.stop_camera()
+    options = {source=camera, stop=stop, width=bound(width,960,320,1920), height=bound(height,540,180,1080), fps=bound(fps,30,5,60), bitrate=bound(bitrate,4000000,1000000,30000000)}
+    options.width = options.width - options.width%2
+    options.height = options.height - options.height%2
+    active = start_capture(options)
+    return true
+end
+local function check_view(...)
+    assert(active and is_main_thread(), "Start a camera on the Unity main thread first")
+    for _,v in ipairs({...}) do assert(type(v)=="number" and math.abs(v)<math.huge,"Expected finite view coordinates") end
+end
+function signal.set_view_rotation(yaw,pitch)
+    check_view(yaw,pitch)
+    options.position = nil
+    options.rotation = vec3(math.max(-89,math.min(89,pitch)),yaw,0)
+    return true
+end
+function signal.set_view_transform(x,y,z,yaw,pitch)
+    check_view(x,y,z,yaw,pitch)
+    options.position = vec3(x,y,z)
+    options.rotation = vec3(math.max(-89,math.min(89,pitch)),yaw,0)
+    return true
+end
+function signal.reset_view()
+    if options then options.position,options.rotation=nil,nil end
+    return true
+end

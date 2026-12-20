@@ -59,10 +59,10 @@ static bool g_ws_zips_global = false;
 static std::vector<std::string> g_ws_zips_read;
 static bool g_ws_ready = false;
 
-static const size_t ws_max_file_size = 1024 * 1024;
-static const size_t ws_max_total_size = 8 * 1024 * 1024;
-static const size_t ws_max_files = 500;
-static const size_t ws_max_depth = 8;
+static const size_t ws_max_file_size = 64 * 1024 * 1024;
+static const size_t ws_max_total_size = 64 * 1024 * 1024;
+static const size_t ws_max_files = 4096;
+static const size_t ws_max_depth = 32;
 
 static bool ws_is_dir(const std::string& path) {
     struct stat st;
@@ -102,12 +102,11 @@ static std::string ws_read_package_name() {
 
 static bool ws_dir_writable(const std::string& dir) {
     if (!ws_make_dirs(dir)) return false;
-    std::string probe = dir + "/.probe";
-    FILE* f = fopen(probe.c_str(), "wb");
-    if (!f) return false;
-    fclose(f);
-    unlink(probe.c_str());
-    return true;
+    std::string probe = dir + "/.probe-XXXXXX";
+    int fd = mkstemp(probe.data());
+    if (fd < 0) return false;
+    bool closed = close(fd) == 0;
+    return unlink(probe.c_str()) == 0 && closed;
 }
 
 static std::string ws_workspace_dir() { return g_ws_base + "/workspace"; }
@@ -254,7 +253,6 @@ static bool ws_write_raw(const std::string& full_path, const std::string& data) 
     if (fd < 0) return false;
     FILE* f = fdopen(fd, "wb");
     if (!f) { close(fd); unlink(tmp.c_str()); return false; }
-    if (!f) return false;
     size_t wrote = data.empty() ? 0 : fwrite(data.data(), 1, data.size(), f);
     bool ok = wrote == data.size();
     ok = (fclose(f) == 0) && ok;
@@ -271,7 +269,7 @@ static bool ws_write_raw(const std::string& full_path, const std::string& data) 
 
 static bool ws_write_file(const std::string& rel_path, const std::string& data) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
-    if (data.size() > ws_max_file_size) return false;
+
     ws_parent parent(rel_path, true);
     if (parent.fd < 0) return false;
     std::string tmp = "." + parent.leaf + ".tmp";
@@ -320,6 +318,7 @@ static bool ws_make_folder(const std::string& path) {
 
 static bool ws_rename(const std::string& from, const std::string& to) {
     std::lock_guard<std::recursive_mutex> lock(g_ws_mtx);
+    if(to.starts_with(from+"/")) return false;
     ws_parent src(from), dst(to, true);
     struct stat st{};
     if (src.fd < 0 || dst.fd < 0 || ws_absolute(from).empty() || !fstatat(dst.fd, dst.leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) || errno != ENOENT) return false;
@@ -378,7 +377,7 @@ static bool ws_build_zip(std::string& out) {
     for (const auto& e : entries) {
         if (e.is_dir) continue;
         std::string data;
-        if (!ws_read_file(e.path, data)) continue;
+        if (count >= ws_max_files || out.size()+central.size()+e.size+2*e.path.size()+100 > ws_max_total_size || !ws_read_file(e.path, data)) return false;
         uint32_t crc = (uint32_t)crc32(0L, (const Bytef*)data.data(), (uInt)data.size());
         uint32_t offset = (uint32_t)out.size();
         put32(out, 0x04034b50);
@@ -434,8 +433,9 @@ static bool ws_inflate_raw(const char* src, size_t src_size, std::string& dst, s
     if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) return false;
     zs.next_in = (Bytef*)src;
     zs.avail_in = (uInt)src_size;
-    zs.next_out = expected ? (Bytef*)&dst[0] : nullptr;
-    zs.avail_out = (uInt)expected;
+    Bytef scratch = 0;
+    zs.next_out = expected ? (Bytef*)&dst[0] : &scratch;
+    zs.avail_out = expected ? (uInt)expected : 1;
     int rc = inflate(&zs, Z_FINISH);
     bool ok = (rc == Z_STREAM_END) && zs.total_out == expected;
     inflateEnd(&zs);
@@ -502,7 +502,7 @@ static bool ws_parse_zip(const std::string& data, std::vector<ws_file_data>& out
             continue;
         }
         if (usize > ws_max_file_size || out.size() >= ws_max_files || total_bytes + usize > ws_max_total_size) {
-            error = "archive is too large (limits: 500 files, 1 MB per file, 8 MB total)";
+            error = "archive is too large (limits: 4096 files, 64 MiB total)";
             return false;
         }
         if ((uint64_t)local + 30 > data.size() || get32(data, local) != 0x04034b50) {
@@ -577,6 +577,25 @@ static bool ws_replace_with(const std::vector<ws_file_data>& files, std::string&
         error = "no usable files found in archive";
         return false;
     }
+    std::vector<std::string> paths;
+    paths.reserve(files.size());
+    for (const auto& f : files) {
+        if (f.path.empty() || ws_sanitize_path(f.path, false) != f.path) {
+            error = "invalid archive path: " + f.path;
+            return false;
+        }
+        paths.push_back(f.path);
+    }
+    std::sort(paths.begin(), paths.end());
+    for (size_t i = 0; i < paths.size(); ++i) {
+        auto prefix = paths[i] + "/";
+        auto child = std::lower_bound(paths.begin(), paths.end(), prefix);
+        if ((i && paths[i] == paths[i-1]) ||
+            (child != paths.end() && child->compare(0, prefix.size(), prefix) == 0)) {
+            error = "conflicting archive path: " + paths[i];
+            return false;
+        }
+    }
     ws_wipe();
     for (const auto& f : files) {
         if (!ws_write_file(f.path, f.data)) {
@@ -618,7 +637,7 @@ static std::vector<ws_zip_info> ws_list_zips() {
 static bool ws_save_zip(const std::string& name, std::string& error) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     std::string data;
-    ws_build_zip(data);
+    if (!ws_build_zip(data)) { error="Workspace exceeds ZIP budget or a file is unreadable"; return false; }
     if (!ws_write_raw(ws_zips_dir() + "/" + name, data)) {
         error = "failed to write zip to device storage";
         return false;

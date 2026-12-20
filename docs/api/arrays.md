@@ -26,7 +26,7 @@ make_array(element_class, [lua_table]) -> reference
 
 Creates a real IL2CPP array. Floats keep their fraction, strings become managed strings, references copy the pointer, structs copy from a boxed struct or a raw address and nil zeroes the slot. Omit the table for an empty array.
 
-**On failure** Check the element class and each value. The limits are 1,000,000 elements and 16 MiB of payload.
+**On failure** Check the element class and each value. Table input supports up to 1,000,000 elements. make_byte_array accepts binary strings up to 16 MiB. General array helpers are limited to 1,000,000 elements and 16 MiB of payload.
 
 ### Example
 

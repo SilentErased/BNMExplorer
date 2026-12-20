@@ -463,7 +463,7 @@ static bool audio_route_mic(Il2CppObject* clip, bool loop, bool restore, char* e
 static int l_audio_read_source(lua_State* L, std::string& bytes) {
     size_t size = 0;
     const char* data = luaL_checklstring(L, 1, &size);
-    std::string clean = ws_sanitize_path(data, false);
+    std::string clean = size<=240 && !memchr(data,0,size) ? ws_sanitize_path(std::string(data,size), false) : std::string{};
     if (!clean.empty()) {
         std::string full = ws_workspace_dir() + "/" + clean;
         struct stat st;

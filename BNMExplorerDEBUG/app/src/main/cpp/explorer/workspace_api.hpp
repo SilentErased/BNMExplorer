@@ -214,8 +214,12 @@ static void register_workspace_routes(httplib::Server& svr) {
             ws_reply_error(res, "invalid file name: use letters, numbers, . _ -");
             return;
         }
+        if (!body.contains("content") || !body["content"].is_string()) {
+            ws_reply_error(res, "content must be a string");
+            return;
+        }
         if (!ws_write_file(path, ws_json_string(body, "content"))) {
-            ws_reply_error(res, "failed to write file (limit is 1 MB)");
+            ws_reply_error(res, "failed to write file");
             return;
         }
         nlohmann::json j;
@@ -230,11 +234,16 @@ static void register_workspace_routes(httplib::Server& svr) {
             ws_reply_error(res, "invalid file path");
             return;
         }
-        std::string content;
-        if (!ws_read_file(path, content)) {
-            ws_reply_error(res, "file not found", 404);
-            return;
+        ws_parent parent(path);
+        int fd=parent.fd<0?-1:openat(parent.fd,parent.leaf.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC);
+        struct stat st{};
+        if(fd<0||fstat(fd,&st)||!S_ISREG(st.st_mode)) {
+            if(fd>=0)close(fd);
+            return ws_reply_error(res,"file not found",404);
         }
+        auto file=std::shared_ptr<int>(new int(fd),[](int* f){close(*f);delete f;});
+        res.set_header("Content-Security-Policy","sandbox; default-src 'none'; style-src 'unsafe-inline'");
+        res.set_header("X-Content-Type-Options","nosniff");
         std::string name = path;
         size_t slash = name.rfind('/');
         if (slash != std::string::npos) name = name.substr(slash + 1);
@@ -253,9 +262,11 @@ static void register_workspace_routes(httplib::Server& svr) {
         else if (ext == "wav") type = "audio/wav";
         else if (ext == "ogg" || ext == "oga") type = "audio/ogg";
         else if (ext == "mp3") type = "audio/mpeg";
-        else if (ext == "m4a" || ext == "aac") type = "audio/mp4";
+        else if (ext == "m4a") type = "audio/mp4";
+        else if (ext == "aac") type = "audio/aac";
         else if (ext == "flac") type = "audio/flac";
-        else if (ext == "mp4" || ext == "webm") type = "video/mp4";
+        else if (ext == "mp4") type = "video/mp4";
+        else if (ext == "webm") type = "video/webm";
         else if (ext == "txt" || ext == "log" || ext == "md" || ext == "ini" || ext == "cfg" || ext == "conf" || ext == "csv") type = "text/plain";
         else if (ext == "json") type = "application/json";
         else if (ext == "xml" || ext == "yaml" || ext == "yml") type = "text/plain";
@@ -265,7 +276,37 @@ static void register_workspace_routes(httplib::Server& svr) {
         else if (ext == "lua") type = "text/plain";
         bool inline_view = req.has_param("view") && req.get_param_value("view") == "1";
         res.set_header("Content-Disposition", std::string(inline_view ? "inline" : "attachment") + "; filename=\"" + name + "\"");
-        res.set_content(content, type);
+        if(!st.st_size){res.set_content("",type);return;}
+        res.set_content_provider(st.st_size,type,[file](size_t off,size_t len,httplib::DataSink& sink){
+            char buf[32768];
+            ssize_t n;
+            do n=pread(*file,buf,std::min(len,sizeof(buf)),off); while(n<0 && errno==EINTR);
+            return n>0 && sink.write(buf,n);
+        });
+    });
+
+    svr.Post("/api/ws/chunk", [](const httplib::Request& req,httplib::Response& res){
+        auto path=ws_sanitize_path(req.get_param_value("path"),false);
+        auto id=req.get_param_value("id"), offset=req.get_param_value("offset");
+        if(path.empty()||id.size()!=32||id.find_first_not_of("0123456789abcdef")!=std::string::npos||req.body.size()>1048576)
+            return ws_reply_error(res,"invalid upload");
+        std::lock_guard<std::recursive_mutex> lock(g_ws_mtx);
+        ws_parent parent(path,true);
+        auto tmp=".upload-"+id;
+        if(req.has_param("abort")){unlinkat(parent.fd,tmp.c_str(),0);res.set_content("{}","application/json");return;}
+        int fd=openat(parent.fd,tmp.c_str(),O_WRONLY|O_APPEND|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK|(offset=="0"?O_CREAT|O_EXCL:0),0600);
+        if(fd<0)return ws_reply_error(res,"cannot open upload");
+        struct stat st{};
+        bool ok=!fstat(fd,&st)&&S_ISREG(st.st_mode)&&std::to_string(st.st_size)==offset;
+        for(size_t pos=0;ok&&pos<req.body.size();){
+            auto n=write(fd,req.body.data()+pos,req.body.size()-pos);
+            if(n<0&&errno==EINTR)continue;
+            if(n<=0)ok=false;else pos+=n;
+        }
+        ok=!close(fd)&&ok;
+        if(ok&&req.has_param("last"))ok=!renameat(parent.fd,tmp.c_str(),parent.fd,parent.leaf.c_str());
+        if(!ok){unlinkat(parent.fd,tmp.c_str(),0);return ws_reply_error(res,"write failed or unexpected offset");}
+        res.set_content("{}","application/json");
     });
 
     svr.Post("/api/ws/upload", [](const httplib::Request& req, httplib::Response& res) {
@@ -275,7 +316,7 @@ static void register_workspace_routes(httplib::Server& svr) {
             return;
         }
         if (!ws_write_file(path, req.body)) {
-            ws_reply_error(res, "failed to write file (limit is 1 MB)");
+            ws_reply_error(res, "failed to write file");
             return;
         }
         nlohmann::json j;
@@ -328,8 +369,7 @@ static void register_workspace_routes(httplib::Server& svr) {
             ws_reply_error(res, "invalid source path");
             return;
         }
-        bool is_file = ws_is_file(ws_workspace_dir() + "/" + from);
-        std::string to = ws_sanitize_path(ws_json_string(body, "to"), is_file);
+        std::string to = ws_sanitize_path(ws_json_string(body, "to"), false);
         if (to.empty()) {
             ws_reply_error(res, "invalid target name");
             return;
@@ -348,7 +388,13 @@ static void register_workspace_routes(httplib::Server& svr) {
         nlohmann::json body;
         std::string path = "main.lua";
         bool main_thread = true;
-        if (ws_parse_body(req, body)) {
+        if (!req.body.empty()) {
+            if (!ws_parse_body(req, body) ||
+                (body.contains("path") && !body["path"].is_string()) ||
+                (body.contains("main") && !body["main"].is_boolean())) {
+                ws_reply_error(res, "invalid run request");
+                return;
+            }
             std::string requested = ws_json_string(body, "path");
             if (!requested.empty()) path = requested;
             if (body.contains("main") && body["main"].is_boolean()) main_thread = body["main"].get<bool>();
@@ -364,7 +410,7 @@ static void register_workspace_routes(httplib::Server& svr) {
 
     svr.Get("/api/ws/export", [](const httplib::Request&, httplib::Response& res) {
         std::string data;
-        ws_build_zip(data);
+        if (!ws_build_zip(data)) return ws_reply_error(res,"Workspace exceeds ZIP budget or unreadable file");
         res.set_header("Content-Disposition", "attachment; filename=\"workspace.zip\"");
         res.set_content(data, "application/zip");
     });

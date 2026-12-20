@@ -19,6 +19,9 @@ Use lua_api_docs with a topic id or read the Markdown below.
 - [audio](https://silenterased.github.io/BNMExplorer/api/audio.md) — Audio
 - [utilities](https://silenterased.github.io/BNMExplorer/api/utilities.md) — Dev and utilities
 - [signal](https://silenterased.github.io/BNMExplorer/api/signal.md) — Signal
+- [web](https://silenterased.github.io/BNMExplorer/api/web.md) — Web server
+- [highlight](https://silenterased.github.io/BNMExplorer/api/highlight.md) — Scene bounds
+- [textures](https://silenterased.github.io/BNMExplorer/api/textures.md) — Texture assets
 - [examples](https://silenterased.github.io/BNMExplorer/api/examples.md) — Examples
 
 [All topics](https://silenterased.github.io/BNMExplorer/llms-full.txt)
@@ -27,6 +30,7 @@ Also there is readytouse projects inside
 https://silenterased.github.io/BNMExplorer/readytouse/LivCamera.zip - livcamera ported from c#
 https://silenterased.github.io/BNMExplorer/readytouse/S1lentsClientTemplate.zip - working mod menu using builtinresources
 https://silenterased.github.io/BNMExplorer/readytouse/SilentsClientTMPRO.zip - working mod menu using textmesh pro
+https://silenterased.github.io/BNMExplorer/readytouse/ZenithMenu.zip - Most beauty mod menu (use this if you will make mod menus for games) with sounds, corners and etc
 
 READ THIS SKILL IF YOU WILL GENERATE ANY 3D PROPS
 https://silenterased.github.io/BNMExplorer/unityllm.txt

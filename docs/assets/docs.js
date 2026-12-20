@@ -51,19 +51,23 @@ document.addEventListener('click',async e=>{
   catch{const range=document.createRange();range.selectNodeContents(btn.nextSibling);getSelection().removeAllRanges();getSelection().addRange(range);btn.textContent='Selected'}
   setTimeout(()=>btn.textContent='Copy',1500)
 })
-let index
+let index,request=0
 search.oninput=async()=>{
-  if(!index)index=fetch('assets/search.json').then(r=>r.json()).catch(()=>Array.from(document.querySelectorAll('aside a'),a=>[a.hash.slice(1),a.textContent,by_id(a.hash.slice(1)).querySelector('.sig').textContent]))
+  const ticket=++request
+  if(!index)index=fetch('assets/search.json').then(r=>r.json()).catch(()=>Array.from(document.querySelectorAll('aside a'),a=>[a.hash.slice(1),a.textContent,by_id(a.hash.slice(1)).querySelector('.sig')?.textContent||''])).then(rows=>rows.map(item=>[item,item.join(' ').toLowerCase()]))
   const items=await index,q=search.value.toLowerCase().trim()
+  if(ticket!==request)return
   results.textContent=''
   results.hidden=!q
   if(!q)return
-  items.filter(item=>item.join(' ').toLowerCase().includes(q)).slice(0,20).forEach(([id,t,s,g])=>{
+  for(const [[id,t,s,g],haystack] of items){
+    if(!haystack.includes(q))continue
     const a=document.createElement('a')
     a.href='#'+id
     a.textContent=(g?g+' / ':'')+t
     results.append(a)
-  })
+    if(results.childElementCount===20)break
+  }
   if(!results.children.length)results.textContent='No matching functions'
 }
 document.addEventListener('keydown',e=>{

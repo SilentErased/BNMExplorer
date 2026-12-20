@@ -11,7 +11,8 @@ import tempfile, subprocess
 
 root = Path(__file__).resolve().parents[1]
 src = (root / 'BNMExplorerDEBUG/app/src/main/cpp/explorer/scene_branch.hpp').read_text()
-helpers = src[src.index('static Il2CppObject* scene_invoke'):src.index('static int scene_loaded_count')]
+helpers = src[src.index('static Il2CppObject* scene_invoke'):src.index('static bool scene_register_inspected_game_object')]
+helpers += src[src.index('static bool scene_scalar'):src.index('static int scene_loaded_count')]
 program = r'''
 #include <cassert>
 #include <cstring>

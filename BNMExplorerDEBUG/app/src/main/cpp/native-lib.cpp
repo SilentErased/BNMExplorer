@@ -2486,6 +2486,8 @@ namespace BNM_APP_NAMESPACE {
         return true;
     }
 
+    static bool scene_register_inspected_game_object(Il2CppObject* go);
+
     static bool component_signature(MethodInfo* method, bool internal) {
         if (!method || !is_readable_bytes(method, sizeof(MethodInfo)) || !method->invoker_method ||
             method->is_generic || (method->flags & 0x10) || method->parameters_count != (internal ? 6 : 1) ||
@@ -2556,12 +2558,8 @@ namespace BNM_APP_NAMESPACE {
     static std::string go_info_json(uintptr_t addr) {
         attach_thread();
         if (!addr || !is_valid_pointer((void*)addr)) return "{\"stale\":true}";
-        if (!scene_registry_contains(addr)) return "{\"stale\":true}";
         Il2CppObject* go = (Il2CppObject*)addr;
-        Il2CppObject go_snapshot{};
-        if (!safe_copy_bytes(go, &go_snapshot, sizeof(go_snapshot)) || !is_object_alive(go) ||
-            !il2cpp_class_has_base(go_snapshot.klass, "UnityEngine", "GameObject"))
-            return "{\"stale\":true}";
+        if (!scene_register_inspected_game_object(go)) return "{\"stale\":true}";
         std::string name = "Unknown";
         bool active = false;
 
@@ -2939,9 +2937,10 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(result, "application/json");
         });
 
-        svr.Post("/api/signal/camera/stop",[](const httplib::Request&, httplib::Response& res) {
+        svr.Post("/api/signal/camera/stop",[](const httplib::Request& req, httplib::Response& res) {
             std::string result;
-            if (!mt_call_string([]() {
+            if (!mt_call_string([viewer=req.has_param("viewer")]() {
+                if (viewer && web_attached.load()) return std::string("{\"ok\":true,\"overlay\":true}");
                 signal_camera_stop_native();
                 return std::string("{\"ok\":true}");
             }, result, 4000)) {
@@ -2954,43 +2953,7 @@ namespace BNM_APP_NAMESPACE {
         });
 
         svr.Get("/api/signal/stream",[](const httplib::Request&, httplib::Response& res) {
-            res.set_header("Cache-Control", "no-store, no-cache, must-revalidate");
-            res.set_header("X-Signal-Stream-Protocol", "SGN1");
-            res.set_chunked_content_provider("application/octet-stream", [after = uint64_t{0}](size_t, httplib::DataSink& sink) mutable {
-                if (!sink.is_writable()) return false;
-                signal_capture::encoded_packet packet;
-                if (!signal_capture::wait_next(after, packet, 1000)) {
-                    if (!signal_capture::enabled()) {
-                        sink.done();
-                        return true;
-                    }
-                    return true;
-                }
-                after = packet.id;
-                std::string frame;
-                const size_t codec_size = std::min(packet.codec.size(), static_cast<size_t>(255));
-                frame.reserve(40 + codec_size + packet.data.size());
-                frame.append("SGN1", 4);
-                frame.push_back(1);
-                frame.push_back(packet.keyframe ? 1 : 0);
-                frame.push_back(packet.discontinuity ? 1 : 0);
-                frame.push_back(static_cast<char>(codec_size));
-                auto append_u32 = [&](uint32_t value) {
-                    for (int i = 0; i < 4; ++i) frame.push_back(static_cast<char>((value >> (i * 8)) & 0xFF));
-                };
-                auto append_u64 = [&](uint64_t value) {
-                    for (int i = 0; i < 8; ++i) frame.push_back(static_cast<char>((value >> (i * 8)) & 0xFF));
-                };
-                append_u64(packet.id);
-                append_u64(static_cast<uint64_t>(packet.pts_us));
-                append_u32(packet.flags);
-                append_u32(static_cast<uint32_t>(packet.width));
-                append_u32(static_cast<uint32_t>(packet.height));
-                append_u32(static_cast<uint32_t>(packet.data.size()));
-                frame.append(packet.codec.data(), codec_size);
-                frame.append(reinterpret_cast<const char*>(packet.data.data()), packet.data.size());
-                return sink.write(frame.data(), frame.size());
-            });
+            web_stream(res, {});
         });
 
         svr.Get("/api/signal/video",[](const httplib::Request& req, httplib::Response& res) {
@@ -3010,7 +2973,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_header("X-Signal-Codec", packet.codec);
             res.set_header("X-Signal-Width", std::to_string(packet.width));
             res.set_header("X-Signal-Height", std::to_string(packet.height));
-            res.set_content(reinterpret_cast<const char*>(packet.data.data()), packet.data.size(), "application/octet-stream");
+            res.set_content(reinterpret_cast<const char*>(packet.data->data()), packet.data->size(), "application/octet-stream");
         });
 
         svr.Post("/api/signal/frame",[](const httplib::Request& req, httplib::Response& res) {

@@ -152,12 +152,25 @@ static void rt_log_file(const std::string& line) {
 }
 
 static void rt_append_output(const std::string& text) {
-    std::lock_guard<std::mutex> lk(g_rt.out_mtx);
-    std::string& target = g_rt.exec_depth > 0 ? g_rt.exec_output : g_rt.async_output;
-    if (!target.empty()) target += "\n";
-    target += text;
-    size_t limit = g_rt.exec_depth > 0 ? max_exec_output : max_async_output;
-    if (target.size() > limit) target.erase(0, target.size() - limit);
+    {
+        std::lock_guard<std::mutex> lk(g_rt.out_mtx);
+        std::string& target = g_rt.exec_depth > 0 ? g_rt.exec_output : g_rt.async_output;
+        const size_t limit = g_rt.exec_depth > 0 ? max_exec_output : max_async_output;
+        if (text.size() >= limit) {
+            target.assign(text,text.size()-limit,limit);
+        } else {
+            if (target.size()+text.size()+1>limit) {
+                size_t skip=std::max(limit/8,target.size()+text.size()+1-limit);
+                const auto end=target.find('\n',skip);
+                target.erase(0,end==std::string::npos?skip:end+1);
+            }
+            if (!target.empty()) target+='\n';
+            target+=text;
+        }
+        size_t pos=0;
+        while(pos<target.size() && (static_cast<unsigned char>(target[pos])&0xc0)==0x80)++pos;
+        if(pos)target.erase(0,pos);
+    }
     rt_log_file(text);
 }
 

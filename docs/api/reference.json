@@ -310,7 +310,7 @@
           "id": "probe",
           "t": "probe",
           "sig": "probe.scan(value, type, limit)   probe.scan_signature(bytes, limit)",
-          "d": "Use the main thread. The scanner inspects numeric instance fields on active MonoBehaviours. It skips static fields and non-finite numbers. Use the string type for exact managed strings up to 128 UTF-8 bytes without embedded NUL. It does not search arbitrary memory or native instructions.\n\n\n\nThe default type is int. Other choices are long, byte, float, double and any. Use a decimal string for a long above Lua's exact integer range. Call probe.scan(nil, \"any\") to list all numeric values. A snapshot holds at most 4096 hits by default. Pass a third argument from 1 through 50000. Check r.truncated. Enumeration stops at 8192 scripts and each object has a 128-member, 2 ms budget.\n\nFor large scenes, create a job with probe.begin(value, type, limit). Call job:step() once per update until it returns true. Call job:cancel() to keep partial results. The initial script enumeration is synchronous. probe.scan runs all steps immediately and can stall a frame.\n\nUse #r, ipairs(r) or r:to_list(). Each entry includes object, address, offset, previous, value, field_name and class_name. entry:inspect() returns the object. Assigning r[i] = value writes through the existing managed field setter. The snapshot stays unchanged until r:next(value), r:changed() or r:unchanged(). Each filter replaces the result set.\n\nprobe.signature(r[i]) captures the current snapshot bytes. A unique numeric field may also be selected by its full Class.field path. Use sig.text, sig:save(\"sample\"), probe.signature_load(\"sample\") and sig:find(). probe.scan_signature(\"FC E0 ?? 00\") compares one to eight bytes within each field. Patterns describe a value and may match unrelated fields. They expire when the value changes. In Assemblies, choose Generate Signature on a class or field, select an instance, then Copy or Send to scanner.\n\nprobe.find(\"Fixture.health\") returns a managed member. Use field:get(instance), field:set(instance, value) or field:address(instance). Use method:call(instance, ...) with an unambiguous method. Pass nil for static calls. Use get_method with explicit parameter types for overloads.\n\nCompatibility notes\n\nJSON now preserves embedded NUL in keys and values. Encode dense arrays or string-keyed objects. Sparse and mixed tables raise an error. Pass data explicitly to fs.write. Pass an empty string to truncate a file. Byte array entries must be integers from 0 to 255. Integer pack formats reject fractional and out-of-range values. Big-endian float packing now agrees with unpack. Negative unpack positions count from the end. Lua numbers still round some 64-bit values.\n\nAn ambiguous count-only get_method or get_generic_method now raises an error. For MCP search_symbols, follow next_cursor until null, even after an empty page. See docs/audit.md for verification limits.",
+          "d": "Use the main thread. The scanner inspects numeric instance fields on active MonoBehaviours. It skips static fields and non-finite numbers. Use the string type for exact managed strings up to 128 UTF-8 bytes without embedded NUL. It does not search arbitrary memory or native instructions.\n\n\n\nThe default type is int. Other choices are long, byte, float, double and any. Use a decimal string for a long above Lua's exact integer range. Call probe.scan(nil, \"any\") to list all numeric values. A snapshot holds at most 4096 hits by default. Pass a third argument from 1 through 50000. Check r.truncated. Enumeration stops at 8192 scripts and each object has a 128-member, 2 ms budget.\n\nFor large scenes, create a job with probe.begin(value, type, limit). Call job:step() once per update until it returns true. Call job:cancel() to keep partial results. The initial script enumeration is synchronous. probe.scan runs all steps immediately and can stall a frame.\n\nUse #r, ipairs(r) or r:to_list(). Each entry includes object, address, offset, previous, value, field_name and class_name. entry:inspect() returns the object. Assigning r[i] = value writes through the existing managed field setter. The snapshot stays unchanged until r:next(value), r:changed() or r:unchanged(). Each filter replaces the result set.\n\nprobe.signature(r[i]) captures the current snapshot bytes. A unique numeric field may also be selected by its full Class.field path. Use sig.text, sig:save(\"sample\"), probe.signature_load(\"sample\") and sig:find(). probe.scan_signature(\"FC E0 ?? 00\") compares one to eight bytes within each field. Patterns describe a value and may match unrelated fields. They expire when the value changes. In Assemblies, choose Generate Signature on a class or field, select an instance, then Copy or Send to scanner.\n\nprobe.find(\"Fixture.health\") returns a managed member. Use field:get(instance), field:set(instance, value) or field:address(instance). Use method:call(instance, ...) with an unambiguous method. Pass nil for static calls. Use get_method with explicit parameter types for overloads.\n\nCompatibility notes\n\nJSON now preserves embedded NUL in keys and values. Encode dense arrays or string-keyed objects. Sparse and mixed tables raise an error. Pass data explicitly to fs.write. Pass an empty string to truncate a file. Byte array entries must be integers from 0 to 255. Integer pack formats reject fractional and out-of-range values. Big-endian float packing now agrees with unpack. Negative unpack positions count from the end. Lua numbers still round some 64-bit values.\n\nAn ambiguous count-only get_method or get_generic_method now raises an error. For MCP search_symbols, follow next_cursor until null, even after an empty page. Android runtime verification depends on the Unity version and device.",
           "code": "local r = probe.scan(123132)\nfor i, hit in ipairs(r) do\n  print(i, hit.class_name, hit.field_name, hit.value, hit.offset)\nend\nr:changed()"
         }
       ],
@@ -525,7 +525,7 @@
             [
               "handle:set_instance(ref_or_nil)",
               "nothing",
-              "Rebinds the instance, nil for static"
+              "Checks the live receiver and its class before rebinding. Pass nil to clear it."
             ]
           ],
           "more": [
@@ -898,9 +898,9 @@
           "id": "fs",
           "t": "fs.*",
           "sig": "fs.list([dir])   fs.read(path)   fs.write(path, data)   fs.exists(path)   fs.size(path)   fs.delete(path)   fs.mkdir(path)   fs.absolute(path)   fs.rename(from, to)",
-          "d": "The workspace holds files of any type: .lua scripts, .png textures, .json data, raw .bin blobs. Paths are workspace-relative, separated with {{/}}, case sensitive and cannot contain {{..}}.\n\n- {{fs.list}} returns an array of {{{path, name, dir, lua, size}}}.\n- {{fs.read}} returns raw bytes up to 1 MiB or nil and an error. Paths reject embedded zero bytes.\n- {{fs.rename}} moves a file or directory to an unused workspace path. It returns true or nil and an error.\n- {{fs.write}} writes bytes, creates parent folders and refuses files over 1 MB.\n- {{fs.size}} raises an error when the file is missing. fs.absolute resolves an existing workspace entry without following symlinks. Invalid paths fail. Keep the workspace separate from game files.",
+          "d": "The workspace holds files of any type: .lua scripts, .png textures, .json data, raw .bin blobs. Paths are workspace-relative, separated with {{/}}, case sensitive and cannot contain {{..}}.\n\n- {{fs.list}} returns an array of {{{path, name, dir, lua, size}}}.\n- {{fs.read}} returns raw bytes up to 64 MiB or nil and an error. Paths reject embedded zero bytes.\n- {{fs.rename}} moves a file or directory to an unused workspace path. It returns true or nil and an error.\n- {{fs.write}} writes bytes and creates parent folders. Workspace supports multi-file upload, drag and drop and moving files by entering their destination path. The browser uploads in 512 KiB chunks. Use Download for large files. In-memory ZIP operations allow 4096 files and 64 MiB total.\n- {{fs.size}} raises an error when the file is missing. fs.absolute resolves an existing workspace entry without following symlinks. Invalid paths fail. Keep the workspace separate from game files.",
           "code": "for _, entry in ipairs(fs.list()) do\n  print(entry.path, entry.size)\nend\n\nfs.mkdir(\"data\")\nfs.write(\"data/state.json\", json.encode({ level = 3 }))\n\nif fs.exists(\"data/state.json\") then\n  local state = json.decode(fs.read(\"data/state.json\"))\n  print(state.level, fs.size(\"data/state.json\"))\nend\n\nprint(fs.absolute(\"data/state.json\"))\nif not fs.exists(\"data/archive.json\") then\n  assert(fs.rename(\"data/state.json\", \"data/archive.json\"))\nend",
-          "errors": "Use a workspace-relative path with no link or parent segments. Check the 1 MiB write limit."
+          "errors": "Use a workspace-relative path with no link or parent segments. Use Download if a file is too large to open in memory."
         },
         {
           "id": "base64",
@@ -1081,7 +1081,7 @@
           "sig": "make_array(element_class, [lua_table]) -> reference",
           "d": "Creates a real IL2CPP array. Floats keep their fraction, strings become managed strings, references copy the pointer, structs copy from a boxed struct or a raw address and nil zeroes the slot. Omit the table for an empty array.",
           "code": "local arr = make_array(\"System.Single\", { 0.5, 1, -1, 0.25 })\nprint(table.concat(to_table(arr), \" \"))\n\nlocal names = make_array(\"System.String\", { \"a\", \"b\", \"c\" })",
-          "errors": "Check the element class and each value. The limits are 1,000,000 elements and 16 MiB of payload."
+          "errors": "Check the element class and each value. Table input supports up to 1,000,000 elements. make_byte_array accepts binary strings up to 16 MiB. General array helpers are limited to 1,000,000 elements and 16 MiB of payload."
         },
         {
           "id": "make_byte_array",
@@ -1335,7 +1335,7 @@
           "id": "signal_render_texture_encoder",
           "t": "signal.start_render_texture_encoder / push_rgba",
           "sig": "signal.start_render_texture_encoder(render_texture, [width], [height], [fps], [bitrate]) -> \"texture\" | \"async_buffer\" | \"buffer\"\nsignal.push_rgba(data, width, height) -> boolean",
-          "d": "Uses a Lua-created RenderTexture as the MediaCodec source. GLES3 returns `texture` and sends the texture to the encoder surface. Other graphics APIs return `buffer`; read raw RGBA from the Texture2D and call `signal.push_rgba`. The RGBA call requires exactly width × height × 4 bytes. Select H.265 first with `signal.set_codec(\"h265\")`. Both H.265 examples use this path without JPEG encoding.",
+          "d": "Uses a Lua-created RenderTexture as the MediaCodec source. GLES3 returns `texture` and sends the texture to the encoder surface. Other graphics APIs return `buffer`; read raw RGBA from the Texture2D and call `signal.push_rgba`. Pass a binary string with exactly width × height × 4 bytes or a live UnityEngine.Color32[] from GetPixels32 on the main thread. Select H.265 first with `signal.set_codec(\"h265\")`. Both H.265 examples use this path without JPEG encoding.",
           "code": "signal.set_codec(\"h265\")\nlocal render_texture = find_class(\"UnityEngine.RenderTexture\"):new(640, 360, 24)\nrender_texture:Create()\nlocal mode = signal.start_render_texture_encoder(render_texture, 640, 360, 30, 4000000)\nprint(mode)",
           "errors": "Check the main thread, selected camera and camera_status()."
         },
@@ -1409,14 +1409,71 @@
         },
         {
           "id": "native_camera",
-          "t": "Native camera",
+          "t": "Follow a camera",
           "sig": "signal.select_camera(camera_or_id) -> camera\nsignal.selected_camera() -> camera or nil\nsignal.start_camera([width,height,fps,bitrate]) -> boolean\nsignal.set_view_rotation(yaw,pitch) -> boolean\nsignal.set_view_transform(x,y,z,yaw,pitch) -> boolean\nsignal.reset_view() -> boolean\nsignal.request_render_texture_readback(texture) -> boolean",
-          "d": "Use the main thread. Select a live camera before starting capture. View controls require an active native camera. GPU readback needs the matching render texture encoder. Check camera_status after an encoder error.",
-          "code": "local cameras = signal.refresh_cameras(true)\nif cameras[1] then\n  signal.select_camera(cameras[1].id)\n  signal.start_camera(640,360,24,2000000)\n  signal.set_view_rotation(0,0)\n  signal.reset_view()\n  signal.stop_camera()\nend",
+          "d": "Use the main thread. Select a live camera before starting capture. View controls require an active capture. The camera helper uses the same RenderTexture path as freecamera_h265.lua. A separate camera renders the scene again. Start at 640×360 and 24 or 30 fps. GPU readback needs the matching render texture encoder. Check camera_status after an encoder error.",
+          "code": "assert(is_main_thread())\nlocal camera = find_class(\"UnityEngine.Camera\").main\nassert(camera and is_valid(camera), \"No main camera\")\nsignal.set_codec(\"h265\")\nsignal.select_camera(camera)\nsignal.start_camera(640,360,24,2000000)",
           "errors": "Check the main thread, selected camera and camera_status()."
+        },
+        {
+          "id": "readback_state",
+          "t": "GPU readback lifetime",
+          "sig": "signal.encoder_running() -> boolean\nsignal.readback_pending() -> boolean\nsignal.retire_texture(render_texture) -> boolean",
+          "d": "Check for a pending readback before rendering another frame. In custom capture cleanup, stop the encoder and detach the texture first. A true return from retire_texture transfers destruction of the pending texture to Signal. If false, the caller still owns it.",
+          "code": "print(signal.readback_pending())"
         }
       ],
       "topic": "signal"
+    },
+    {
+      "g": "Web server",
+      "topic": "web",
+      "items": [
+        {
+          "id": "web",
+          "t": "Host a page on your network",
+          "sig": "web.start([port, html, bind, signal_video]) -> url\nweb.asset(path, bytes, mime)\nweb.url() -> url or nil\nweb.poll() -> string or nil\nweb.publish(text)\nweb.stop()",
+          "d": "Serve a full HTML document or a fragment without a camera. The default is port 4194, bind address {{0.0.0.0}}, video disabled. Open the full printed URL from another device on the same permitted network. If the reported IP belongs to another interface, replace just the host with the phone's Wi-Fi IPv4 address. The bind address is not the browser address.\nThe server uses unencrypted HTTP. Anyone with the random URL can access the page and its controls. Use only a trusted network. Bind to {{127.0.0.1}} for local use. True and false also select all interfaces and loopback respectively. One server per Lua runtime. Stop, Reset, workspace restart or process exit closes it.\nUse relative paths like {{style.css}}. Only explicitly published assets are served, never the workspace directory. For example, use {{web.asset(\"icon.png\", assert(fs.read(\"icon.png\")), \"image/png\")}} after start. Files stay in memory until replaced or stopped. Browser scripts, styles and images may use the same origin. External resources are restricted.\nThe injected browser helper {{web.send(value)}} posts a string or JSON. Lua receives strings with {{web.poll()}}. Only process known actions. {{web.onstate}} receives the latest published text when it changes. Events are FIFO, up to 128 messages of 16 KiB each. State is limited to 256 KiB. The downloadable counter example works without Unity camera access.\nThe full token URL accepts requests with or without the trailing slash. The short form redirects to the canonical URL.",
+          "code": "local url = web.start(4194, [[\n<h1>Hello from LuaBNM</h1>\n<button onclick=\"web.send('ping')\">Ping</button>\n<output id=\"reply\"></output>\n<script>web.onstate=t=>document.getElementById('reply').textContent=t</script>\n]], \"0.0.0.0\")\nprint(url)\nevery(0.1,function()\n    if web.poll()==\"ping\" then web.publish(\"Pong \"..get_time()) end\nend)",
+          "src": "examples/web_lan.lua"
+        },
+        {
+          "id": "web_signal",
+          "t": "Optional Signal video",
+          "sig": "web.start(4194, html_fragment, \"127.0.0.1\", true)",
+          "d": "Pass true as the fourth argument to add a Signal canvas behind your controls. Start capture in the same workspace script. Use {{adb forward tcp:4194 tcp:4194}} and the full printed URL on a PC with WebCodecs and HEVC. LAN HTTP may lack WebCodecs. Switching tabs keeps the overlay feed active. Exit stops capture. web.stop() closes only the page server.\nA plain LAN HTTP origin may not expose WebCodecs. If the page says video needs a secure context, bind to loopback and use ADB forwarding. The controls work on LAN independently of the decoder. The draggable Signal debug example is available in {{examples/signal_imgui.lua}}.",
+          "src": "examples/signal_imgui.lua",
+          "code": "local camera = find_class(\"UnityEngine.Camera\").main\nassert(camera and is_valid(camera))\nsignal.select_camera(camera)\nsignal.start_camera(640,360,24)\nprint(web.start(4194,\"<h2>Live</h2>\",\"127.0.0.1\",true))"
+        }
+      ]
+    },
+    {
+      "g": "Scene bounds",
+      "topic": "highlight",
+      "items": [
+        {
+          "id": "highlight",
+          "t": "Scene bounds",
+          "sig": "highlight.object(game_object_or_component) -> count\nhighlight.box(qualified_type, [name_contains, limit, assembly]) -> count\nhighlight.settings([options]) -> settings\nhighlight.get_settings() -> settings\nhighlight.stop()",
+          "d": "No script needed. In Scene Viewer select an object and click Highlight. In Assemblies open a class and click Highlight for up to 64 active instances, or use Instances and click Highlight beside one row. Clear highlight removes the current selection. Each new selection replaces the last. Plain managed classes without scene objects cannot be marked.\nOn the Unity main thread, mark active objects with orange LineRenderers. The first Renderer, Collider or child Renderer supplies world bounds. Otherwise a 30 cm marker indicates the transform origin. The renderer prefers GUI/Text Shader with white texture and render queue 4000 for through-wall debug bounds. Other included shaders are fallbacks and may be depth-tested. In Settings > Highlight change the width multiplier, start/end width, color and opacity, then Apply. The browser remembers applied preferences and sends them before every new highlight. Active lines update without recreation. Lua settings accepts snake_case and camelCase keys, with width multiplier 0.1–10, widths 0–2 and RGBA channels 0–1.\nSearch in Object Explorer, filter by name, then click 3D box. Clear boxes removes them. The default limit is 16 and the maximum is 64. Up to four markers refresh per 50 ms tick. Repeat the search after spawning new objects. Tools can save a search, copy Lua or compare name counts across snapshots. Copy TSV uses the currently filtered results.",
+          "code": "assert(is_main_thread(), \"Run on the Unity main thread\")\nhighlight.settings({width_multiplier=1,start_width=0.025,end_width=0.025,start_color=color(1,0.47,0.12,1),end_color=color(1,0.47,0.12,1)})\nlocal count = highlight.box(\"UnityEngine.GameObject\",\"RocketShip_Prefab\",1)\nprint(\"Visible boxes\",count)",
+          "src": "examples/highlight.lua"
+        }
+      ]
+    },
+    {
+      "g": "Texture assets",
+      "topic": "textures",
+      "items": [
+        {
+          "id": "textures",
+          "t": "Texture assets",
+          "sig": "assets.texture(path) -> UnityEngine.Texture2D\nassets.release(path)",
+          "d": "Upload a PNG, JPEG or SVG through Workspace. On SVG upload the browser rasterizes it once at up to 512 pixels on the longest side and writes a sibling PNG, for example icon.svg.png. After ZIP import click PNG beside the SVG to create the sibling. Self-contained SVGs work best. The original XML stays in the workspace.\nCall on the Unity main thread. The loader reads binary data, creates a managed byte array and calls ImageConversion.LoadImage with markNonReadable enabled. The cache uses the input path. Detach users of the texture before release. Release and reload after changes. Workspace restart, Stop or Reset attempts to dispose cached textures, so use them only for script-owned UI.",
+          "code": "assert(is_main_thread(), \"Run on the Unity main thread\")\nlocal texture = assets.texture(\"icon.svg\")\nassert(is_valid(texture), \"No texture\")\nprint(\"Icon\",texture.width,texture.height)\nlocal function set_icon(raw_image)\n    assert(raw_image and is_valid(raw_image), \"Provide a live UnityEngine.UI.RawImage\")\n    raw_image.texture = texture\nend\nreturn set_icon",
+          "src": "examples/svg_texture.lua"
+        }
+      ]
     }
   ],
   "examples": [

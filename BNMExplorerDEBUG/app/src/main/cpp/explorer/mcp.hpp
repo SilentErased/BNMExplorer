@@ -695,7 +695,7 @@ static const std::vector<mcp_tool>& mcp_tools() {
         });
 
     mcp_add(tools, "workspace_write",
-        "Create or overwrite a workspace file (1 MB limit).",
+        "Create or overwrite a workspace file.",
         {{"path", "string", "File path, letters/numbers/. _ - and folders", true}, {"content", "string", "File content", true}}, false, false, false,
         [](const mcp_json& a) {
             mcp_result bad;

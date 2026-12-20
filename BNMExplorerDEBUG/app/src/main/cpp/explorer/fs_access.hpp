@@ -203,6 +203,11 @@ static void register_fs_routes(httplib::Server& svr) {
             res.set_content(error, "text/plain");
             return;
         }
+        if (total != static_cast<long long>(data.size())) {
+            res.status = 413;
+            res.set_content("file exceeds download size limit", "text/plain");
+            return;
+        }
         res.set_content(data, "application/octet-stream");
     });
 }

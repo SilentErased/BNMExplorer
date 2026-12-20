@@ -152,15 +152,15 @@ The workspace holds files of any type: .lua scripts, .png textures, .json data, 
 
 - `fs.list` returns an array of `{path, name, dir, lua, size`}.
 
-- `fs.read` returns raw bytes up to 1 MiB or nil and an error. Paths reject embedded zero bytes.
+- `fs.read` returns raw bytes up to 64 MiB or nil and an error. Paths reject embedded zero bytes.
 
 - `fs.rename` moves a file or directory to an unused workspace path. It returns true or nil and an error.
 
-- `fs.write` writes bytes, creates parent folders and refuses files over 1 MB.
+- `fs.write` writes bytes and creates parent folders. Workspace supports multi-file upload, drag and drop and moving files by entering their destination path. The browser uploads in 512 KiB chunks. Use Download for large files. In-memory ZIP operations allow 4096 files and 64 MiB total.
 
 - `fs.size` raises an error when the file is missing. fs.absolute resolves an existing workspace entry without following symlinks. Invalid paths fail. Keep the workspace separate from game files.
 
-**On failure** Use a workspace-relative path with no link or parent segments. Check the 1 MiB write limit.
+**On failure** Use a workspace-relative path with no link or parent segments. Use Download if a file is too large to open in memory.
 
 ### Example
 

@@ -22,6 +22,9 @@
 #include "lua_stdlib.hpp"
 #include "lua_audio.hpp"
 #include "lua_signal.hpp"
+#include "signal_follow.hpp"
+#include "scene_tools.hpp"
+#include "lua_web.hpp"
 
 #include "autodetect/variant_namespace.hpp"
 #ifndef BNM_APP_NAMESPACE_OPEN
@@ -295,6 +298,7 @@ static void luabnm_openlibs(lua_State* L) {
     open_probe(L);
     register_lua_audio(L);
     register_lua_signal(L);
+    register_lua_web(L);
 
     lua_newtable(L);
     lua_pushcfunction(L, l_scene_get_objects);
@@ -314,6 +318,9 @@ static void luabnm_openlibs(lua_State* L) {
     lua_setglobal(L, "scene");
 
     register_xr(L);
+    if (luaL_loadbuffer(L, signal_follow_lua, sizeof(signal_follow_lua)-1, "signal_follow") || lua_pcall(L,0,0,0)) lua_error(L);
+    if (luaL_loadbuffer(L, scene_tools_lua, sizeof(scene_tools_lua)-1, "scene_tools") || lua_pcall(L,0,1,0)) lua_error(L);
+    lua_setfield(L,LUA_REGISTRYINDEX,"bnm.scene.cleanup");
 }
 
 static int rt_open_libraries(lua_State* L) {
@@ -364,6 +371,35 @@ struct rt_exec_job {
     std::string out;
 };
 
+static void scene_cleanup(lua_State* L) {
+    if (!L || !mt_on_main_thread()) return;
+    auto previous = g_rt.deadline;
+    g_rt.deadline = rt_now() + 0.25;
+    lua_getfield(L,LUA_REGISTRYINDEX,"bnm.scene.cleanup");
+    if (rt_pcall(L,0,0,0)) {
+        const char* message=lua_tostring(L,-1);
+        rt_append_output(message?message:"Scene cleanup failed");
+        lua_pop(L,1);
+    }
+    g_rt.deadline=previous;
+}
+
+static void scene_cleanup_main() {
+    uint64_t generation;
+    {
+        std::lock_guard lock(g_rt.mtx);
+        if (!g_rt.state) return;
+        generation=g_rt.state_generation.load();
+    }
+    std::string status;
+    if (!mt_call_string([generation](){
+        std::unique_lock lock(g_rt.mtx,std::try_to_lock);
+        if (!lock.owns_lock() || generation!=g_rt.state_generation.load()) return std::string("busy");
+        scene_cleanup(g_rt.state);
+        return std::string("ok");
+    },status,1500) || status!="ok") rt_append_output("Scene cleanup skipped: Unity main thread unavailable or Lua busy");
+}
+
 static std::string execute_lua_chunk_impl(const std::string& code, const std::string& chunk_name, bool restart) {
     std::unique_lock<std::recursive_mutex> runtime_lock(g_rt.mtx);
     lua_State* L = nullptr;
@@ -391,6 +427,8 @@ static std::string execute_lua_chunk_impl(const std::string& code, const std::st
         } else {
             if (restart) {
                 stage = "restart_runtime";
+                scene_cleanup(L);
+                web_shutdown();
                 signal_clear_input_callbacks(L);
                 for (auto& t : g_rt.tasks) t.dead = true;
                 lua_hooks_deactivate_all();
@@ -502,9 +540,14 @@ static std::string execute_lua_workspace(const std::string& rel_path, bool prefe
 static void stop_lua_bnm() {
     ++g_rt.stop_generation;
     g_rt.stop_requested.store(true);
+    {
+        std::lock_guard lock(g_rt.mtx);
+        g_rt.stop_requested.store(false);
+    }
+    scene_cleanup_main();
     std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
-    g_rt.stop_requested.store(false);
     if (g_rt.state) {
+        web_shutdown();
         signal_clear_input_callbacks(g_rt.state);
         for (auto& t : g_rt.tasks)
             if (t.ref != LUA_NOREF && t.ref != LUA_REFNIL) luaL_unref(g_rt.state, LUA_REGISTRYINDEX, t.ref);
@@ -526,6 +569,7 @@ static void stop_lua_bnm() {
 
 static bool reset_lua_bnm(std::string& error) noexcept {
     try {
+        scene_cleanup_main();
         std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
         il2cpp_thread_scope thread_scope;
         if (!BNM::CurrentIl2CppThread()) {
@@ -543,6 +587,7 @@ static bool reset_lua_bnm(std::string& error) noexcept {
         g_rt.exec_depth = 0;
         g_rt.exec_output.clear();
         if (g_rt.state) {
+            web_shutdown();
             signal_clear_input_callbacks(g_rt.state);
             lua_State* old = g_rt.state;
             g_rt.state = nullptr;

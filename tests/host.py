@@ -175,7 +175,7 @@ int main(int argc, char** argv) {
         assert(fs.rename("original","folder/moved"))
         assert(fs.read("folder/moved")=="a\000b")
         local data,err=fs.read("large")
-        assert(not data and err:find("1 MiB"))
+        assert(data and #data > 1048576 and not err)
     )lua"));
     auto script=std::filesystem::path(argv[1]).filename();
     if(script=="test_probe.lua") fixture(l);
@@ -213,6 +213,23 @@ int main(int argc, char** argv) {
     assert(!ws_write_file("sub/dir/keep","") && !ws_read_file("sub/dir/keep",buffer));
     assert(!ws_delete("sub/dir/keep") && ws_delete("sub"));
     assert(std::filesystem::file_size("outside/keep")==4);
+    std::ofstream("workspace/.probe") << "keep";
+    assert(ws_dir_writable("workspace"));
+    assert(std::filesystem::file_size("workspace/.probe")==4);
+    std::filesystem::remove("workspace/.probe");
+    std::filesystem::create_symlink("../outside/keep","workspace/.probe");
+    assert(ws_dir_writable("workspace"));
+    assert(std::filesystem::is_symlink("workspace/.probe"));
+    assert(std::filesystem::file_size("outside/keep")==4);
+    std::filesystem::remove("workspace/.probe");
+    assert(ws_inflate_raw("\x03\x00",2,buffer,0) && buffer.empty());
+    assert(!ws_inflate_raw("\x03",1,buffer,0));
+    assert(ws_write_file("keep.lua","keep"));
+    std::string error;
+    assert(!ws_replace_with({{"foo","x"},{"foo-sibling","y"},{"foo/bar","z"}},error));
+    assert(ws_read_file("keep.lua",buffer) && buffer=="keep");
+    assert(ws_replace_with({{"folder/a.lua","x"},{"folder/b.lua",""}},error));
+    assert(ws_read_file("folder/b.lua",buffer) && buffer.empty());
 }
 '''
 with tempfile.TemporaryDirectory() as temp:

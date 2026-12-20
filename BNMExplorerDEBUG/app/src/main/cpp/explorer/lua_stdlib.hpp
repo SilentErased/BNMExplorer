@@ -687,7 +687,7 @@ static int l_fs_read(lua_State* L) {
         struct stat st{};
         if (parent.fd >= 0 && !fstatat(parent.fd,parent.leaf.c_str(),&st,AT_SYMLINK_NOFOLLOW)) {
             if (!S_ISREG(st.st_mode)) lua_pushstring(L,"fs.read: expected a regular workspace file");
-            else if (st.st_size > (long)ws_max_file_size) lua_pushstring(L,"fs.read: file exceeds 1 MiB");
+            else if (st.st_size > (long)ws_max_file_size) lua_pushstring(L,"fs.read: whole file exceeds 64 MiB, use a streaming reader");
             else lua_pushstring(L,"fs.read: cannot read workspace file");
         } else lua_pushfstring(L, "file not found: %s", clean.c_str());
         return 2;
@@ -702,7 +702,7 @@ static int l_fs_write(lua_State* L) {
     const char* data = luaL_checklstring(L, 2, &size);
     std::string clean = ws_sanitize_path(path, false);
     if (clean.empty()) return luaL_error(L, "fs.write: invalid path");
-    if (size > ws_max_file_size) return luaL_error(L, "fs.write: file exceeds 1 MB limit");
+
     if (!ws_write_file(clean, std::string(data, size))) return luaL_error(L, "fs.write: failed to write");
     lua_pushboolean(L, 1);
     return 1;
@@ -1278,7 +1278,7 @@ struct l_array_view {
     value_kind elem_kind = value_kind::object;
 };
 
-static bool l_array_view_init(Il2CppObject* obj, l_array_view& view, bool validate_payload = true) {
+static bool l_array_view_init(Il2CppObject* obj, l_array_view& view, bool validate_payload = true, size_t max_length = 1000000U) {
     uintptr_t addr = (uintptr_t)obj;
     if (!obj || !address_plausible(addr) || !is_readable_bytes(obj, sizeof(Il2CppObject))) return false;
     Il2CppClass* klass = nullptr;
@@ -1293,7 +1293,7 @@ static bool l_array_view_init(Il2CppObject* obj, l_array_view& view, bool valida
         !safe_copy_bytes(&klass->element_size, &elem_size, sizeof(elem_size)) ||
         !safe_copy_bytes(&klass->rank, &rank, sizeof(rank)) ||
         !safe_copy_bytes((const void*)(addr + offsetof(Il2CppArray, max_length)), &length, sizeof(length)) ||
-        !elem_class || !class_metadata_readable(elem_class) || rank != 1 || length > 1000000U) return false;
+        !elem_class || !class_metadata_readable(elem_class) || rank != 1 || length > max_length) return false;
     if (!elem_size || elem_size > max_value_slot_bytes) return false;
     if ((size_t)length > SIZE_MAX / elem_size) return false;
     uintptr_t base_address = addr + offsetof(Il2CppArraySize, vector);
@@ -1671,34 +1671,36 @@ static int l_make_byte_array(lua_State* L) {
     if (!m.il2cpp_array_new) return luaL_error(L, "il2cpp_array_new unavailable");
     Il2CppClass* byte_class = find_class_cached("System.Byte", "");
     if (!byte_class) return luaL_error(L, "System.Byte not found");
-    std::string data;
+    std::string storage;
+    const char* data = nullptr;
+    size_t size = 0;
     if (lua_isstring(L, 1)) {
-        size_t size = 0;
-        const char* raw = lua_tolstring(L, 1, &size);
-        if (size > 1000000U) return luaL_error(L, "make_byte_array: array exceeds the one-million-element safety limit");
-        data.assign(raw, size);
+        data = lua_tolstring(L, 1, &size);
+        if (size > 16U*1024U*1024U) return luaL_error(L, "make_byte_array: binary string exceeds 16 MiB");
     } else if (lua_istable(L, 1)) {
         size_t requested = lua_objlen(L, 1);
         if (requested > 1000000U) return luaL_error(L, "make_byte_array: array exceeds the one-million-element safety limit");
         int n = (int)requested;
-        data.resize(requested);
+        storage.resize(requested);
+        data = storage.data();
+        size = requested;
         for (int i = 0; i < n; i++) {
             lua_rawgeti(L, 1, i + 1);
             double byte = lua_tonumber(L,-1);
             if (lua_type(L,-1)!=LUA_TNUMBER || !(byte>=0 && byte<=255 && std::floor(byte)==byte))
                 return luaL_error(L,"make_byte_array: expected byte at index %d",i+1);
-            data[(size_t)i] = (char)(uint8_t)byte;
+            storage[(size_t)i] = (char)(uint8_t)byte;
             lua_pop(L, 1);
         }
     } else {
         return luaL_error(L, "make_byte_array: string or table expected");
     }
-    auto* arr = (Il2CppObject*)m.il2cpp_array_new(byte_class, (il2cpp_array_size_t)data.size());
+    auto* arr = (Il2CppObject*)m.il2cpp_array_new(byte_class, (il2cpp_array_size_t)size);
     if (!arr) return luaL_error(L, "array allocation failed");
     l_array_view view;
-    if (!l_array_view_init(arr, view) || view.elem_class != byte_class || view.elem_size != 1 || view.length < (int32_t)data.size())
+    if (!l_array_view_init(arr, view, true, 16U*1024U*1024U) || view.elem_class != byte_class || view.elem_size != 1 || view.length < (int32_t)size)
         return luaL_error(L, "make_byte_array: allocated array metadata is invalid");
-    if (!data.empty()) memcpy(view.base, data.data(), data.size());
+    if (size) memcpy(view.base, data, size);
     push_object(L, arr);
     return 1;
 }

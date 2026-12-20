@@ -1098,7 +1098,12 @@ namespace BNM_APP_NAMESPACE {
             if (!ref_is_valid(reference) || !reference->inst) return luaL_error(L, "signal.select_camera received an invalid Unity object");
             if (!signal_is_camera_reference(reference)) return luaL_error(L, "signal.select_camera expects a UnityEngine.Camera or Camera subclass object");
             auto* camera = reinterpret_cast<BNM::UnityEngine::Camera*>(reference->inst);
-            if (!signal_make_camera_entry(camera, selected)) return luaL_error(L, "the supplied Unity Camera is no longer valid");
+            if (!unity_object_alive((Il2CppObject*)camera)) return luaL_error(L,"Camera was destroyed");
+            if (lua_gettop(L)>=2 && lua_isnumber(L,2)) {
+                selected.camera=camera;
+                selected.id=luaL_checkint(L,2);
+                if (!selected.id) return luaL_error(L,"Camera has no instance ID");
+            } else if (!signal_make_camera_entry(camera, selected)) return luaL_error(L,"Invalid camera");
         } else if (lua_isnumber(L, 1)) {
             int id = (int)lua_tonumber(L, 1);
             auto cameras = signal_get_cameras(true, false);
@@ -1113,11 +1118,14 @@ namespace BNM_APP_NAMESPACE {
             return luaL_error(L, "signal.select_camera expects a camera instance id or UnityEngine.Camera object");
         }
         if (g_signal_capture_object) signal_camera_stop_native();
+        auto handle=new_handle((Il2CppObject*)selected.camera);
+        if (!handle) return luaL_error(L,"Unable to retain camera");
         if (g_signal_selected_camera_handle) free_handle(g_signal_selected_camera_handle);
         g_signal_selected_camera = selected.camera;
-        g_signal_selected_camera_handle = new_handle((Il2CppObject*)selected.camera);
+        g_signal_selected_camera_handle = handle;
         g_signal_selected_camera_id = selected.id;
-        signal_push_camera(L, selected);
+        if (lua_istable(L,3)) lua_pushvalue(L,3);
+        else signal_push_camera(L, selected);
         return 1;
     }
 
@@ -1218,6 +1226,7 @@ namespace BNM_APP_NAMESPACE {
                 signal_capture::stop();
                 return luaL_error(L, "could not retain the RenderTexture for asynchronous Signal readback");
             }
+            if (g_signal_manual_readback_texture_handle) free_handle(g_signal_manual_readback_texture_handle);
             g_signal_manual_readback_texture = render_texture;
             g_signal_manual_readback_texture_handle = texture_handle;
             g_signal_manual_async_readback = true;
@@ -1253,196 +1262,51 @@ namespace BNM_APP_NAMESPACE {
 
     static int l_signal_push_rgba(lua_State* L) {
         size_t size = 0;
-        const char* bytes = luaL_checklstring(L, 1, &size);
+        const uint8_t* bytes = nullptr;
+        if (auto* ref=(lua_ref*)test_udata(L,1,mt_ref)) {
+            if (!signal_require_main_thread(L,"signal.push_rgba")) return 0;
+            l_array_view view;
+            if (!ref->inst || !ref_is_valid(ref) || !l_array_view_init((Il2CppObject*)ref->inst,view,true,1920U*1080U) ||
+                view.elem_size!=4 || view.elem_class!=find_class_cached("UnityEngine.Color32",""))
+                return luaL_error(L,"signal.push_rgba expects a live UnityEngine.Color32[] or binary string");
+            bytes=view.base;
+            size=(size_t)view.length*4;
+        } else bytes=reinterpret_cast<const uint8_t*>(luaL_checklstring(L,1,&size));
         int width = (int)luaL_checkinteger(L, 2);
         int height = (int)luaL_checkinteger(L, 3);
         if (width < 2 || height < 2 || width > 1920 || height > 1080 || (width & 1) || (height & 1))
             return luaL_error(L, "signal.push_rgba expects even dimensions between 2x2 and 1920x1080");
         const size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
         if (size != expected)
-            return luaL_error(L, "signal.push_rgba expected %zu RGBA bytes, received %zu", expected, size);
-        const bool submitted = signal_capture::submit_rgba(reinterpret_cast<const uint8_t*>(bytes), size, width, height, true);
+            return luaL_error(L, "signal.push_rgba expected %d RGBA bytes, received %d", (int)expected, (int)std::min<size_t>(size,INT_MAX));
+        const bool submitted = signal_capture::submit_rgba(bytes, size, width, height, true);
         lua_pushboolean(L, submitted);
         return 1;
     }
 
-    static int l_signal_start_camera(lua_State* L) {
+    static int l_signal_source(lua_State* L) {
         if (!signal_require_main_thread(L, "signal.start_camera")) return 0;
-        if (!g_signal_selected_camera || !g_signal_selected_camera->IsValid()) return luaL_error(L, "no camera selected; call signal.select_camera(camera_object) or signal.select_camera(camera.id) first");
-        int requested_width = lua_gettop(L) >= 1 && lua_isnumber(L, 1) ? (int)lua_tonumber(L, 1) : 960;
-        int requested_height = lua_gettop(L) >= 2 && lua_isnumber(L, 2) ? (int)lua_tonumber(L, 2) : 540;
-        int fps = lua_gettop(L) >= 3 && lua_isnumber(L, 3) ? (int)lua_tonumber(L, 3) : 30;
-        int bitrate = lua_gettop(L) >= 4 && lua_isnumber(L, 4) ? (int)lua_tonumber(L, 4) : 4000000;
-        requested_width = std::max(320, std::min(1920, requested_width)) & ~1;
-        requested_height = std::max(180, std::min(1080, requested_height)) & ~1;
-        fps = std::max(5, std::min(60, fps));
-        bitrate = std::max(1000000, std::min(30000000, bitrate));
-        auto* source_camera = g_signal_selected_camera;
-        auto* source_object = source_camera->GetGameObject();
-        if (!source_object || !source_object->IsValid()) return luaL_error(L, "the selected camera GameObject is no longer valid");
-        auto* source_transform = source_camera->GetTransform();
-        if (!source_transform || !source_transform->IsValid()) return luaL_error(L, "the selected camera has no valid Transform");
-        if (g_signal_capture_object) signal_camera_stop_native();
-        if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return luaL_error(L, "the previous Unity GPU readback is still completing; retry after one frame");
+        auto& m = BNM::Internal::il2cppMethods;
+        auto* camera = g_signal_selected_camera_handle && m.il2cpp_gchandle_get_target
+            ? m.il2cpp_gchandle_get_target(g_signal_selected_camera_handle) : nullptr;
+        if (!camera || !unity_object_alive(camera)) return luaL_error(L, "Select a live camera first");
+        push_object(L, camera);
+        return 1;
+    }
 
-        const int graphics_api = BNM::UnityEngine::SystemInfo::GetGraphicsDeviceType();
-        const bool use_async = graphics_api != 11 && signal_supports_async_gpu_readback();
-        const bool sync_readback = graphics_api != 11 && !use_async;
-        if (sync_readback) {
-            auto texture_class = BNM::Class("UnityEngine", "Texture2D");
-            if (!texture_class.IsValid() || (!texture_class.GetMethod(".ctor", 4).IsValid() && !texture_class.GetMethod(".ctor", 2).IsValid()))
-                return luaL_error(L, "Unity Texture2D constructors are unavailable; sync ReadPixels capture cannot start");
-        }
+    static int l_signal_retire(lua_State* L) {
+        if (!signal_require_main_thread(L,"signal.retire_texture")) return 0;
+        auto* ref=(lua_ref*)test_udata(L,1,mt_ref);
+        bool deferred=ref && ref->inst && ref->inst==(uintptr_t)g_signal_manual_readback_texture &&
+            g_signal_async_cleanup_pending && g_signal_async_readback_pending.load(std::memory_order_acquire) &&
+            !g_signal_capture_texture;
+        if (deferred) g_signal_capture_texture=g_signal_manual_readback_texture;
+        lua_pushboolean(L,deferred);
+        return 1;
+    }
 
-        std::vector<std::pair<int, int>> resolutions;
-        const float scales[] = {1.0f, 0.75f, 0.5f, 0.3333333f, 0.1666667f};
-        for (float scale : scales) {
-            int candidate_width = std::max(320, (int)(requested_width * scale) & ~1);
-            int candidate_height = std::max(180, (int)(requested_height * scale) & ~1);
-            std::pair<int, int> candidate{candidate_width, candidate_height};
-            if (std::find(resolutions.begin(), resolutions.end(), candidate) == resolutions.end()) resolutions.push_back(candidate);
-        }
-        resolutions.emplace_back(320, 180);
-
-        auto* capture_object = BNM::UnityEngine::GameObject::Create("BNMExplorer Signal Camera");
-        if (!capture_object || !capture_object->IsValid()) return luaL_error(L, "could not create the Signal capture GameObject");
-        capture_object->SetActive(false);
-        capture_object->SetHideFlags(BNM::UnityEngine::HideFlags::HideAndDontSave);
-        auto* capture_component = capture_object->AddComponent("Camera", "UnityEngine");
-        auto* capture_camera = static_cast<BNM::UnityEngine::Camera*>(capture_component);
-        if (!capture_camera || !capture_camera->IsValid()) {
-            BNM::UnityEngine::Object::Destroy(capture_object);
-            return luaL_error(L, "could not add UnityEngine.Camera to the Signal capture GameObject");
-        }
-        auto* capture_transform = capture_object->GetTransform();
-        if (!capture_transform || !capture_transform->IsValid()) {
-            BNM::UnityEngine::Object::Destroy(capture_object);
-            return luaL_error(L, "could not create a valid Transform for the Signal capture camera");
-        }
-        capture_transform->SetParent(source_transform, false);
-        capture_transform->SetLocalPosition(BNM::Structures::Unity::Vector3(0.0f, 0.0f, 0.0f));
-        capture_transform->SetLocalRotation(BNM::Structures::Unity::Quaternion());
-        signal_copy_camera_settings(capture_camera, source_camera);
-
-        BNM::UnityEngine::RenderTexture* capture_texture = nullptr;
-        BNM::UnityEngine::Texture2D* readback_texture = nullptr;
-        int width = requested_width;
-        int height = requested_height;
-        std::string allocation_error;
-        for (const auto& candidate : resolutions) {
-            width = candidate.first;
-            height = candidate.second;
-            BNM::UnityEngine::RenderTexture* candidate_render_texture = nullptr;
-            BNM::UnityEngine::Texture2D* candidate_readback_texture = nullptr;
-            try {
-                candidate_render_texture = BNM::UnityEngine::RenderTexture::Create(width, height, 24);
-                if (!candidate_render_texture || !candidate_render_texture->IsValid() || !candidate_render_texture->Create()) {
-                    allocation_error = "RenderTexture allocation failed";
-                    if (candidate_render_texture && candidate_render_texture->IsValid()) {
-                        try { candidate_render_texture->Release(); } catch (...) {}
-                        BNM::UnityEngine::Object::Destroy(candidate_render_texture);
-                    }
-                    continue;
-                }
-                candidate_render_texture->SetHideFlags(BNM::UnityEngine::HideFlags::HideAndDontSave);
-                if (sync_readback) {
-                    candidate_readback_texture = BNM::UnityEngine::Texture2D::Create(width, height, 4, false);
-                    if (!candidate_readback_texture || !candidate_readback_texture->IsValid()) {
-                        allocation_error = "ReadPixels Texture2D allocation failed";
-                        if (candidate_readback_texture && candidate_readback_texture->IsValid()) BNM::UnityEngine::Object::Destroy(candidate_readback_texture);
-                        candidate_render_texture->Release();
-                        BNM::UnityEngine::Object::Destroy(candidate_render_texture);
-                        continue;
-                    }
-                    candidate_readback_texture->SetHideFlags(BNM::UnityEngine::HideFlags::HideAndDontSave);
-                }
-                capture_texture = candidate_render_texture;
-                readback_texture = candidate_readback_texture;
-                break;
-            } catch (const std::exception& error) {
-                allocation_error = error.what() ? error.what() : "Unity texture allocation threw an exception";
-            } catch (...) {
-                allocation_error = "Unity texture allocation failed";
-            }
-            if (candidate_readback_texture && candidate_readback_texture->IsValid()) BNM::UnityEngine::Object::Destroy(candidate_readback_texture);
-            if (candidate_render_texture && candidate_render_texture->IsValid()) {
-                candidate_render_texture->Release();
-                BNM::UnityEngine::Object::Destroy(candidate_render_texture);
-            }
-        }
-        if (!capture_texture || !capture_texture->IsValid()) {
-            BNM::UnityEngine::Object::Destroy(capture_object);
-            if (sync_readback)
-                return luaL_error(L, "could not allocate Signal RenderTexture/ReadPixels Texture2D down to 320x180: %s", allocation_error.c_str());
-            return luaL_error(L, "could not allocate Signal RenderTexture down to 320x180: %s", allocation_error.c_str());
-        }
-        if (width != requested_width || height != requested_height)
-            __android_log_print(ANDROID_LOG_WARN, "BNMExplorer", "Signal capture resolution reduced from %dx%d to %dx%d after allocation failure", requested_width, requested_height, width, height);
-
-        capture_camera->SetTargetTexture(capture_texture);
-        capture_camera->SetEnabled(false);
-        capture_object->SetActive(true);
-        g_signal_capture_object = capture_object;
-        g_signal_capture_camera = capture_camera;
-        g_signal_capture_texture = capture_texture;
-        g_signal_capture_object_handle = new_handle((Il2CppObject*)capture_object);
-        g_signal_capture_camera_handle = new_handle((Il2CppObject*)capture_camera);
-        g_signal_capture_texture_handle = new_handle((Il2CppObject*)capture_texture);
-        g_signal_readback_texture = readback_texture;
-        g_signal_readback_texture_handle = readback_texture ? new_handle((Il2CppObject*)readback_texture) : 0;
-        g_signal_sync_readback = sync_readback;
-        g_signal_capture_width = width;
-        g_signal_capture_height = height;
-        g_signal_capture_fps = fps;
-        g_signal_view_yaw = 0.0f;
-        g_signal_view_pitch = 0.0f;
-        g_signal_view_world_enabled = false;
-        g_signal_view_world_detached = false;
-        g_signal_view_world_x = 0.0f;
-        g_signal_view_world_y = 0.0f;
-        g_signal_view_world_z = 0.0f;
-        signal_apply_view_rotation();
-        g_signal_last_async_capture = {};
-        g_signal_capture_graphics_api = graphics_api;
-        std::string error;
-        if (graphics_api == 11) {
-            capture_camera->SetEnabled(true);
-            void* native_texture = capture_texture->GetNativeTexturePtr();
-            uintptr_t native_handle = reinterpret_cast<uintptr_t>(native_texture);
-            if (native_handle == 0 || native_handle > 0xFFFFFFFFu) {
-                signal_camera_stop_native();
-                return luaL_error(L, "Unity did not return a valid GLES texture name for the Signal RenderTexture");
-            }
-            if (!signal_capture::start_texture(static_cast<uint32_t>(native_handle), width, height, width, height, fps, bitrate, error)) {
-                signal_camera_stop_native();
-                return luaL_error(L, "Signal GLES encoder start failed: %s", error.c_str());
-            }
-            if (!signal_register_before_render()) {
-                signal_camera_stop_native();
-                return luaL_error(L, "Could not register Unity Application.onBeforeRender for the GLES camera sync loop");
-            }
-        } else {
-            if (!signal_capture::start_buffer(width, height, fps, bitrate, error)) {
-                signal_camera_stop_native();
-                return luaL_error(L, "Signal buffer encoder start failed: %s", error.c_str());
-            }
-            static auto get_current_pipeline = BNM::Class("UnityEngine.Rendering", "GraphicsSettings").GetMethod("get_currentRenderPipeline", 0).cast<void*>();
-            if (!get_current_pipeline.IsValid()) {
-                signal_camera_stop_native();
-                return luaL_error(L, "Unity GraphicsSettings.currentRenderPipeline is unavailable; cannot select the camera render path");
-            }
-            g_signal_srp_capture_mode = get_current_pipeline() != nullptr;
-            if (!signal_register_before_render()) {
-                signal_camera_stop_native();
-                return luaL_error(L, "Could not register Unity Application.onBeforeRender for the AsyncGPUReadback capture loop");
-            }
-            if (g_signal_srp_capture_mode && !signal_register_srp_end_camera_rendering()) {
-                signal_camera_stop_native();
-                return luaL_error(L, "Could not register RenderPipelineManager.endCameraRendering for the active Scriptable Render Pipeline");
-            }
-            if (g_signal_srp_capture_mode) capture_camera->SetEnabled(true);
-        }
-        lua_pushboolean(L, 1);
+    static int l_signal_pending(lua_State* L) {
+        lua_pushboolean(L, g_signal_async_readback_pending.load(std::memory_order_acquire));
         return 1;
     }
 
@@ -1594,8 +1458,17 @@ namespace BNM_APP_NAMESPACE {
         lua_setfield(L, -2, "selected_camera");
         lua_pushcfunction(L, l_signal_set_codec);
         lua_setfield(L, -2, "set_codec");
-        lua_pushcfunction(L, l_signal_start_camera);
-        lua_setfield(L, -2, "start_camera");
+        lua_pushcfunction(L, l_signal_source);
+        lua_setfield(L, -2, "_source");
+        lua_pushcfunction(L, l_signal_retire);
+        lua_setfield(L, -2, "retire_texture");
+        lua_pushcfunction(L, +[](lua_State* state)->int {
+            lua_pushboolean(state,signal_capture::enabled() && signal_capture::encoder_state()!=3);
+            return 1;
+        });
+        lua_setfield(L,-2,"encoder_running");
+        lua_pushcfunction(L, l_signal_pending);
+        lua_setfield(L, -2, "readback_pending");
         lua_pushcfunction(L, l_signal_stop_camera);
         lua_setfield(L, -2, "stop_camera");
         lua_pushcfunction(L, l_signal_camera_status);

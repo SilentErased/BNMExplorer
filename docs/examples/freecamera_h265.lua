@@ -1,11 +1,3 @@
--- █▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
--- █▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
--- ▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
---                            ▀
---
---                 ./freecamera_h265.lua
---  HEVC flight. Needs Camera, tick and HEVC. Unverified
-
 local config = {
     width = 640,
     height = 360,
@@ -20,9 +12,17 @@ local config = {
     look_sensitivity = 0.12
 }
 
-if signal_stream_stop then pcall(signal_stream_stop) end
-pcall(signal.stop_camera)
-cancel_all()
+local options = ...
+if type(options) ~= "table" then options = {} end
+local following = options.source ~= nil
+local stop_encoder = options.stop or signal.stop_camera
+if not following then
+    if signal_stream_stop then pcall(signal_stream_stop) end
+    pcall(stop_encoder)
+else
+    config.width, config.height = options.width, options.height
+    config.fps, config.bitrate = options.fps, options.bitrate
+end
 
 local camera_class = find_class("UnityEngine.Camera")
 local render_texture_class = find_class("UnityEngine.RenderTexture")
@@ -150,32 +150,6 @@ local function make_rect(camera, width, height)
     return rect
 end
 
-local function array_address(object)
-    local ok, address = pcall(function() return object.addr end)
-    if ok and type(address) == "number" then return address end
-    local hex = tostring(object):match("@ 0x(%x+)")
-    if hex then return tonumber(hex, 16) end
-    return nil
-end
-
-local function read_raw_pixels(texture, width, height)
-    local pixels = texture:GetPixels32()
-    if not pixels then return nil end
-    local address = array_address(pixels)
-    if not address then return nil end
-    local total = width * height * 4
-    local parts = {}
-    local offset = 0
-    while offset < total do
-        local chunk = math.min(65536, total - offset)
-        local piece = memory.read_bytes(address + 0x20 + offset, chunk)
-        if not piece then return nil end
-        parts[#parts + 1] = piece
-        offset = offset + chunk
-    end
-    return table.concat(parts)
-end
-
 local function sync_camera()
     local source = state.source
     local target = state.capture_camera
@@ -219,6 +193,9 @@ local function update_fly()
     else
         state.reset_latch = false
     end
+    if state.prev_pitch == state.pitch and state.prev_yaw == state.yaw and not state.reset_latch
+        and not held("forward") and not held("back") and not held("left") and not held("right")
+        and not held("up") and not held("down") then return end
     local yaw_rad = math.rad(state.yaw)
     local pitch_rad = math.rad(state.pitch)
     local sin_yaw = math.sin(yaw_rad)
@@ -244,7 +221,9 @@ local function update_fly()
         state.pos_y = state.pos_y + move_y * scale
         state.pos_z = state.pos_z + move_z * scale
     end
-    local transform = state.capture_camera.transform
+    if length == 0 and state.prev_pitch == state.pitch and state.prev_yaw == state.yaw and not state.reset_latch then return end
+    state.prev_pitch, state.prev_yaw = state.pitch, state.yaw
+    local transform = state.transform
     transform.position = vec3(state.pos_x, state.pos_y, state.pos_z)
     transform.eulerAngles = vec3(state.pitch, state.yaw, 0)
 end
@@ -270,15 +249,15 @@ end
 
 local function destroy_all()
     state.running = false
-    unregister_input()
+    if not following then unregister_input() end
     if state.task_id then cancel(state.task_id) end
     state.task_id = nil
-    pcall(signal.stop_camera)
+    pcall(stop_encoder)
     if state.capture_camera and is_valid(state.capture_camera) then
         pcall(function() state.capture_camera.enabled = false end)
         pcall(function() state.capture_camera.targetTexture = nil end)
     end
-    if state.render_texture and is_valid(state.render_texture) then
+    if state.render_texture and is_valid(state.render_texture) and not (signal.retire_texture and signal.retire_texture(state.render_texture)) then
         pcall(function() state.render_texture:Release() end)
         pcall(function() state.render_texture:destroy() end)
     end
@@ -304,6 +283,10 @@ local function create_capture()
     local capture_camera = capture_object:add_component("UnityEngine.Camera")
     if not is_valid(capture_camera) then error("could not add Camera component") end
     state.capture_camera = capture_camera
+    state.render = capture_camera:get_method("Render", 0)
+    assert(state.render and state.render:is_valid(), "Camera.Render unavailable")
+    state.transform = capture_camera.transform
+    state.source_transform = state.source.transform
     reset_to_source()
     local render_texture = render_texture_class:new(config.width, config.height, 24)
     if not is_valid(render_texture) then error("could not create RenderTexture") end
@@ -316,7 +299,7 @@ local function create_capture()
     capture_camera.enabled = false
     capture_object:SetActive(true)
     capture_camera.enabled = false
-    signal.set_codec("h265")
+    if not following then signal.set_codec("h265") end
     state.capture_backend = signal.start_render_texture_encoder(render_texture, config.width, config.height, config.fps, config.bitrate)
     if state.capture_backend == "buffer" then
         local readback_texture = texture_class:new(config.width, config.height, 4, false)
@@ -337,44 +320,41 @@ local function capture_buffer_frame()
     local restore_ok, restore_error = pcall(function() render_texture_class.active = previous end)
     if not read_ok then error("ReadPixels failed: " .. tostring(read_error)) end
     if not restore_ok then error("could not restore RenderTexture.active: " .. tostring(restore_error)) end
-    local raw = read_raw_pixels(state.readback_texture, config.width, config.height)
+    local raw = state.readback_texture:GetPixels32()
     if not raw then error("could not read RGBA pixels from Texture2D") end
     if not signal.push_rgba(raw, config.width, config.height) then error("native H.265 encoder rejected the RGBA frame") end
     state.submitted_frames = state.submitted_frames + 1
 end
 
-local function diagnose()
-    local info = dev.info()
-    print("dev", "tick_hook", tostring(info.tick_hook), "main_pumping", tostring(info.main_pumping), "on_main_thread", tostring(info.on_main_thread))
-    local status = signal.camera_status()
-    print("encoder", "input", tostring(state.capture_backend), "codec", tostring(status.codec), "input_mode", tostring(status.encoder_input_mode), "ready", tostring(status.encoder_ready), "state", tostring(status.encoder_state), "error", tostring(status.error))
-end
-
 local function capture_frame()
     if not state.running then return end
+    if signal.encoder_running and not signal.encoder_running() then destroy_all() return end
     if not is_valid(state.source) or not is_valid(state.capture_camera) or not is_valid(state.render_texture) then
         print("camera or RenderTexture became invalid, stopping")
         destroy_all()
         return
     end
-    sync_camera()
-    update_fly()
-    state.capture_camera:Render()
+    local now = get_time()
+    if state.capture_backend == "async_buffer" and signal.readback_pending and signal.readback_pending() then return end
+    if now >= (state.next_sync or 0) then
+        sync_camera()
+        state.next_sync = now + 0.5
+    end
+    if following then
+        local src, dst = state.source_transform, state.transform
+        dst.position = options.position or src.position
+        if options.rotation then dst.eulerAngles = options.rotation else dst.rotation = src.rotation end
+    else
+        update_fly()
+    end
+    state.render()
     state.frame_index = state.frame_index + 1
     if state.capture_backend == "buffer" then
         capture_buffer_frame()
     elseif state.capture_backend == "async_buffer" then
         signal.request_render_texture_readback(state.render_texture)
     end
-    local clock = get_time()
-    if state.frame_index <= 3 or clock - state.last_diagnose >= 10 then
-        state.last_diagnose = clock
-        pcall(diagnose)
-    end
-    if clock - state.last_report >= 5 then
-        state.last_report = clock
-        print("frames", state.frame_index, "submitted", state.submitted_frames, "backend", state.capture_backend)
-    end
+
 end
 
 local function tick()
@@ -386,9 +366,8 @@ local function tick()
     end
 end
 
-function signal_stream_stop()
-    destroy_all()
-    print("signal stream stopped")
+if not following then
+    signal_stream_stop = destroy_all
 end
 
 if config.tick_class and config.tick_method and not has_tick_hook() then
@@ -400,7 +379,7 @@ if config.tick_class and config.tick_method and not has_tick_hook() then
 end
 pcall(dev.main_tasks, true)
 
-state.source = pick_camera()
+state.source = options.source or pick_camera()
 assert(state.source and is_valid(state.source), "No Unity Camera found")
 print("source camera", safe_get(state.source, "name"))
 
@@ -410,12 +389,25 @@ if not ok then
     error(err)
 end
 
-register_input()
+if not following then register_input() end
 state.last_move = get_time()
 state.running = true
 local interval = 1 / math.max(1, config.fps)
+local queued = false
+local function run_frame()
+    queued = false
+    tick()
+end
 state.task_id = every(interval, function()
-    local queued, queue_error = pcall(main_thread, tick)
-    if not queued then tick() end
+    if queued or not state.running then return end
+    if is_main_thread() then tick() return end
+    queued = true
+    local ok, err = pcall(main_thread, run_frame)
+    if not ok then
+        queued = false
+        print("Signal dispatch failed", err)
+        cancel(state.task_id)
+    end
 end)
-print("signal H.265 free camera started", config.width, config.height, config.fps, state.capture_backend)
+print("Signal started", config.width, config.height, config.fps, state.capture_backend)
+return destroy_all
