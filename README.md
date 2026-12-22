@@ -1,76 +1,97 @@
-<meta property="og:title" content="BNM Explorer" />
-<meta property="og:description" content="A web-based runtime inspector and debugger for IL2CPP Unity games on Android/VR/Mobile." />
-<meta property="og:image" content="Uc5uSAT.png" />
-<meta name="theme-color" content="#5865F2">
+<p align="center">
+  <img src=".github/assets/banner.webp" width="520" alt="BNMExplorer">
+</p>
+
+<h1 align="center">BNM Explorer</h1>
 
 <div align="center">
-  <img src="Banner.png" />
 
-  # BNM Explorer
-
-  [![Releases](https://img.shields.io/github/v/release/SilentErased/BNMExplorer.svg?label=Release)](https://github.com/SilentErased/BNMExplorer/releases/latest)
-  [![Downloads](https://img.shields.io/github/downloads/SilentErased/BNMExplorer/total?label=Downloads)](https://github.com/SilentErased/BNMExplorer/releases)
-  [![License](https://img.shields.io/github/license/SilentErased/BNMExplorer.svg?label=License)](https://github.com/SilentErased/BNMExplorer/blob/main/LICENSE)
+[![Releases](https://img.shields.io/github/v/release/SilentErased/BNMExplorer.svg?label=Release)](https://github.com/SilentErased/BNMExplorer/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/SilentErased/BNMExplorer/total?label=Downloads)](https://github.com/SilentErased/BNMExplorer/releases)
+[![License](https://img.shields.io/github/license/SilentErased/BNMExplorer.svg?label=License)](https://github.com/SilentErased/BNMExplorer/blob/main/LICENSE)
 
 </div>
 
-<br>
+---
 
-A web-based runtime inspector and debugger for IL2CPP Unity games on Android/VR/Mobile. Runs an embedded HTTP server inside the game process, so you can explore and modify the game live from any browser.
+<p align="center">
+  <a href="https://discord.gg/RrWgzYuEms">Discord</a> ·
+  <a href="https://github.com/SilentErased/BNMExplorer/releases/latest">Latest release</a> ·
+  <a href="https://silenterased.github.io/BNMExplorer/">Documentation</a>
+</p>
 
-<div align="center">
-  <img src="Uc5uSAT.png" alt="demonstration" width="100%">
-</div>
+---
 
-> [!WARNING]
-> This tool is intended for **IL2CPP Unity games on Android**. The target game must be **patched with the native mod** before BNM Explorer can be used.
+BNM Explorer is a browser-based runtime inspector for Unity IL2CPP apps on ARM64 Android, including standalone VR headsets. Inspect a live scene, browse managed classes and run Lua from a browser.
 
-## Features
+<p align="center">
+  <a href=".github/assets/uc5usat.webp"><img src=".github/assets/uc5usat.webp" width="820" alt="BNM Explorer with the Scene hierarchy, Inspector, Lua console and Object Search open"></a>
+</p>
 
-* **Web-Based UI**: Accessible from any web browser on your PC or phone. No heavy desktop client required.
-* **Assembly Explorer**: Browse loaded assemblies, namespaces, classes, methods, and fields in a `dnSpy`-like interface.
-* **Scene Hierarchy**: Real-time view of the Unity scene. Create, delete, and manage GameObjects dynamically.
-* **Inspector**:
-  * Edit `Transform` (Position, Rotation, Scale).
-  * View and modify public/private fields and properties.
-  * Supports `int`, `float`, `bool`, `string`, `Vector3`, `Color`, and more.
-* **Method Invoker**: Call static or instance methods directly from the browser with custom arguments.
-* **Instance Tracking**: Find live instances of any class in memory.
-* **Component System**: Add or remove components at runtime.
-* **Runtime Code Execution**: Run Lua code.
+## Demos
 
-## Requirements
+<table>
+  <tr>
+    <th>Zenith UI</th>
+    <th>Signal preview</th>
+  </tr>
+  <tr>
+    <td><img src=".github/assets/demos/zenith_menu.gif" width="410" alt="The Zenith menu switching between visual themes"></td>
+    <td><img src=".github/assets/demos/interface.gif" width="410" alt="A live camera preview with a compact controls panel"></td>
+  </tr>
+  <tr>
+    <th>LIV camera</th>
+    <th>Explorer in VR</th>
+  </tr>
+  <tr>
+    <td><img src=".github/assets/demos/liv_camera.gif" width="410" alt="A camera preview panel in a VR scene"></td>
+    <td><img src=".github/assets/demos/workspace.gif" width="410" alt="The Explorer browser interface in a VR headset"></td>
+  </tr>
+</table>
 
-* Patch the target game and insert the native mod.
-* Host machine and target device on the **same Wi-Fi network**.
+## What you can inspect
 
-## Getting Started
+- **Scene and Inspector:** Browse the hierarchy, find objects and inspect components, transforms, fields and properties.
+- **Assemblies and instances:** Search assemblies for classes and methods, then find live instances.
+- **LuaBNM:** Write and run Lua scripts in the workspace.
+- **Signal:** Preview a Unity camera in the browser.
+- **Managed dumps:** Export `dump.cs` with method RVAs and file offsets where available. Field offsets describe the in-memory layout and are specific to the Unity build.
 
-Download the [latest release](https://github.com/SilentErased/BNMExplorer/releases/latest), patch your game, then follow the steps below.
+## Installation
 
-### 1. Identify the device IP
+Use BNM Explorer with a Unity IL2CPP app you own or have permission to debug. The native library runs inside the app. It is not a standalone Android app.
 
-```bash
-adb shell ip addr show wlan0
+<details>
+<summary><b>Load the ARM64 library</b></summary>
+
+Download the [latest release](https://github.com/SilentErased/BNMExplorer/releases/latest) or [build it from source](#build-the-arm64-library). Package `libBNMExplorer.so` in your Android debug build for `arm64-v8a` and load it with the app.
+
+</details>
+
+<details>
+<summary><b>Open Explorer in your browser</b></summary>
+
+On the device or headset, open `http://127.0.0.1:4192`. From a computer with the device connected by USB, run:
+
+```sh
+adb forward tcp:4192 tcp:4192
 ```
 
-Locate the line starting with `inet` (e.g. `inet 192.168.1.101/24`).
+Open the same address on your computer. For the Signal WebSocket over USB, forward port `4193` as well. Keep the debug server off shared and public networks: it can run Lua and change app state.
 
-> [!IMPORTANT]
-> Make sure both your host machine and the target device are connected to the same Wi-Fi network.
+</details>
 
-### 2. Open the interface
+## Build the ARM64 library
 
-Open your web browser and go to:
+Install Python 3, CMake, Ninja and the Android NDK. Set `ANDROID_NDK_HOME` to your NDK directory or set `ANDROID_SDK_ROOT` to an SDK with an installed NDK.
 
+```powershell
+.\build.ps1
 ```
-http://<DEVICE_IP>:4192
+
+```sh
+python3 tools/build_android.py
 ```
-
-**Example:** `http://192.168.1.101:4192`
-
-> [!TIP]
-> On VR (standalone headset), just open `https://127.0.0.1:4192` in the headset's browser.
 
 ## Support
 
@@ -84,4 +105,4 @@ If this project helped you, you can support the author.
 
 ## License
 
-BNM Explorer is licensed under the [LICENSE](LICENSE) file in this repository.
+[GNU General Public License v3.0](LICENSE).

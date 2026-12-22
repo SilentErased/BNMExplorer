@@ -28,7 +28,7 @@ async function test(){
   assert(code[3].includes('highlight.stop()'))
   assert(page.includes('highlight_class(this)'))
   assert(page.includes("highlight_one(this,'${d.addr}')"))
-  assert(page.includes("highlight_one(this,'${i.addr}')"))
+  assert(page.includes("highlight_one(this,'${entry.addr}')"))
   console.log('PASS hierarchy, class, instance, Object Explorer, clear and persisted styles')
 }
 test().catch(error=>{console.error(error);process.exitCode=1})

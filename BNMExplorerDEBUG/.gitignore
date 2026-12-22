@@ -2,3 +2,12 @@ BNMExplorer/app/src/main/cpp/extern/BNM-Android/
 BNMExplorer/app/src/main/cpp/extern/Dobby/
 
 local.properties
+
+.idea/
+.gradle/
+.cxx/
+.externalNativeBuild/
+build/
+*.iml
+*.apk
+*.aab

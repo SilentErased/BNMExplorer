@@ -11,6 +11,7 @@
 #pragma once
 #include <algorithm>
 #include <chrono>
+#include "signal_cadence.hpp"
 #include <cstdint>
 #include <atomic>
 #include <cstddef>
@@ -142,7 +143,7 @@ namespace BNM_APP_NAMESPACE {
     static Il2CppGCHandle g_signal_before_render_action_handle = 0;
     static Il2CppGCHandle g_signal_async_readback_action_handle = 0;
     static Il2CppGCHandle g_signal_srp_end_camera_action_handle = 0;
-    static std::chrono::steady_clock::time_point g_signal_last_async_capture{};
+    static signal_timing::minimum_frame_interval g_signal_readback_interval;
 
     static BNM::UnityEngine::Texture2D* g_signal_readback_texture = nullptr;
     static Il2CppGCHandle g_signal_readback_texture_handle = 0;
@@ -270,7 +271,10 @@ namespace BNM_APP_NAMESPACE {
             }
             seen.insert(address);
             auto* game_object_name = game_object->GetName();
-            if (game_object_name && game_object_name->str() == "BNMExplorer Signal Camera") return;
+            if (game_object_name) {
+                const auto name = game_object_name->str();
+                if (name == "BNMExplorer Signal Camera" || name == "signal_capture_camera") return;
+            }
             signal_camera_entry entry;
             entry.camera = camera;
             entry.id = id;
@@ -418,6 +422,7 @@ namespace BNM_APP_NAMESPACE {
         g_signal_async_readback_width = 0;
         g_signal_async_readback_height = 0;
         g_signal_capture_fps = 0;
+        g_signal_readback_interval.reset();
         g_signal_capture_graphics_api = 0;
         g_signal_srp_capture_mode = false;
         g_signal_sync_readback = false;
@@ -639,9 +644,8 @@ namespace BNM_APP_NAMESPACE {
             if (!signal_capture::enabled() || !signal_capture::encoder_ready()) return;
             if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return;
             const auto now = std::chrono::steady_clock::now();
-            const auto interval = std::chrono::microseconds(1000000 / std::max(1, g_signal_capture_fps));
-            if (g_signal_last_async_capture.time_since_epoch().count() != 0 && now - g_signal_last_async_capture < interval) return;
-            g_signal_last_async_capture = now;
+            if (!g_signal_readback_interval.due(now, g_signal_capture_fps)) return;
+            g_signal_readback_interval.advance(now);
             signal_issue_async_readback((void*)g_signal_capture_texture, g_signal_capture_width, g_signal_capture_height);
         } catch (const std::exception& error) {
             try { signal_capture::report_error(std::string("Signal SRP render callback failed: ") + (error.what() ? error.what() : "unknown error")); } catch (...) {}
@@ -774,9 +778,7 @@ namespace BNM_APP_NAMESPACE {
                 return;
             }
             const auto now = std::chrono::steady_clock::now();
-            const auto interval = std::chrono::microseconds(1000000 / std::max(1, g_signal_capture_fps));
-            const bool capture_due = g_signal_last_async_capture.time_since_epoch().count() == 0 || now - g_signal_last_async_capture >= interval;
-            if (!capture_due) {
+            if (!g_signal_readback_interval.due(now, g_signal_capture_fps)) {
                 g_signal_capture_camera->SetEnabled(false);
                 return;
             }
@@ -787,8 +789,7 @@ namespace BNM_APP_NAMESPACE {
         }
         if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return;
         const auto now = std::chrono::steady_clock::now();
-        const auto interval = std::chrono::microseconds(1000000 / std::max(1, g_signal_capture_fps));
-        if (g_signal_last_async_capture.time_since_epoch().count() != 0 && now - g_signal_last_async_capture < interval) return;
+        if (!g_signal_readback_interval.due(now, g_signal_capture_fps)) return;
         signal_copy_camera_settings(g_signal_capture_camera, g_signal_selected_camera);
         g_signal_capture_camera->SetTargetTexture(g_signal_capture_texture);
         static auto render = BNM::Class("UnityEngine", "Camera").GetMethod("Render", 0).cast<void>();
@@ -797,7 +798,7 @@ namespace BNM_APP_NAMESPACE {
             signal_camera_stop_native();
             return;
         }
-        g_signal_last_async_capture = now;
+        g_signal_readback_interval.advance(now);
         g_signal_capture_camera->SetEnabled(false);
         render[(void*)g_signal_capture_camera]();
         signal_issue_async_readback((void*)g_signal_capture_texture, g_signal_capture_width, g_signal_capture_height);
@@ -1202,6 +1203,7 @@ namespace BNM_APP_NAMESPACE {
             return luaL_error(L, "the previous Unity GPU readback is still completing; retry after one frame");
         const int graphics_api = BNM::UnityEngine::SystemInfo::GetGraphicsDeviceType();
         const bool use_async_readback = graphics_api != 11 && signal_supports_async_gpu_readback();
+        const bool fresh_frames = lua_isboolean(L, 6) && lua_toboolean(L, 6);
         std::string error;
         if (graphics_api == 11) {
             void* native_texture = nullptr;
@@ -1213,13 +1215,13 @@ namespace BNM_APP_NAMESPACE {
             uintptr_t native_handle = reinterpret_cast<uintptr_t>(native_texture);
             if (native_handle == 0 || native_handle > 0xFFFFFFFFu)
                 return luaL_error(L, "Unity did not return a valid OpenGL ES texture name for the RenderTexture");
-            if (!signal_capture::start_texture(static_cast<uint32_t>(native_handle), width, height, width, height, fps, bitrate, error))
-                return luaL_error(L, "Signal H.265 texture encoder start failed: %s", error.c_str());
+            if (!signal_capture::start_texture(static_cast<uint32_t>(native_handle), width, height, width, height, fps, bitrate, error, fresh_frames))
+                return luaL_error(L, "Signal texture encoder start failed: %s", error.c_str());
             lua_pushstring(L, "texture");
             return 1;
         }
         if (!signal_capture::start_buffer(width, height, fps, bitrate, error))
-            return luaL_error(L, "Signal H.265 buffer encoder start failed: %s", error.c_str());
+            return luaL_error(L, "Signal buffer encoder start failed: %s", error.c_str());
         if (use_async_readback) {
             auto texture_handle = new_handle((Il2CppObject*)render_texture);
             if (!texture_handle) {
@@ -1442,6 +1444,23 @@ namespace BNM_APP_NAMESPACE {
         lua_setfield(L, -2, "push_frame");
         lua_pushcfunction(L, l_signal_start_render_texture_encoder);
         lua_setfield(L, -2, "start_render_texture_encoder");
+        lua_pushcfunction(L, +[](lua_State* state)->int {
+            if (!signal_require_main_thread(state, "signal.publish_render_texture_frame")) return 0;
+            lua_pushboolean(state, signal_capture::publish_render_texture_frame());
+            return 1;
+        });
+        lua_setfield(L, -2, "publish_render_texture_frame");
+        lua_pushcfunction(L, +[](lua_State* state)->int {
+            if (!signal_require_main_thread(state, "signal.report_game_capture_timing")) return 0;
+            const double game_fps = luaL_optnumber(state, 1, -1);
+            const double baseline_fps = luaL_optnumber(state, 2, -1);
+            const double capture_fps = luaL_checknumber(state, 3);
+            size_t mode_size = 0;
+            const char* mode = luaL_checklstring(state, 4, &mode_size);
+            lua_pushboolean(state, signal_capture::report_game_capture_timing(game_fps, baseline_fps, capture_fps, {mode, mode_size}));
+            return 1;
+        });
+        lua_setfield(L, -2, "report_game_capture_timing");
         lua_pushcfunction(L, l_signal_request_render_texture_readback);
         lua_setfield(L, -2, "request_render_texture_readback");
         lua_pushcfunction(L, l_signal_push_rgba);
@@ -1467,6 +1486,11 @@ namespace BNM_APP_NAMESPACE {
             return 1;
         });
         lua_setfield(L,-2,"encoder_running");
+        lua_pushcfunction(L, +[](lua_State* state)->int {
+            lua_pushboolean(state, signal_capture::encoder_ready());
+            return 1;
+        });
+        lua_setfield(L, -2, "encoder_ready");
         lua_pushcfunction(L, l_signal_pending);
         lua_setfield(L, -2, "readback_pending");
         lua_pushcfunction(L, l_signal_stop_camera);

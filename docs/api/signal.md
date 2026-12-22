@@ -162,14 +162,19 @@ ws://DEVICE_IP:4193/api/signal/ws | WS | Binary image frames out, JSON input in
 ~~~text
 signal.select_camera(camera_or_id) -> camera
 signal.selected_camera() -> camera or nil
-signal.start_camera([width,height,fps,bitrate]) -> boolean
+signal.start_camera([width,height,fps,bitrate,settings]) -> boolean
+signal.camera_status() -> table
 signal.set_view_rotation(yaw,pitch) -> boolean
 signal.set_view_transform(x,y,z,yaw,pitch) -> boolean
 signal.reset_view() -> boolean
 signal.request_render_texture_readback(texture) -> boolean
 ~~~
 
-Use the main thread. Select a live camera before starting capture. View controls require an active capture. The camera helper uses the same RenderTexture path as freecamera_h265.lua. A separate camera renders the scene again. Start at 640×360 and 24 or 30 fps. GPU readback needs the matching render texture encoder. Check camera_status after an encoder error.
+Use the Unity main thread and select a live camera before starting capture. Signal follows the selected camera by rendering a separate camera to a RenderTexture. View controls require an active capture.
+
+The default uses the v6.0 interval scheduler and, on OpenGL ES, v6.0-style texture sampling. The requested FPS is a target, not a measured game or stream frame rate. There is no adaptive startup wait or automatic bandwidth downshift by default. Start at 640×360 and 24 or 30 FPS.
+
+Pass `settings = {protect_game = true`} to opt in to adaptive capture, or `settings = {protect_game = false`} for fixed-deadline profiling. These modes keep the newer pacing and texture publication path. Set `lightweight_camera = true` to disable HDR, MSAA, and extra depth textures on the capture camera only. Visual output may differ.
 
 **On failure** Check the main thread, selected camera and camera_status().
 

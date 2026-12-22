@@ -761,50 +761,68 @@ static int l_fs_mkdir(lua_State* L) {
     return 1;
 }
 
+static int64_t l_bit_operand(lua_State* state, int index) {
+    double value = luaL_checknumber(state, index);
+    if (!std::isfinite(value) || value < -0x1p63 || value >= 0x1p63) {
+        luaL_argerror(state, index, "integer is outside the signed 64-bit range");
+        return 0;
+    }
+    return (int64_t)value;
+}
+
+static int l_bit_shift_count(lua_State* state) {
+    double value = luaL_checknumber(state, 2);
+    if (!std::isfinite(value) || value < 0 || std::floor(value) != value) {
+        luaL_argerror(state, 2, "non-negative integer shift expected");
+        return 0;
+    }
+    return value >= 64 ? 64 : (int)value;
+}
+
 static int l_bit_band(lua_State* L) {
     uint64_t acc = ~0ULL;
-    for (int i = 1; i <= lua_gettop(L); i++) acc &= (uint64_t)(int64_t)luaL_checknumber(L, i);
+    for (int i = 1; i <= lua_gettop(L); i++) acc &= (uint64_t)l_bit_operand(L, i);
     lua_pushnumber(L, (lua_Number)(int64_t)acc);
     return 1;
 }
 
 static int l_bit_bor(lua_State* L) {
     uint64_t acc = 0;
-    for (int i = 1; i <= lua_gettop(L); i++) acc |= (uint64_t)(int64_t)luaL_checknumber(L, i);
+    for (int i = 1; i <= lua_gettop(L); i++) acc |= (uint64_t)l_bit_operand(L, i);
     lua_pushnumber(L, (lua_Number)(int64_t)acc);
     return 1;
 }
 
 static int l_bit_bxor(lua_State* L) {
     uint64_t acc = 0;
-    for (int i = 1; i <= lua_gettop(L); i++) acc ^= (uint64_t)(int64_t)luaL_checknumber(L, i);
+    for (int i = 1; i <= lua_gettop(L); i++) acc ^= (uint64_t)l_bit_operand(L, i);
     lua_pushnumber(L, (lua_Number)(int64_t)acc);
     return 1;
 }
 
 static int l_bit_lshift(lua_State* L) {
-    uint64_t v = (uint64_t)(int64_t)luaL_checknumber(L, 1);
-    int n = (int)luaL_checknumber(L, 2);
+    uint64_t v = (uint64_t)l_bit_operand(L, 1);
+    int n = l_bit_shift_count(L);
     lua_pushnumber(L, (lua_Number)(int64_t)(n >= 64 ? 0 : v << n));
     return 1;
 }
 
 static int l_bit_rshift(lua_State* L) {
-    uint64_t v = (uint64_t)(int64_t)luaL_checknumber(L, 1);
-    int n = (int)luaL_checknumber(L, 2);
+    uint64_t v = (uint64_t)l_bit_operand(L, 1);
+    int n = l_bit_shift_count(L);
     lua_pushnumber(L, (lua_Number)(int64_t)(n >= 64 ? 0 : v >> n));
     return 1;
 }
 
 static int l_bit_arshift(lua_State* L) {
-    int64_t v = (int64_t)luaL_checknumber(L, 1);
-    int n = (int)luaL_checknumber(L, 2);
+    int64_t v = l_bit_operand(L, 1);
+    int n = l_bit_shift_count(L);
     lua_pushnumber(L, (lua_Number)(n >= 64 ? (v < 0 ? -1 : 0) : v >> n));
     return 1;
 }
 
 static int l_bit_bnot(lua_State* L) {
-    uint64_t v = (uint64_t)(int64_t)luaL_checknumber(L, 1);
+    uint64_t v = (uint64_t)l_bit_operand(L, 1);
     lua_pushnumber(L, (lua_Number)(int64_t)~v);
     return 1;
 }
@@ -849,7 +867,7 @@ static int l_b64_decode_fn(lua_State* L) {
     int bits = 0;
     for (size_t i = 0; i < size; i++) {
         char c = data[i];
-        if (c == '=' || c == '\n' || c == '\r') break;
+        if (c == '=') break;
         int v = value_of(c);
         if (v < 0) continue;
         chunk = (chunk << 6) | (uint32_t)v;

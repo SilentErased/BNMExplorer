@@ -20,6 +20,7 @@
 #include <cerrno>
 #include <limits>
 #include <type_traits>
+#include <string_view>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -568,7 +569,7 @@ static size_t struct_data_size(const Il2CppType* t) {
     try {
         Class c(t);
         auto* k = c.IsValid() ? c.GetClass() : nullptr;
-        if (!k || k->instance_size <= sizeof(Il2CppObject)) return 0;
+        if (!k || !is_readable_bytes(k, sizeof(Il2CppClass)) || k->instance_size <= sizeof(Il2CppObject)) return 0;
         size_t n = (size_t)k->instance_size - sizeof(Il2CppObject);
         return n <= max_struct_bytes ? n : 0;
     } catch (...) {
@@ -816,7 +817,9 @@ static uint64_t lua_check_uint64(lua_State* L, int idx) {
     if (lua_type(L, idx) != LUA_TSTRING) return lua_check_integral<uint64_t>(L, idx);
     size_t size = 0;
     const char* text = luaL_checklstring(L, idx, &size);
-    if (size == 0 || text[0] == '-') luaL_argerror(L, idx, "invalid unsigned 64-bit integer");
+    size_t start = 0;
+    while (start < size && strchr(" \t\n\r\v\f", text[start]) && text[start] != '\0') ++start;
+    if (start == size || text[start] == '-') luaL_argerror(L, idx, "invalid unsigned 64-bit integer");
     const int base = size > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X') ? 16 : 10;
     errno = 0;
     char* end = nullptr;
@@ -824,6 +827,17 @@ static uint64_t lua_check_uint64(lua_State* L, int idx) {
     if (errno == ERANGE || end != text + size)
         luaL_argerror(L, idx, "invalid unsigned 64-bit integer");
     return static_cast<uint64_t>(value);
+}
+
+static auto lua_managed_string(lua_State* L, int idx) {
+    size_t size = 0;
+    const char* text = luaL_checklstring(L, idx, &size);
+    if (size > UINT32_MAX) luaL_argerror(L, idx, "managed string is too long");
+    if (memchr(text, '\0', size) && !BNM::Internal::il2cppMethods.il2cpp_string_new_len)
+        luaL_argerror(L, idx, "embedded zero bytes need il2cpp_string_new_len");
+    auto* value = CreateMonoString(std::string_view(text, size));
+    if (!value) luaL_error(L, "could not allocate a managed string");
+    return value;
 }
 
 static void* lua_to_arg(lua_State* L, int idx, value_kind k, value_slot& slot) {
@@ -890,7 +904,7 @@ static void* lua_to_arg(lua_State* L, int idx, value_kind k, value_slot& slot) {
         }
         case value_kind::string:
             if (lua_isnil(L, idx)) return nullptr;
-            return CreateMonoString(luaL_checkstring(L, idx));
+            return lua_managed_string(L, idx);
         case value_kind::vec2:
         case value_kind::vec3:
         case value_kind::vec4:
@@ -903,7 +917,7 @@ static void* lua_to_arg(lua_State* L, int idx, value_kind k, value_slot& slot) {
         }
         case value_kind::object: {
             if (lua_isnil(L, idx)) return nullptr;
-            if (lua_type(L, idx) == LUA_TSTRING) return CreateMonoString(lua_tostring(L, idx));
+            if (lua_type(L, idx) == LUA_TSTRING) return lua_managed_string(L, idx);
             bool is_ref = false;
             uintptr_t addr = ref_address_at(L, idx, is_ref);
             return (void*)addr;
@@ -991,7 +1005,15 @@ static void push_return(lua_State* L, value_kind k, void* ret) {
         push_object(L, (Il2CppObject*)ret);
         return;
     }
-    push_from_memory(L, k, (const uint8_t*)ret + sizeof(Il2CppObject));
+    uintptr_t base = reinterpret_cast<uintptr_t>(ret);
+    size_t size = kind_size(k);
+    value_slot value;
+    if (!size || size > sizeof(value.bytes) || base > UINTPTR_MAX - sizeof(Il2CppObject) ||
+        !safe_copy_bytes(reinterpret_cast<const void*>(base + sizeof(Il2CppObject)), value.bytes, size)) {
+        luaL_error(L, "native return value is unreadable");
+        return;
+    }
+    push_from_memory(L, k, value.bytes);
 }
 
 static bool lua_matches_kind(lua_State* L, int idx, value_kind k, bool strict) {

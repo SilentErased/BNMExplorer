@@ -20,7 +20,7 @@ end
 
 function assets.texture(path)
     assert(is_main_thread(), "Run on the Unity main thread")
-    assert(type(path) == "string", "Expected a workspace path")
+    assert(type(path) == "string" and path ~= "", "Expected a non-empty workspace path")
     if textures[path] and is_valid(textures[path]) then return textures[path] end
     local source = path:lower():match("%.svg$") and path .. ".png" or path
     local data, err = fs.read(source)
@@ -30,6 +30,7 @@ function assets.texture(path)
     assert(load_image:is_valid(), "ImageConversion.LoadImage was stripped")
     local bytes = make_byte_array(data)
     local texture = find_class("UnityEngine.Texture2D"):new(2,2,4,false)
+    assert(texture and is_valid(texture), "Texture2D construction failed")
     local ok, loaded = pcall(function() return load_image(texture,bytes,true) end)
     if not ok or not loaded then
         release(texture)
@@ -101,15 +102,31 @@ highlight.set_style=highlight.settings
 highlight.style=highlight.settings
 highlight.get_style=highlight.get_settings
 local edges = {0,1,3,2,0,4,5,7,6,4,5,1,3,7,6,2}
+local function finite(value)
+    return type(value)=="number" and value>-math.huge and value<math.huge
+end
+local function read_bounds(component)
+    local bounds = component.bounds
+    return bounds.m_Center, bounds.m_Extents
+end
 local function redraw(row)
     if not is_valid(row.owner) or not is_valid(row.root) or not is_valid(row.line) then return false end
     local c, e
     if row.bounds and is_valid(row.bounds) then
-        local bounds = row.bounds.bounds
-        c, e = bounds.m_Center, bounds.m_Extents
-    else
-        c, e = row.owner.transform.position, vec3(0.15,0.15,0.15)
+        local ok, center, extents = pcall(read_bounds,row.bounds)
+        if ok and center and extents and finite(extents.x) and finite(extents.y) and finite(extents.z)
+            and extents.x>=0 and extents.y>=0 and extents.z>=0
+            and (extents.x>0 or extents.y>0 or extents.z>0)
+            and finite(center.x) and finite(center.y) and finite(center.z) then
+            c, e = center, extents
+        end
     end
+    if not c then c, e = row.owner.transform.position, vec3(0.15,0.15,0.15) end
+    if not c or not finite(c.x) or not finite(c.y) or not finite(c.z) then
+        if not row.hidden then row.line.enabled=false row.hidden=true end
+        return true
+    end
+    if row.hidden then row.line.enabled=true row.hidden=false end
     local x,y,z,w,h,d = c.x,c.y,c.z,e.x,e.y,e.z
     if row.x==x and row.y==y and row.z==z and row.w==w and row.h==h and row.d==d then return true end
     local points = {}
@@ -173,6 +190,7 @@ local function show_boxes(selected)
         for n=1,math.min(4,#s.rows) do
             if s.idx>#s.rows then s.idx=1 end
             local row = s.rows[s.idx]
+            if not row then break end
             local valid,keep = pcall(redraw,row)
             if valid and keep then s.idx=s.idx+1
             else
@@ -183,19 +201,29 @@ local function show_boxes(selected)
         end
         if #s.rows==0 then highlight.stop() end
     end
-    s.task = every(0.05,function()
+    local registered, task = pcall(every,0.05,function()
         if queued or s~=session then return end
         if is_main_thread() then step() else
             queued=true
             if not pcall(main_thread,step) then queued=false end
         end
     end)
+    if not registered or not task then
+        highlight.stop()
+        error(registered and "Could not schedule highlight updates" or task)
+    end
+    s.task = task
     return #s.rows
+end
+local function highlight_owner(obj)
+    if obj.full_name=="UnityEngine.GameObject" then return obj end
+    local ok, owner = pcall(function() return obj.gameObject end)
+    if ok then return owner end
 end
 function highlight.object(obj)
     assert(is_main_thread(), "Run on the Unity main thread")
     assert(obj and is_valid(obj), "Object no longer active")
-    local owner = obj.full_name=="UnityEngine.GameObject" and obj or obj.gameObject
+    local owner = highlight_owner(obj)
     assert(owner and is_valid(owner) and owner.full_name=="UnityEngine.GameObject", "Select a GameObject or a scene component")
     assert(owner.name~="BNM Bounds", "Select the original object")
     return show_boxes({owner})
@@ -208,11 +236,17 @@ function highlight.box(type_name, name, limit, assembly)
     local objects = scene.find_objects_of_type(class)
     local selected = {}
     name = (name or ""):lower()
-    limit = math.max(1, math.min(64, math.floor(limit or 16)))
+    if limit==nil then limit=16 end
+    assert(finite(limit), "Expected a finite highlight limit")
+    limit = math.max(1, math.min(64, math.floor(limit)))
     for _,obj in ipairs(objects) do
         if is_valid(obj) and (name=="" or obj.name:lower():find(name,1,true)) then
-            local owner = type_name=="UnityEngine.GameObject" and obj or obj.gameObject
-            if owner and is_valid(owner) and owner.name~="BNM Bounds" then selected[#selected+1]=owner end
+            local owner = highlight_owner(obj)
+            if owner and is_valid(owner) and owner.name~="BNM Bounds" then
+                local duplicate = false
+                for _,item in ipairs(selected) do if owner==item then duplicate=true break end end
+                if not duplicate then selected[#selected+1]=owner end
+            end
             if #selected>=limit then break end
         end
     end

@@ -1,2 +1,13 @@
 /dist/
+/.bnm-build/
+/libBNMExplorer.so
+/BNMExplorer-*-arm64-v8a.zip
+.idea/
+.gradle/
+.cxx/
+.externalNativeBuild/
+cmake-build-*/
 __pycache__/
+*.pyc
+*.iml
+local.properties

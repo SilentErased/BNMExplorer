@@ -133,7 +133,7 @@ print(dev.info().tick_hook, dev.info().main_pumping)
 read before writing
 ~~~
 
-LuaBNM calls native code directly. A bad call kills the game and you have to relaunch. These rules prevent most crashes.
+LuaBNM calls native code directly. A bad call kills the game and you have to relaunch. These practices reduce common errors but cannot contain native faults.
 
 - Unity calls run on the main thread. Install `set_tick_hook` once at the top of `main.lua`.
 
@@ -151,7 +151,7 @@ LuaBNM calls native code directly. A bad call kills the game and you have to rel
 
 - Do not call `http.request` in a frame callback. Use the async versions.
 
-- While developing, turn on `dev.debug_pcall(true)` and test risky calls inside `dev.guard`.
+- For ordinary Lua errors use `dev.debug_pcall(true)` and `dev.guard`. Neither contains a native crash.
 
 - Never write to a field or call a method you found by walking a class dump without checking the type with `ref:list_members()` first.
 
@@ -159,15 +159,15 @@ LuaBNM calls native code directly. A bad call kills the game and you have to rel
 
 ~~~lua
 local function safe_every(seconds, fn)
-  local failed = false
-  return every(seconds, function()
-    if failed then return end
+  local id
+  id = every(seconds, function()
     local ok, err = pcall(fn)
     if not ok then
-      failed = true
+      cancel(id)
       print("task stopped: " .. tostring(err))
     end
   end)
+  return id
 end
 
 local cache = {}

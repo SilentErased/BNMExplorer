@@ -91,6 +91,22 @@ async function exercise(){
     scanEl('mode').value='any';
     await scanRun(false);
     check(scanRows.size===2,'all numbers');
+    const saved_rows=scanRows;
+    scanRows=new Map(Array.from({length:350},(_,i)=>[i,{
+      decl:'Fixture',name:'field_'+i,type:'Int32',addr:'AB',offset:i,
+      val:i,hex:i===0?'':'0001',search_text:'fixture field_'+i+' int32 '+i
+    }]));
+    scanRender();
+    check(scanEl('list').querySelectorAll('button').length===100&&!scanEl('more').hidden,'scanner bounds initial results');
+    scanEl('more').click();
+    check(scanEl('count').textContent.startsWith('101–200')&&scanEl('list').querySelectorAll('button').length===100,'scanner caps subsequent pages');
+    scanEl('filter').value='field_349';
+    scanEl('filter').dispatchEvent(new Event('input'));
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    check(scanEl('list').querySelectorAll('button').length===1&&scanEl('list').textContent.includes('field_349'),'scanner filters all retained results');
+    scanRows=saved_rows;
+    scanEl('filter').value='';
+    scanRender();
     value='123133';
     scanEl('mode').value='changed';
     await scanRun(true);
@@ -205,11 +221,15 @@ async function exercise(){
     fixture_id('msearch-q').value='Player';
     await ms_run();
     check(fixture_id('msearch-list').textContent.includes('Player'),'symbol search');
+    const class_request_start=fixture_calls.length;
     ms_open(0);
     await pause();
     check(fixture_id('pnl-code').textContent.includes('speed'),'class');
     check(getComputedStyle(fixture_id('class_source')).whiteSpace==='pre'&&getComputedStyle(document.querySelector('#class_source span')).display==='inline','class formatting');
     check(innerWidth<=860||fixture_id('app-sidebar').offsetWidth>0,'pinned assemblies');
+    check(!fixture_calls.slice(class_request_start).some(([url])=>url.startsWith('/api/instances?')),'class does not prefetch instances');
+    switch_tab('inst');
+    await pause();
     check(fixture_id('inst-list').textContent.includes('A01'),'instances');
     open_controller('0xA01');
     await pause();
@@ -258,10 +278,16 @@ async function exercise(){
       const demo={s:1,t:10,m:2,c:'Game.Player',owner:'Game.Player',assembly:'Assembly-CSharp.dll',f:'SetLabel',i:'0xA01',
         schema:[{type:'System.Int32',editor:'int',size:4},{type:'System.String',editor:'string'}],
         a:'2, "one,two"',values:['2','"one,two"']};
-      calls_items=[demo,{...demo,f:'HideMe',s:2}];
+      calls_items=[{...demo,th:42},{...demo,f:'HideMe',s:2,th:19}];
+      fixture_id('calls-filter').value='thread 42';
+      check(calls_visible().length===1,'thread filter uses existing metadata');
       fixture_id('calls-filter').value='SetLabel';
       calls_render();
       check(calls_visible().length===1,'filtered log view');
+      calls_time_origin=demo.t-5000;
+      calls_render();
+      check(document.querySelector('.calls-row .cr-t').textContent==='5.00','filtered call time uses the session origin');
+      calls_time_origin=null;
       const createURL=URL.createObjectURL,originalClick=HTMLAnchorElement.prototype.click;
       let saved;
       URL.createObjectURL=b=>{saved=b;return 'blob:test'};

@@ -25,7 +25,8 @@ The background worker pumps due tasks about every 8 ms. After `set_tick_hook` su
 ~~~lua
 local count = 0
 
-local id = every(1, function()
+local id
+id = every(1, function()
   count = count + 1
   print("tick", count)
   if count >= 5 then cancel(id) end

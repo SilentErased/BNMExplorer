@@ -466,9 +466,10 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
  .ws-body{min-height:180px}
  .ws-edit{min-height:90px}
  #lua-output{min-height:64px}
- .signal-hud{overflow:auto;flex-wrap:nowrap;max-width:100%;padding:4px}
- .signal-hud>*{flex-shrink:0!important;margin-right:6px}
- .signal-hud .signal-status{flex:0 0 160px}
+ .signal-hud{flex-wrap:wrap;max-width:100%;padding:6px}
+ .signal-hud>*{flex-shrink:0}
+ .signal-hud .signal-status{flex:1 0 100%;min-width:0;overflow-wrap:anywhere}
+ .signal-hud .btn,.signal-hud select{min-height:32px;max-height:none}
  .signal-empty{left:0;right:0;top:0;bottom:0}
  #pnl-calls>div:first-child,#pnl-calls>div:nth-child(2){flex-wrap:nowrap!important;overflow:auto;flex-shrink:0}
  #pnl-calls>div>*{white-space:nowrap;flex-shrink:0;margin-right:4px}
@@ -683,7 +684,18 @@ body .btn-ic,body .ws-ibtn{width:auto!important}
 .ue .ue_title .minimize{height:24px;max-height:24px}
 @media(max-width:900px){.ue .ue_line #ue_id{min-width:55px}.ue .ue_line #ue_go{min-width:130px;margin-right:0}.ue .ue_line #ue_filter{margin-right:0}.ue .ue_line .tint{min-width:148px}.ue .ue_line .label{padding:0}.ue .ue_member input:not([type=checkbox]){width:88px}.ue .ue_line#ue_scope{overflow-x:auto}.ue .ue_member{min-height:35px}}
 #pnl-scanner [hidden]{display:none!important}
-#pnl-scanner .btn{max-height:none;height:auto;min-height:32px}
+#pnl-scanner .btn{max-height:none;height:auto;min-height:34px}
+.scan_controls,.scan_results_bar,.calls_controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.scan_controls{padding-bottom:8px;border-bottom:1px solid var(--brd)}
+.scan_controls label,.calls_controls label{display:flex;gap:5px;align-items:center}
+.scan_controls #scan-value{width: min(100%,240px)}
+.scan_results_bar input{flex:1;min-width:140px}
+#scan-list{overflow:auto;min-height:120px;flex:1}
+.scan_row.btn{display:block;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:9px;margin-bottom:4px}
+.scan_meta{font:12px var(--mono);color:var(--fg-dim);margin-top:5px}
+.scan_hint,.calls_coverage{color:var(--fg-dim);font-size:12px;line-height:1.45}
+.calls_coverage{padding:5px 12px;border-bottom:1px solid var(--brd)}
+#calls-feed[data-stale]{color:var(--org,#ff9a42)}
 #pnl-scanner input,#pnl-scanner select{background:var(--bg3);color:var(--fg);border:1px solid var(--brd);padding:6px;min-width:0;max-width:100%}
 #pnl-calls{height:100%;max-height:100%;min-height:0;overflow:hidden}
 #calls-log{min-height:0;max-height:calc(100vh - 118px);overflow-anchor:none}
@@ -712,6 +724,7 @@ body{height:100vh!important;height:100dvh!important}
 #scene-error{white-space:normal;display:block;padding:4px}
 #scene-error:empty{display:none}
 #scene-error button{display:block;margin:4px 0}
+#scene-reference:not(:empty){padding:4px 8px;color:var(--fg-dim);white-space:normal}
 @media(max-width:1500px) and (min-width:901px){
  #pnl-scene .scene-mgr{grid-template-columns:minmax(318px,1fr) minmax(0,2fr);grid-template-rows:55fr 45fr}
  #pnl-scene .ue_search{grid-area:2/1}
@@ -736,14 +749,39 @@ body{height:100vh!important;height:100dvh!important}
 :root{--ui:"Explorer Sans",Arial,sans-serif;--prop:#2df7b2;--method:#ff8000;--field:#c266ff}
 .show_icons svg.ui_icon{display:inline-block!important;width:15px;height:15px;flex-shrink:0;vertical-align:-3px;margin-right:5px;pointer-events:none}
 #pnl-settings{padding:10px;overflow:auto}
+.paged_tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.paged_tools[hidden]{display:none}
+.paged_tools input{flex:1;min-width:120px}
+.runtime_info_row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:5px 8px;border-bottom:1px solid var(--brd);font:12px var(--mono);overflow-wrap:anywhere}
+.loop_target{display:block;color:var(--fg-dim);overflow-wrap:anywhere;font-size:11px}
+@media(max-width:650px){#pnl-info .btn,#pnl-settings button,#pnl-settings input:not([type=checkbox]),#pnl-settings select{min-height:44px;max-height:none}}
 #highlight_preferences{background:var(--bg_inspector);width:min(100%,500px);border:1px solid black;margin-top:12px}
 #highlight_preferences label{display:flex;align-items:center;justify-content:space-between;padding:8px;gap:8px;min-height:44px;border-bottom:1px solid #111}
 #highlight_preferences input{width:45%;min-width:0;background:#111;color:white;border:1px solid #333;padding:5px 8px;min-height:32px}
 #highlight_preferences input[type=color]{padding:2px;height:34px;cursor:pointer}
 #highlight_preferences .highlight_actions{display:flex;gap:8px;flex-wrap:wrap;padding:8px}
 #highlight_preferences output,#highlight_preferences p{display:block;padding:8px;color:var(--fg-mut);overflow-wrap:anywhere}
-#lua-editor.ws-large{color:var(--fg)!important}
-#lua-editor.ws-large::selection{color:var(--fg)!important}
+#ue_editor,#lua-editor{color:var(--fg);font-variant-ligatures:none}
+#ue_editor.code_painted,#lua-editor.code_painted{color:transparent}
+#ue_editor.code_painted::selection,#lua-editor.code_painted::selection{background:rgba(84,128,84,.45);color:transparent}
+#lua-editor:not(.code_painted)::selection{color:var(--fg)}
+#ue_highlight,#lua-hl{pointer-events:none;overflow:hidden;padding:0;white-space:pre}
+#ue_highlight{font-variant-ligatures:none}
+#ws-gutter{position:relative;padding:0;min-width:calc(6ch + 18px);clip-path:inset(0)}
+.code_lines{position:absolute;top:0;left:0;white-space:pre}
+.code_line{line-height:inherit;font-family:inherit}
+#ws-gutter .code_lines{left:10px;right:8px}
+#ue_highlight .c-cm,#lua-hl .c-cm{color:#8eaa8e}
+#ue_highlight .c-st,#lua-hl .c-st{color:#d9ad82}
+#ue_highlight .c-kw,#lua-hl .c-kw{color:#a7bcfb}
+#ue_highlight .c-nm,#lua-hl .c-nm{color:#c3d5a5}
+#ue_highlight .c-gl,#lua-hl .c-gl{color:#8dd3ca}
+#ue_highlight .c-fn,#lua-hl .c-fn{color:#ded49e}
+@media(forced-colors:active){
+ #ue_highlight,#lua-hl{visibility:hidden}
+ #ue_editor.code_painted,#lua-editor.code_painted{color:CanvasText}
+ #ue_editor.code_painted::selection,#lua-editor.code_painted::selection{color:HighlightText;background:Highlight}
+}
 .ws-large-note{position:absolute;top:8px;right:8px;z-index:4;max-width:min(280px,calc(100% - 16px));padding:6px 8px;background:var(--bg3);border:1px solid var(--brd);color:var(--fg);font:12px/1.35 var(--mono);pointer-events:none}
 .ws-large-note[hidden]{display:none!important}
 #ui_preferences{background:var(--bg_inspector);width:min(100%,500px);border:1px solid black}
@@ -808,7 +846,7 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
 #callsMethodsList .calls-m{opacity:1}
 #callsMethodsList .calls-m>span:first-of-type{overflow-wrap:anywhere;white-space:normal;min-width:160px}
 </style>
-<style>.bnm-symbol{display:none}.symbols-ready.show_icons .bnm-symbol{display:inline-block;margin-right:5px;pointer-events:none;font:500 17px/1 'Material Symbols Outlined'!important;font-feature-settings:'liga';vertical-align:middle}.symbols-ready.show_icons .bnm-symbol+svg.ui_icon{display:none!important}</style></head>
+<style>@font-face{font-family:"Material Symbols Outlined";font-style:normal;font-weight:500;font-display:block;src:url(data:font/woff2;base64,d09GMgABAAAAABBUAA4AAAAAHrQAAA/6AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHIg0BmA/U1RBVGwAgxgRCAqmSKADC24AATYCJANuBCAFhFoHIAwHGwsaRaQm9UCmapGQecHqj19//vnvBw/fnPgvl6QAnEsxWMiAUTEpQKX2JvTedI2cnpAsd6gz7yyZJFPQAZr+CwQ4EU3tsBCwk5JTJh/hZs1systuUs6VMzFkpeKB0lNOhfw7/fcqp2IhvIlc0KZtjM7EpCoxIX4kQBSL6R0NRB3oxYyIy9XUoeZUSV7hgfS+3iTZPUCzFr9UHcBeQA/V51L4vzXTZu6K6A/YRcii1Mnfyebt/k6I5ojneI+xyBJlhDwAti3rCk0oHBtXYXyFVD3GZp4BiyimPJ7A8OazqrUggCQ2C7R9B46dI/vw2svHZNGpyVeFMs8f3rtDfC51B9aJAVI+1raQXn84EEdoJlnxTbwSD8UlcURsEnF+8p2vXOcYG7CkJpLEcHCYEjFmtm2rAgOPsVA4DOgxDeKniKPwgM2lxwSDXfj0qZImiQ55cxRN3leAg4uGiYKGHgNG5IinYqTIA1po+wOCgYb4aJQxqaugq9ZXQIwYChuPcZ+RHXUbJJnQY4mj9fBwWAgrxonjEGgY28JC0qZInDw6imtDyug4riWVScz9EYrxMQECr2Aig6vob9U10Zlh46xhzh4M8LmLC4BIlblkQh8KF3Aihcp1sFDMmODYJQwS9NzB/hZ6XNkGaNFpzdjIixgYkE6X3MG3HU1KsIeeUiAhQenVThBkGajvHTIWU2a4Dj0QMGflKfMRbUx+8IVPXOcARTS2BuqQZIzPmL4quIZLTyDj0gsiBjgMQ1RAKk6QwnWPR9gqqMTaEhkcZgjoWMhGtlLKk3JkJG8WYRFVV8PCpE3GL0AAVcMs7eAcuNmMaiWKeEhgb98zFBp9TGqkGYABcFZ5GJBXrMiS9qKKESEui+qAKgTtwWymhMzpasA7JBfwzzjs6E6a4ng482xDZSX1j5MXfK1VG0GGpJtVKUYisAh8Dyeqihd+MJIBUzx0uRa/MeglMJJCCg2uFN3zGZZ08OTJg6zp/+vr/f+fQR9x9YoSjlzLNXilEAjigOVx2RXaAQ9NW7TIMsfG7eo2QAQcPWb8NBRAmDx4yAQkoSgBGQjSoyUAKONXTK0AAnKILI3cicwEyEWOjMzIkOhBIgwPAsUFf+96QB0QIQEZ6A1DYQxMhmlOZaeO09hp7uzLtsi2yfbNjs11yJ3KXXp2/rn9ovqLyy9uvLj94p472h3nLnBXuZvdPe4+96371fXypfLT8n9f73yz6sO0jxU/rvm47kfG8wAgA72hL4yAcTDVqezUcRo7zZGPw9iX2Pvv3fGOeIe8g96BdC59L30zfTHdNXUmdSq1O7U1eSzZPFkn0TwhxR7EGsZqxcrFKtlbAezl9hR7hN3C7m9H7KI2Dd8MbwnrobHBmdYS86k525yp/K2szu2djSKZUawogZ4HJoRWIiN0a7dI03cqvZkSCxEEID4MaoICBXGMQvWDb1ABvffQLUgH/4U1kDgZ9pkgbAl2SuJSfkYp84Fds+AQ2gcPalpKM0y/Wu/NMBRqWEyimh8KJElVg1K9acFgMiL6qChRyAxaVniXj3MCOhpWrBgrJodFIorCxpSppapFGNNYgaZJYSN4PgpXaBklxMIao1w2pX7duw0Vu3TRu2F3rf+yGygy5MiBA6NzrjFRo3Pnol4P78cJ6+rohFsEZzm9065bbNmduXf58tsw51aRjv2W3517J7jdW3Nu7/bWx9znCt3J3JvcXH4dhDnXmLHsRmc+dy6SiDCdcCZ8veZk1GEE0YWuoG+gDt04sqGEkCHh3RE/RJMQkjfvMEOa3InWDhrbBtHt2THHcdBKJk1UE3yPbUvEpDJEE5mWhYN0M+Y8maXBEGRER3Zg/7xYcVIx2zYZMqRIgQJLK8F86yEzhEP+HNSZHKZrBQhXH0Zar0yXZZkMfQHJfQEVtoQuk7xFZiXudCdpOTQ/mGGgzkM/oqq1KHF1RuuNtVRiWcqvZEAIZDDnQFhe80YmDG6AJNRlBTDcOIiAtUypBBf5Em0upsZlOMQlCUslNEaUCPIkZHBYQyGD6D2q0A0zhiRzYwG1qIHyceGVuWi0A2ghJNULBGezez4fba2tROlmxpDKsi00tqkGn2opMFG6WdEgDYGZl09esbA/yHFB+VZWvLmmKK2EaEWNuVPRj7wt+tAsVPmmyCsMh3REBCU5iUBJOigitXoKDFpaYyY2jwhSjYKuGcDQIDpSMtWfj4CzENAFpOelMKSzYd6mVD6vgQx0XwYa/oDg/oAOpqt4Y7yoqUiQawYpMDTdlGVbanGpiisrlSjfWlsd6jg1leClUYhGawguS0h4ikxtvdlODJPlK9GK11JD+Y4bHkn5pmut5WBRUgHRypp8iNp+vaU6XZkqK4pMZy1qzVYDpiZdVPONeAIal0paFvK0LXtQs/a2MrcWt8zfvBtIdFeLvE0xT2bJtzZkP3vufJIPrIfF96P3bEcmky8mhG2/pUcqbMGJpHKcmM0TCZzKJtMpRUq5BXMZl5pAd7g8SaQFxons0bF9kvyzPV/QNY7jHrPPY38y2Zi7bBvFrC4lWuaqCqngHpqXFyHT0TY1pSzBONTRILUZcWsshWqpx7t/l45VQU8xgLlYSqsMy+7CuuWmjdmcdk6jGV1pU8JcbB5rlgxC59OmJD/mIF5LjQmTBhlAhUIcLrdeuHQJqhPNOGqoC8D8Zp2MeRkqPZcTzLTyaDmO4zlivZSvlV74eCLR43IoG6p+KJGoMfInmC3Ntu38KSwkmAqzIpHDspuy5rm1NWbRnGa0SZahFbKQjwXCLEgYLkjFqjDXDSLp/dq5zufeX7Lf3B96+fqNYL1XXw3uNzP25udBjUhL7iEdMhMd/+7oZHYgHt4yu+wRi5QNOHK8KBIbwqJI/Dj+uUvq/TnqApF//3Um1G8fqYy/VxmPROLxSPt6E6b986/92ZhQ8LVQcMyYYPC1YFCq1iOTJnonTvJOateA6fVinuGeTolpWjq95XIAiIEJdry5bCOc7I209YMr42/v319v2+TdNG7UZu/mb/72/v3Lhvh38ZU94t/HSXxEk4+IVz7wsm3PlHbcHg4FB6un/ZI2cGxl9eqDb6gaFSWDpk8fVCLEoJLp00sGifWgPOPpo0efbl7wVP+Ho/W8V/78mTPVzpx5flS0jzOLt2jBt/42bcBg8/nnTZh2/CJRZ2Ru/Wn7YnD0G+/ChXGpSw08wz2LIW3wL798UK9xVb9WDQAWA3lriANvXoVrcO0aHCgCdn6Cj173bvt/wdp1a9c9892lNqqBHmRnNtZ2OMQHY25EIicAoG1Q9FGrESOCcYMTfYrWFbUadSLCtl37hnJgb2mFqWNRRq6PJbY4BvBciwWF4XD42bVrq6/1/uCFjr15gHMe4IEA/zC4/mfmJh+Cg1wNvTZVqynVYVZsUNBZo+WJOxjEkwHl3R/5HzmdfuDA/v2LaM3H+v8fOezqfvnoMY3OYDAYNPqjxy9B4n77NtUtPsGR6xifQHU7UWToaYhjONp3jmO4oachZL7CpJjkGlfKlVzHpBhkLkKd0TezGIK9mcOcMfj/xP8SiUTSyQJGuNDdJCEmLMmLCE+uqtj+b6OsBGEXyM3C2YjafIDEs5btpKbm1L0TBL0AvRd7+bKzSFQj2oK2HdLUvPJER/vvo3T6lR3a2tuvamhcZEENYB1HoQZAwhOsZzmZvjN9x3ISsAXrBesE64wItkO6XbpNuu0YwXDoXcPDB4eHdxl6Gj5CH5fEyR4TLU8HDM3AJ7qZuBHHCP/MHEyXtSf+XAydoKsAnWAOnQDZndnm2Z3ZugrZndlgwJicnJyU9DaNRCy87WkvmH/bK9n6Hwo4HvS7bigAKL1YcrEE3AsBARSVyWQdKIIgkMLQKttr1oXbCi8n+ZPUSCQ1UpK/8FIeWUwZ1yr/qFW+x6wLJwsvJfurqJFIagbJ/sLLuK2YMqFV1ouyNJLkvLAYY2oo3ddfW9vfN5ROjTEJ58nVk9jqSXJeQrQxNYTm56ej7ecfQqNGGyfw5GQGEhgoCAxEkMBAQWCgUz1AL3/PUdX34lfUNLr4vTispfpebMZ5U/nmzfQrvKnkjvvgy5BluI/+ENeaqz+0dlkWdfkXmdKSkroGGWt8joTFcU5c+THlUJ/8Y8p05u0gyw+X9eSIyCbOJu6I6CX8YwGwdXv83PYUUcaWDMedZhxTcw6kE7+xYWaaM83zhkKxt79H2nBEFMHcGhjs4eQcTAvcyh4M9ENsHfzsAgdBrhkyZJofwapCMVZlfviQaQilTC+HHBKu4YleZThj6/nqRvTCDTFeLomezffF4vUJ6tFrWRRXVMUzNBInV+tBOlHRK5uZVp+WTfcaM02KdhXVqNfuKigygXRiBefUkzR22o9LLEgnLDl3PxSwCixBQTNs1KgolCPmRXpVCiJ6zILty3SEVpFBJ3izTDvuKp7q+opz9XU9j4pq0Wrt/mETdpWaL/n6JkgnUENrQy7BpVhTgMLGl+BsNhtfgrMh8xA/4yIHYgmhTBtVZsu0hUT4Ak058+180Lt5nrLVAqQTUTZuylSlMIJnSVVe8z9INWd+TuzX2f9zYmb659Renb0/p6Z8K48UNes0HymuFB8uatFpOVII6YQKOV4/0MrOX2TrH2QVr08m1EIJz1LyVLmNOwHphM7mlujElEY+/8AS/gFqCK0y1MX1AI//YgNP+7MdvNbcOx+aS0JJtBnK3MRWe9tNiWTx2iLd2Ad5emkmHA4tYHfUox/TGWEkjOTW4TA33mzhtNzXOHV1jr7XxTXnIxK5z1DYy6/ixHA8LG9nz+S1vkOlGbYKV6Nr+ZkRk+Gcbqmr3lWRbhsqXePLGe3Myd6knynDWtpw4s+OCyd5q90/2bJR2ant3K507VH2aGvWKs33TzbvHndVe7prHGc4cmSZT+hiLdQ31HnkCARnXl10tigj6/LiFwWENBZ1FwEAgCAYWPkbtlbG72ubkvx1rPKRqIB3KfOaGn34X/z/5f9+9Zn6PGLuDxQ6QT8w1VNv/f/y/6P6TKF5r6ZQb/GIjRgS/VEGyWc3e/bqyWc5SwOMf4t89AyRTxZ6Ec/7qROPXMQI6YyEEIYnoaMLc7YGjieMDmAuYwj+pFsZYkUXnra13gtM5sTnBrs2LkxqF8XLaEG6mBitMJl/0SqVHOuupUe7MZ9tUe4kU6uKTyWsNIwWjCc7WmEuwdEqE5FkzMaZZPzGscoENg+IJBo9ZkrRYWSED1h9l9BDNwNYGKGuXXeAPvoxUybFB+iS8Euqwr6c9JCHkQ66QyWX47Cy0tESPRgZ4AYY28EInegYxkQZFswRH2BUS88QbViropj4m+oYRRJJKAnEkzDXTyKPMsrI6zI9pFLpA2U4OrkR5WSSn1zyQ6U2Cx16HKqULLB87HAiiUWShw4dfQyDVlJMMVm/QLgko50iqVRB0xrvwWQJWvEx9NNmK+dSy17ZS+L/ylPaRgAAAA==) format("woff2")}.bnm-symbol{display:none}.symbols-ready.show_icons .bnm-symbol{display:inline-block;margin-right:5px;pointer-events:none;font:500 17px/1 'Material Symbols Outlined'!important;font-feature-settings:'liga';vertical-align:middle}.symbols-ready.show_icons .bnm-symbol+svg.ui_icon{display:none!important}</style></head>
 <body>
 <div id="ue_return"><button id="ue_windows">Windows</button><button onclick="switch_tab('scene')">Object Explorer</button><button onclick="init();document.body.classList.toggle('browse')">Assemblies</button></div><div id="ue_menu" hidden></div>
 <div class="sidebar-overlay" id="sidebar-overlay" onclick="toggle_sidebar(false)"></div>
@@ -878,18 +916,19 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
     <div id="boot-banner" style="display:none;background:var(--red);border-bottom:1px solid var(--red2);padding:6px 12px;align-items:center;gap:8px;color:#f0d6b8;font-weight:600;">
       <span style="flex:1;">Game is frozen at startup — hooks can be installed now. Don't touch the device screen while frozen.</span>
       <span id="boot-banner-t" style="font-family:var(--mono);color:#ffffff;"></span>
-      <button class="btn btn-grn" onclick="mgr_resume()">Resume game</button>
+      <button class="btn btn-grn" id="mgr-banner-resume" onclick="mgr_resume()">Resume game</button>
       <button class="btn" onclick="switch_tab('mgr')">Details</button>
     </div>
 
     <div class="panel" id="pnl-ftrack" style="padding:0;flex-direction:column;">
       <div style="background:var(--bg3);padding:8px 12px;border-bottom:1px solid var(--brd);display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
         <span style="font-weight:700;">Blocked actions</span>
-        <span id="ftrack-status" style="color:var(--fg-dim);font-size:12px;flex:1;">Enable Freeze in Scene to track blocked attempts</span>
-        <input class="inp" id="ftrack-filter" placeholder="Filter..." oninput="ftrack_render()" style="width:160px;">
+        <span id="ftrack-status" role="status" style="color:var(--fg-dim);font-size:12px;flex:1;">Enable Freeze in Scene to track blocked attempts</span>
+        <input class="inp" id="ftrack-filter" placeholder="Filter..." oninput="ftrack_page=0;ftrack_render()" style="width:160px;">
         <button class="btn" onclick="ftrack_poll()"> Refresh</button>
-        <button class="btn btn-red" onclick="ftrack_clear()"> Clear</button>
+        <button class="btn btn-red" id="ftrack-clear" onclick="ftrack_clear()"> Clear</button>
       </div>
+      <div class="paged_tools" id="ftrack-pages" hidden><span id="ftrack-range"></span><button class="btn" id="ftrack-prev" onclick="ftrack_move_page(-1)">Previous</button><button class="btn" id="ftrack-next" onclick="ftrack_move_page(1)">Next</button></div>
       <div id="ftrack-list" style="flex:1;overflow:auto;background:var(--bg);"></div>
     </div>
 
@@ -908,7 +947,7 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
                 <button class="btn" onclick="load_scene(true)" title="Reload Scene">Refresh Cw</button>
               </div>
             </div>
-            <input type="search" class="inp" id="sceneSearch" placeholder="Search..." oninput="filter_scene()">
+            <input type="search" class="inp" id="sceneSearch" placeholder="Search loaded branches" oninput="schedule_scene_filter()">
             <button class="btn" hidden onclick="load_scene(true,true)" title="Include persistent objects. This may pause the game.">Full hierarchy</button>
             <span id="scene-error" role="status"></span>
           </div>
@@ -919,6 +958,7 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
 <section class="ue insp">
   <div class="ue_title"><span title="Windows">Inspector</span><button class="close_all" onclick="ue_close()">Close All</button><button class="minimize" onclick="this.parentElement.parentElement.classList.toggle('fold')">—</button></div>
   <div class="ue_chips" id="ue_chips"></div>
+  <div id="scene-reference" role="status"></div>
   <div id="scene-insp" class="ue_scroll"></div>
   <div id="ue_info" hidden>
     <div class="ue_line" id="ue_type"></div>
@@ -932,7 +972,7 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
 </section>
 <section class="ue">
   <div class="ue_title"><span title="Windows">Lua Console</span><button class="minimize" onclick="this.parentElement.parentElement.classList.toggle('fold')">—</button></div>
-  <div class="ue_code"><pre id="ue_highlight"></pre><textarea id="ue_editor" autocomplete="off" spellcheck="false" wrap="off"></textarea><div class="ue_pop" id="ue_popup" hidden></div></div>
+  <div class="ue_code"><pre id="ue_highlight" aria-hidden="true"></pre><textarea id="ue_editor" aria-label="Hierarchy Lua console" autocomplete="off" autocapitalize="off" spellcheck="false" wrap="off"></textarea><div class="ue_pop" id="ue_popup" hidden></div></div>
   <div class="ue_bar"><button class="compile" onclick="ue_compile()">Compile</button><button class="light" onclick="ue_reset()">Reset</button><select aria-label="Help" onchange="if(this.value)window.open(this.value,'_blank','noopener');this.selectedIndex=0"><option value="">Help</option><option value="https://silenterased.github.io/BNMExplorer/">LuaBNM</option><option value="https://silenterased.github.io/BNMExplorer/llms.txt">llms.txt</option></select><label><input type="checkbox" id="ue_ctrl" checked>Compile on Ctrl+R</label><label><input type="checkbox" id="ue_suggest" checked>Suggestions</label><label><input type="checkbox" id="ue_indent" checked>Auto-indent</label></div>
   <section class="ue_log_box">
     <div class="ue_title"><span title="Windows">Log</span><button class="minimize" onclick="this.parentElement.parentElement.classList.toggle('fold')">—</button></div>
@@ -970,7 +1010,7 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
           <div class="hier-hdr"><span style="font-weight:700;">Target Object</span></div>
           <div style="padding:10px;display:flex;flex-direction:column;gap:8px;">
             <div>
-              <label style="color:var(--fg-dim);display:block;margin-bottom:3px;font-weight:600;">Address</label>
+              <label for="ctrl-addr" style="color:var(--fg-dim);display:block;margin-bottom:3px;font-weight:600;">Address</label>
               <div style="display:flex;gap:4px;">
                 <input class="inp" id="ctrl-addr" value="0x0">
                 <button class="btn btn-blu" onclick="open_ctrl_instance_picker()" title="Pick live instance">Mouse Pointer Click</button>
@@ -980,9 +1020,9 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
               <input type="checkbox" id="ctrl-static" onchange="document.getElementById('ctrl-addr').disabled=this.checked;if(this.checked)document.getElementById('ctrl-addr').value='0x0';">
               <label for="ctrl-static" style="color:var(--fg-dim);font-weight:600;">Static (no instance)</label>
             </div>
-            <div><label style="color:var(--fg-dim);display:block;margin-bottom:3px;font-weight:600;">Assembly</label><input class="inp" id="ctrl-asm"></div>
-            <div><label style="color:var(--fg-dim);display:block;margin-bottom:3px;font-weight:600;">Namespace</label><input class="inp" id="ctrl-ns"></div>
-            <div><label style="color:var(--fg-dim);display:block;margin-bottom:3px;font-weight:600;">Class</label><input class="inp" id="ctrl-cls"></div>
+            <div><label for="ctrl-asm" style="color:var(--fg-dim);display:block;margin-bottom:3px;font-weight:600;">Assembly</label><input class="inp" id="ctrl-asm"></div>
+            <div><label for="ctrl-ns" style="color:var(--fg-dim);display:block;margin-bottom:3px;font-weight:600;">Namespace</label><input class="inp" id="ctrl-ns"></div>
+            <div><label for="ctrl-cls" style="color:var(--fg-dim);display:block;margin-bottom:3px;font-weight:600;">Class</label><input class="inp" id="ctrl-cls"></div>
             <button class="btn btn-grn" style="justify-content:center;" onclick="load_controller()"> Inspect Target</button>
           </div>
         </div>
@@ -993,24 +1033,26 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
     <div class="panel" id="pnl-loops" style="padding:10px;flex-direction:column;gap:6px;">
       <div style="display:flex;justify-content:space-between;align-items:center;background:var(--bg3);padding:8px 12px;border-radius:var(--rad-md);border:1px solid var(--brd);">
         <span style="font-weight:700;">Active loops</span>
-        <button class="btn btn-red" onclick="remove_all_loops()"> Stop All</button>
+        <button class="btn btn-red" id="loops-stop-all" disabled onclick="remove_all_loops()"> Stop All</button>
       </div>
+      <div id="loops-status" role="status"></div>
+      <div class="paged_tools" id="loops-pages" hidden><span id="loops-range"></span><button class="btn" id="loops-prev" onclick="loops_move_page(-1)">Previous</button><button class="btn" id="loops-next" onclick="loops_move_page(1)">Next</button></div>
       <div id="loops-list" style="margin-top:6px;"></div>
     </div>
 
     <div class="panel" id="pnl-scanner" style="flex-direction:column;gap:10px;padding:12px;overflow:auto">
-      <strong>Active scripts · Numeric fields</strong>
-      <div style="display:flex;flex-wrap:wrap;gap:6px">
-        <select id="scan-mode" aria-label="Comparison"><option value="exact">Exact value</option><option value="bytes">Byte signature</option><option value="any">All numbers</option><option value="changed">Changed</option><option value="same">Unchanged</option></select>
-        <input id="scan-value" aria-label="Value or bytes" placeholder="123132 or FC E0 ?? 00" onkeydown="if(event.key==='Enter')scanRun(false)">
-        <button class="btn" onclick="scanRun(false)">First scan</button>
-        <button class="btn" onclick="scanRun(true)">Next scan</button>
+      <div><strong>Scanner</strong><div class="scan_hint">Search numeric fields on active scripts. Byte patterns apply to a single field.</div></div>
+      <div class="scan_controls">
+        <label>Comparison <select id="scan-mode" onchange="scan_sync_controls()"><option value="exact">Exact value</option><option value="bytes">Byte signature</option><option value="any">All numbers</option><option value="changed">Changed</option><option value="same">Unchanged</option></select></label>
+        <input id="scan-value" aria-label="Value or bytes" placeholder="Numeric value" onkeydown="if(event.key==='Enter')scanRun(scanEl('first').disabled&& !scanEl('next').disabled)">
+        <button class="btn" id="scan-first" onclick="scanRun(false)">First scan</button>
+        <button class="btn" id="scan-next" disabled onclick="scanRun(true)">Next scan</button>
         <button class="btn" id="scan-stop" disabled onclick="scanController?.abort()">Stop</button>
       </div>
-      <div id="scan-status" role="status">Search up to 8,192 active scripts. Byte patterns match within one field.</div>
-      <div><input id="scan-filter" placeholder="Filter class or field" oninput="scanRender()"> <span id="scan-count"></span></div>
-      <div id="scan-list" style="overflow:auto;min-height:120px;flex:1"></div>
-      <button class="btn" hidden id="scan-more" onclick="scanLimit+=100;scanRender()">Show more</button>
+      <div id="scan-status" role="status">Search up to 8,192 active scripts. Next scan narrows the previous results.</div>
+      <div class="scan_results_bar"><input id="scan-filter" aria-label="Filter results" placeholder="Filter by class, field, type or value" oninput="scan_schedule_render()"> <span id="scan-count"></span></div>
+      <div id="scan-list" tabindex="0" aria-label="Scanner results"></div>
+      <div class="scan_results_bar"><button class="btn" hidden id="scan-prev" onclick="scan_change_page(-1)">Previous results</button><button class="btn" hidden id="scan-more" onclick="scan_change_page(1)">Next results</button></div>
     </div>
     <div class="panel" id="pnl-calls" style="padding:0;flex-direction:column;">
       <div style="background:var(--bg3);padding:8px 12px;border-bottom:1px solid var(--brd);display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -1022,18 +1064,19 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
         <input class="inp" id="calls-cls" placeholder="Class" style="width:130px;">
         <button class="btn" onclick="calls_watch()"> Watch class</button>
         <button class="btn btn-org" id="calls-pause-btn" onclick="calls_toggle_pause()"> Pause</button>
-        <button class="btn" onclick="calls_clear()"> Clear</button>
+        <button class="btn" id="calls-clear" onclick="calls_clear()"> Clear</button>
         <button class="btn" onclick="calls_download()">Download logs</button>
         <button class="btn" onclick="calls_show_methods()"> Manage methods</button>
         <button class="btn btn-red" onclick="calls_unwatch(0)"> Stop all</button>
       </div>
       <div style="padding:4px 12px;border-bottom:1px solid var(--brd);display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;">
         <span id="calls-status" style="color:var(--fg-dim);flex:1;">Nothing watched yet</span>
-        <input class="inp" id="calls-filter" placeholder="Filter calls or arguments" oninput="calls_render()" style="width:150px;">
-        <span>Rate/s per method</span><input class="inp" id="calls-limit" type="number" value="100" onchange="calls_config()" style="width:70px;">
-        <span title="Total capture budget per second. Zero disables the combined limit.">Total/s</span><input class="inp" id="calls-total-limit" type="number" min="0" max="100000" value="800" onchange="calls_config()" style="width:72px;">
+        <input class="inp" id="calls-filter" placeholder="Filter calls, args or thread" oninput="calls_render()" style="width:150px;">
+        <span>Rate/s per method</span><input class="inp" id="calls-limit" type="number" min="0" max="100000" required aria-label="Rate per method" value="100" onchange="calls_config()" style="width:70px;">
+        <span title="Total capture budget per second. Zero disables the combined limit.">Total/s</span><input class="inp" id="calls-total-limit" type="number" min="0" max="100000" required aria-label="Total rate" value="800" onchange="calls_config()" style="width:72px;">
         <label style="display:flex;gap:4px;align-items:center;"><input type="checkbox" id="calls-follow" onchange="calls_render()" checked> follow</label>
       </div>
+      <div class="calls_coverage"><strong id="calls-feed" role="status">Waiting for connection</strong> · Only watched methods are shown. Scene watch excludes lifecycle callbacks and constructors; limits or capture errors can also omit calls. <span id="calls-status-state" role="status"></span></div>
       <div class="callers" id="calls-callers" style="display:none;"></div>
       <div class="call_heading"><span>Time (s)</span><span style="flex:1">Class · Method (arguments)</span><button class="btn" onclick="calls_show_methods(true)">Ignored</button></div>
       <div id="calls-log" style="flex:1;overflow:auto;background:var(--bg);"></div>
@@ -1115,8 +1158,8 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
         <div class="ws-main">
           <div class="ws-tabs" id="ws-tabs"></div>
           <div class="ws-edit">
-            <pre class="ws-gutter" id="ws-gutter">1</pre>
-            <div class="hl-wrap"><pre class="hl-pre" id="lua-hl"></pre><textarea id="lua-editor" spellcheck="false" wrap="off" autocomplete="off" autocapitalize="off"></textarea><div class="ac-pop" id="lua-ac"></div><div class="ws-large-note" id="ws-large-note" hidden>Large file mode: plain text editing; syntax highlighting, line numbers and autocomplete paused.</div></div>
+            <pre class="ws-gutter" id="ws-gutter" aria-hidden="true"></pre>
+            <div class="hl-wrap"><pre class="hl-pre" id="lua-hl" aria-hidden="true"></pre><textarea id="lua-editor" aria-label="Lua workspace editor" spellcheck="false" wrap="off" autocomplete="off" autocapitalize="off"></textarea><div class="ac-pop" id="lua-ac"></div><div class="ws-large-note" id="ws-large-note" hidden>Large file: syntax highlighting and line numbers stay on. Autocomplete is paused.</div></div>
             <div class="ws-empty" id="ws-empty">Open a file from the workspace</div>
           </div>
           <div class="ws-out-hdr">
@@ -1132,7 +1175,7 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
       <div style="background:var(--bg3);padding:10px 12px;border:1px solid var(--brd);border-radius:var(--rad-md);display:flex;flex-direction:column;gap:8px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span style="font-weight:700;font-size:12px;">Startup Manager</span>
-          <span class="badge" id="mgr-state">?</span>
+          <span class="badge" id="mgr-state">?</span><span id="mgr-connection" role="status"></span>
           <span style="flex:1;"></span>
           <button class="btn btn-grn" id="mgr-resume" onclick="mgr_resume()"> Resume now</button>
         </div>
@@ -1145,24 +1188,24 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
           <input type="checkbox" id="mgr-hold" onchange="mgr_save()">
           <label for="mgr-hold" style="font-weight:600;">Freeze on next launch</label>
           <span style="flex:1;"></span>
-          <span style="color:var(--fg-dim);">Timeout (sec, 0 = none)</span>
-          <input class="inp" id="mgr-timeout" type="number" value="0" style="width:90px;" onchange="mgr_save()">
+          <label for="mgr-timeout" style="color:var(--fg-dim);">Timeout (sec, 0 = none)</label>
+          <input class="inp" id="mgr-timeout" type="number" min="0" max="2147483647" step="1" value="0" style="width:90px;" onchange="mgr_save()">
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <input type="checkbox" id="mgr-autolua" onchange="mgr_save()">
           <label for="mgr-autolua" style="font-weight:600;">Auto Lua on launch</label>
-          <input class="inp" id="mgr-autopath" style="flex:1;min-width:160px;font-family:var(--mono);" placeholder="main.lua" onchange="mgr_save()">
-          <button class="btn btn-blu" onclick="mgr_run_auto()"> Test run now</button>
+          <input class="inp" id="mgr-autopath" aria-label="Auto Lua file" style="flex:1;min-width:160px;font-family:var(--mono);" placeholder="main.lua" onchange="mgr_save()">
+          <button class="btn btn-blu" id="mgr-run" onclick="mgr_run_auto()"> Test run now</button>
         </div>
       </div>
       <div style="background:var(--bg2);padding:10px 12px;border:1px solid var(--brd);border-radius:var(--rad-md);display:flex;flex-direction:column;gap:6px;">
         <div style="display:flex;gap:8px;flex-wrap:wrap;color:var(--fg-dim);font-size:12px;">
-          <span>boots: <b id="mgr-boots" style="color:var(--fg);">0</b></span>
+          <span id="mgr-feedback" role="status"></span><span>boots: <b id="mgr-boots" style="color:var(--fg);">0</b></span>
           <span>resumed: <b id="mgr-resumed" style="color:var(--fg);">0</b></span>
           <span>last hold: <b id="mgr-lasthold" style="color:var(--fg);">-</b></span>
           <span>config: <b id="mgr-config" style="color:var(--fg);font-family:var(--mono);">-</b></span>
         </div>
-        <div style="color:var(--fg-dim);font-size:12px;text-transform:uppercase;letter-spacing:.5px;">Last Auto Lua output</div>
+        <div id="mgr-output-title" style="color:var(--fg-dim);font-size:12px;text-transform:uppercase;letter-spacing:.5px;">Last Auto Lua output</div>
         <pre id="mgr-output" style="margin:0;background:var(--bg);border:1px solid var(--brd);padding:6px 8px;color:var(--type);font-family:var(--mono);font-size:12px;white-space:pre-wrap;max-height:200px;overflow:auto;">-</pre>
       </div>
     </div>
@@ -1172,8 +1215,11 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
         <canvas id="signal-canvas"></canvas>
         <div class="signal-empty" id="signal-empty">Waiting for a Unity camera stream.<br>Run <code>freecamera_h265.lua</code> from Lua Workspace on the main thread.</div>
         <div class="signal-hud">
-          <span class="signal-status" id="signal-status">Signal idle</span>
-          <select class="inp" id="signal-mode" onchange="signal_set_mode(this.value)" style="width:155px;height:24px;">
+          <div class="signal-status">
+            <div id="signal-status">Signal idle</div>
+            <div id="signal-capture-stats" hidden></div>
+          </div>
+          <select class="inp" id="signal-mode" aria-label="Mouse mode" onchange="signal_set_mode(this.value)" style="width:155px;height:24px;">
             <option value="locked">Centered mouse</option>
             <option value="free">Free mouse</option>
           </select>
@@ -1186,7 +1232,7 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
     </div>
 
     <div class="panel" id="pnl-settings">
-      <form id="ui_preferences">
+      <form id="ui_preferences"><span id="appearance-status" role="status"></span>
         <div class="ue_title" data-icon="settings">Appearance</div>
         <label>Interface font<select name="font"><option value="bundled">Explorer Sans</option><option value="arial">Arial</option><option value="system">System</option><option value="mono">Monospace</option></select></label>
         <label>Text size<select name="size"><option value="12">12 px</option><option value="13">13 px</option><option value="14">14 px</option><option value="15">15 px</option><option value="16">16 px</option></select></label>
@@ -1205,7 +1251,7 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
         <label>End color<input name="end_color" type="color" value="#ff781f"></label>
         <label>End opacity<input name="end_alpha" type="number" min="0" max="1" step="0.01" value="1" required></label>
         <div class="highlight_actions"><button type="submit" class="btn btn-blu">Apply</button><button type="button" class="btn" id="highlight_defaults">Restore defaults</button></div>
-        <output id="highlight_status" aria-live="polite">Saved in this browser.</output>
+        <output id="highlight_status" aria-live="polite">Using default highlight preferences.</output>
       </form>
       <details style="padding:8px"><summary>Font license</summary><pre style="white-space:pre-wrap">Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: Liberation Fonts
@@ -1320,9 +1366,9 @@ License: SIL-OFL-1.1
       <div style="display:flex;align-items:center;gap:8px;background:var(--bg3);padding:10px 12px;border:1px solid var(--brd);border-radius:var(--rad-md);">
         <span style="font-weight:700;">Runtime</span>
         <span style="flex:1;"></span>
-        <button class="btn" onclick="runtime_info_refresh()">Refresh</button>
+        <button class="btn" id="runtime-info-refresh" onclick="runtime_info_refresh()">Refresh</button>
       </div>
-      <div id="runtime-info-status" style="color:var(--fg-dim);font-size:12px;">Not loaded</div>
+      <div id="runtime-info-status" role="status" style="color:var(--fg-dim);font-size:12px;">Not loaded</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <div style="flex:1;min-width:180px;background:var(--bg2);padding:10px 12px;border:1px solid var(--brd);border-radius:var(--rad-md);">
           <div style="color:var(--fg-dim);font-size:12px;text-transform:uppercase;">Unity version</div>
@@ -1341,6 +1387,7 @@ License: SIL-OFL-1.1
         <span style="font-weight:700;">Renamed IL2CPP methods</span>
         <span id="runtime-info-count" style="margin-left:auto;color:var(--fg-dim);font-size:12px;">-</span>
       </div>
+      <div class="paged_tools"><input type="search" class="inp" id="runtime-info-filter" placeholder="Filter loaded method names" oninput="runtime_info_page=0;runtime_info_render()"><button class="btn" id="runtime-info-prev" disabled onclick="runtime_info_move_page(-1)">Previous</button><button class="btn" id="runtime-info-next" disabled onclick="runtime_info_move_page(1)">Next</button></div>
       <div id="runtime-info-methods" style="background:var(--bg2);border:1px solid var(--brd);border-radius:var(--rad-md);overflow:auto;max-height:55vh;"></div>
     </div>
 
@@ -1462,6 +1509,8 @@ let all_cls_cache=null;
 
 let selected_go_addr=null;
 let scene_inspect_generation=0;
+let navigation_epoch=0;
+let scene_reference=null;
 let scene_inspect_pending=0;
 let scene_load_generation=0;
 
@@ -1492,14 +1541,87 @@ function toggle_sidebar(open){
   else{sb.classList.remove('open');ov.classList.remove('open');}
 }
 
+let instances_request=0;
 async function load_instances(){
-  document.getElementById('inst-list').innerHTML='Loading...';
-  let d=await fetch(`/api/instances?a=${encodeURIComponent(cur_asm)}&ns=${encodeURIComponent(cur_ns)}&n=${encodeURIComponent(cur_cls)}`).then(r=>r.json());
-  if(d.error){document.getElementById('inst-list').innerHTML=`<div style="color:var(--mth);padding:12px;">${esc(d.error)}</div>`;return;}
-  let h=`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><span>Found instances: ${d.instances.length}</span><button class="btn btn-sm" onclick="clear_highlight(this)">Clear highlight</button><button class="btn btn-blu" onclick="open_static_controller()"> Open Static</button></div><table class="table"><tr><th>Address</th><th>Name</th><th>Action</th></tr>`;
-  for(let i of d.instances)
-    h+=`<tr><td><span class="c-nm">0x${i.addr}</span></td><td><span class="c-st">"${esc(i.name)}"</span></td><td><button class="btn btn-blu" onclick="open_controller('0x${i.addr}')"> Open</button> <button class="btn btn-sm" onclick="highlight_one(this,'${i.addr}')">Highlight</button></td></tr>`;
-  document.getElementById('inst-list').innerHTML=h+'</table>';
+  const request=++instances_request, selection=[cur_asm,cur_ns,cur_cls];
+  const [asm,ns,cls]=selection, list=document.getElementById('inst-list');
+  if(!cls){list.textContent='Select a class first.';return;}
+  list.textContent='Loading…';
+  let data;
+  try{
+    const params=new URLSearchParams({a:asm,ns,n:cls});
+    const response=await fetch('/api/instances?'+params);
+    data=await response.json();
+    if(response.ok===false||data.error||!Array.isArray(data.instances))throw Error(data.error||'Invalid response');
+  }catch(error){data={error:error.message};}
+  if(request!==instances_request||asm!==cur_asm||ns!==cur_ns||cls!==cur_cls)return;
+  const refresh=document.createElement('button');
+  refresh.className='btn btn-sm';
+  refresh.textContent=data.error?'Retry':'Refresh';
+  refresh.onclick=load_instances;
+  if(data.error){
+    list.textContent='Could not load instances: '+data.error+' ';
+    list.append(refresh);
+    return;
+  }
+  const entries=data.instances.flatMap(instance=>{
+    const addr=String(instance?.addr??'');
+    return /^[a-f0-9]{1,16}$/i.test(addr)&&!/^0+$/.test(addr)?[{addr,name:instance.name}]:[];
+  });
+  const skipped=data.instances.length-entries.length;
+  const controls=document.createElement('div');
+  controls.style.cssText='display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px';
+  const filter=document.createElement('input');
+  filter.className='inp';
+  filter.type='search';
+  filter.placeholder='Filter by name or address';
+  filter.setAttribute('aria-label',filter.placeholder);
+  const summary=document.createElement('span');
+  summary.setAttribute('role','status');
+  const clear=document.createElement('button');
+  clear.className='btn btn-sm';
+  clear.textContent='Clear highlight';
+  clear.onclick=()=>clear_highlight(clear);
+  const open_static=document.createElement('button');
+  open_static.className='btn btn-blu';
+  open_static.textContent='Open Static';
+  open_static.onclick=open_static_controller;
+  controls.append(summary,refresh,filter,clear,open_static);
+  const content=document.createElement('div');
+  const page_controls=document.createElement('div');
+  page_controls.style.cssText='display:flex;gap:6px;margin-top:8px';
+  const prev=document.createElement('button'), next=document.createElement('button');
+  prev.className=next.className='btn btn-sm';
+  prev.textContent='Previous';
+  next.textContent='Next';
+  page_controls.append(prev,next);
+  let page=0, frame=0;
+  const page_size=200;
+  function paint_instances(){
+    const query=filter.value.trim().toLowerCase();
+    const matches=query?entries.filter(entry=>(String(entry.name??'')+' 0x'+entry.addr).toLowerCase().includes(query)):entries;
+    page=Math.min(page,Math.max(0,Math.ceil(matches.length/page_size)-1));
+    const start=page*page_size, end=Math.min(matches.length,start+page_size);
+    summary.textContent='Found instances: '+entries.length+' (active only)'+(skipped?' · '+skipped+' invalid entries omitted':'')
+      +(query?' · '+matches.length+' matched':'')+(matches.length>page_size?' · Showing '+(start+1)+'–'+end:'');
+    prev.disabled=page===0;
+    next.disabled=end>=matches.length;
+    page_controls.style.display=matches.length<=page_size?'none':'flex';
+    if(!matches.length){content.textContent=query?'No instances match the filter.':'No active instances found.';return;}
+    let markup='<table class="table"><tr><th>Address</th><th>Name</th><th>Action</th></tr>';
+    for(const entry of matches.slice(start,end))
+      markup+=`<tr><td><span class="c-nm">0x${entry.addr}</span></td><td><span class="c-st">"${esc(entry.name)}"</span></td><td><button class="btn btn-blu" onclick="open_controller('0x${entry.addr}')"> Open</button> <button class="btn btn-sm" onclick="highlight_one(this,'${entry.addr}')">Highlight</button></td></tr>`;
+    content.innerHTML=markup+'</table>';
+  }
+  filter.oninput=()=>{
+    page=0;
+    if(frame)return;
+    frame=requestAnimationFrame(()=>{frame=0;paint_instances();});
+  };
+  prev.onclick=()=>{if(page){--page;paint_instances();}};
+  next.onclick=()=>{++page;paint_instances();};
+  list.replaceChildren(controls,content,page_controls);
+  paint_instances();
 }
 
 function open_controller(addr){
@@ -1544,8 +1666,8 @@ function merge_branch(parent,items,next){
   const removed=[...old.keys()];
   while(removed.length){
     const address=removed.pop();
-    if(address===parent||!scene_pages.has(address))continue;
-    for(const child of scene_pages.get(address).items)removed.push(child.addr);
+    if(address===parent)continue;
+    for(const child of scene_pages.get(address)?.items||[])removed.push(child.addr);
     scene_pages.delete(address);
     open_scene_nodes.delete(address);
     scene_requests.delete(address);
@@ -1554,7 +1676,7 @@ function merge_branch(parent,items,next){
   return changed;
 }
 
-async function fetch_branch(parent,more=false){
+async function fetch_branch(parent,more=false,repaint=true){
   const token=Symbol(),previous=scene_pages.get(parent);
   if(more&&!previous?.next)return;
   scene_requests.set(parent,token);
@@ -1570,8 +1692,11 @@ async function fetch_branch(parent,more=false){
       items.push(...result.nodes);
       page=result.next;
     }while(page&&items.length<wanted);
-    if(merge_branch(parent,items,page))filter_scene();
-    document.getElementById('scene-error').textContent='';
+    const changed=merge_branch(parent,items,page);
+    const status=document.getElementById('scene-error');
+    if(status.textContent)status.textContent='';
+    if(changed&&repaint)filter_scene();
+    return changed?'changed':true;
   }catch(error){
     if(scene_requests.get(parent)===token){
       if(live_sync_active)toggle_live_sync();
@@ -1597,9 +1722,16 @@ async function load_scene(manual_reload,full=false){
   scene_requests.clear();
   if(!full){
     if(await fetch_branch('0')===false)return;
-    if(manual_reload)for(const parent of [...open_scene_nodes]){
-      if(generation!==scene_load_generation)return;
-      await fetch_branch(parent);
+    if(manual_reload){
+      let changed=false;
+      for(const parent of [...open_scene_nodes]){
+        if(generation!==scene_load_generation)return;
+        if(!open_scene_nodes.has(parent))continue;
+        const result=await fetch_branch(parent,false,false);
+        if(result===false)break;
+        changed=changed||result==='changed';
+      }
+      if(changed&&generation===scene_load_generation)filter_scene();
     }
     return;
   }
@@ -1620,11 +1752,19 @@ async function load_scene(manual_reload,full=false){
     }
     document.getElementById('scene-error').textContent='';
     filter_scene();
-  }catch(error){document.getElementById('scene-error').textContent=error.message;}
+  }catch(error){if(generation===scene_load_generation)document.getElementById('scene-error').textContent=error.message;}
 }
 
+let scene_filter_frame=0;
+function schedule_scene_filter(){
+  if(scene_filter_frame)return;
+  scene_filter_frame=requestAnimationFrame(()=>{
+    scene_filter_frame=0;
+    filter_scene();
+  });
+}
 function filter_scene(){
-  const q=document.getElementById('sceneSearch').value.toLowerCase();
+  const q=document.getElementById('sceneSearch').value.trim().toLowerCase();
   visible_rows=[];
   const seen=new Set();
   function visit(parent,depth){
@@ -1640,6 +1780,7 @@ function filter_scene(){
     if(page.next)visible_rows.push({parent,depth});
   }
   visit('0',0);
+  render_scene_reference();
   const tree=document.getElementById('scene-tree');
   tree.onscroll=()=>{
     if(!tree.scheduled)tree.scheduled=requestAnimationFrame(()=>{tree.scheduled=0;paint_scene();});
@@ -1653,6 +1794,7 @@ function paint_scene(){
   const start=Math.max(0,Math.min(visible_rows.length-1,Math.floor(tree.scrollTop/height))-6);
   const end=Math.min(visible_rows.length,start+Math.ceil((tree.clientHeight||600)/height)+14);
   let html='<div style="height:'+start*height+'px"></div>';
+  if(!visible_rows.length&&scene_pages.has('0'))html+='<div class="empty-pane">'+(document.getElementById('sceneSearch').value.trim()?'No matches in loaded branches.':'No objects returned by the hierarchy.')+'</div>';
   for(let i=start;i<end;i++){
     const {item,depth,open,parent}=visible_rows[i];
     if(!item){html+='<button class="btn" style="height:'+height+'px" onclick="fetch_branch(\''+parent+'\',true)">Load more</button>';continue;}
@@ -1666,7 +1808,7 @@ async function toggle_scene_expand(address){
   if(open_scene_nodes.has(address))open_scene_nodes.delete(address);
   else{
     open_scene_nodes.add(address);
-    if(!legacy_mode&&!scene_pages.has(address))await fetch_branch(address);
+    if(!legacy_mode&&!scene_pages.has(address)&&await fetch_branch(address)===false)open_scene_nodes.delete(address);
   }
   filter_scene();
 }
@@ -1718,10 +1860,12 @@ async function live_tick(){
       const request_id=scene_inspect_generation;
       let d=await fetch(`/api/scene/inspect?addr=${inspected_addr}`).then(r=>r.json()).catch(()=>null);
       if(request_id===scene_inspect_generation&&selected_go_addr===inspected_addr&&d&&!d.error){
+        if(scene_reference?.addr===inspected_addr&&typeof d.active==='boolean'&&scene_reference.inactive===d.active){
+          scene_reference.inactive=!d.active;
+          render_scene_reference();
+        }
         if(d.stale||!d.addr){
-          document.getElementById('scene-insp').innerHTML='<div style="padding:30px;text-align:center;color:var(--mth);">GameObject unavailable or not in a loaded scene. Refresh and retry.</div>';
-          selected_go_addr=null;
-          insp_sig='';
+          clear_scene_selection(inspected_addr);
         }else if(insp_signature(d)!==insp_sig){
           let insp=document.getElementById('scene-insp');
           let ae=document.activeElement;
@@ -1805,10 +1949,39 @@ function update_transform_inputs_live(t){
   if(sinp.length===3&&t.s){t.s.forEach((v,i)=>{if(document.activeElement!==sinp[i])sinp[i].value=v;});}
 }
 
-async function inspect_go(addr,refresh=false,component_addr='',field_name=''){
+function render_scene_reference(){
+  const target=document.getElementById('scene-reference');
+  if(!scene_reference||scene_reference.addr!==selected_go_addr){target.textContent='';return;}
+  const details=[];
+  if(scene_reference.inactive)details.push('Object exists and is inactive (activeSelf).');
+  if(!visible_rows.some(row=>row.item?.addr===scene_reference.addr))
+    details.push('Opened by reference; this object is not in the visible hierarchy.');
+  if(scene_reference.component_missing)details.push('Component details are not available in Scene; reselect the object to retry.');
+  target.textContent=details.join(' ');
+}
+function clear_scene_selection(addr){
+  const key=String(addr).toLowerCase();
+  ue_tabs.delete('g'+key);
+  for(const [id,tab] of ue_tabs)if(String(tab.go).toLowerCase()===key)ue_tabs.delete(id);
+  ue_active=null;
+  selected_go_addr=null;
+  selected_go_name='';
+  scene_reference=null;
+  insp_sig='';
+  ue('info').hidden=ue('members').hidden=true;
+  const panel=document.getElementById('scene-insp');
+  panel.hidden=false;
+  panel.textContent='GameObject unavailable or not in a loaded scene. Refresh and retry.';
+  ue_chips();
+  render_scene_reference();
+  document.getElementById('scene-tree').scene_markup=null;
+  paint_scene();
+}
+
+async function inspect_go(addr,refresh=false,component_addr='',field_name='',from_reference=false){
   addr=String(addr).replace(/^0x/i,'').toLowerCase();
   if(!/^[0-9a-f]{1,16}$/.test(addr)||/^0+$/.test(addr))return;
-  if(!refresh){ue_active=null;ue('info').hidden=ue('members').hidden=true;document.getElementById('scene-insp').hidden=false;document.getElementById('scene-insp').textContent='Loading object…';}
+  if(!refresh){ue_active=null;scene_reference=null;render_scene_reference();ue('info').hidden=ue('members').hidden=true;document.getElementById('scene-insp').hidden=false;document.getElementById('scene-insp').textContent='Loading object…';}
   if(!refresh)document.querySelector('#pnl-scene .scene-mgr').classList.add('viewing');
   const requestId=++scene_inspect_generation;
   scene_inspect_pending=requestId;
@@ -1816,7 +1989,12 @@ async function inspect_go(addr,refresh=false,component_addr='',field_name=''){
   let el=document.querySelector(`[data-go="${addr}"]`);
   if(el)el.classList.add('active');
   selected_go_addr=addr;
-  let d=await fetch(`/api/scene/inspect?addr=${encodeURIComponent(addr)}`).then(r=>r.json()).catch(()=>({error:'request failed'}));
+  const d=await fetch(`/api/scene/inspect?addr=${encodeURIComponent(addr)}`).then(async response=>{
+    const data=await response.json();
+    if(data?.error)return data;
+    if(!response.ok||!data||typeof data!=='object'||Array.isArray(data))return {error:'Could not inspect the GameObject. Refresh and retry.'};
+    return data;
+  }).catch(()=>({error:'Could not inspect the GameObject. Refresh and retry.'}));
   if(scene_inspect_pending===requestId)scene_inspect_pending=0;
   if(requestId!==scene_inspect_generation||selected_go_addr!==addr)return;
   if(d.error){
@@ -1825,14 +2003,14 @@ async function inspect_go(addr,refresh=false,component_addr='',field_name=''){
     return;
   }
   if(d.stale||!d.addr){
-    document.getElementById('scene-insp').innerHTML='<div style="padding:30px;text-align:center;color:var(--mth);">GameObject unavailable or not in a loaded scene. Refresh and retry.</div>';
-    selected_go_addr=null;
+    clear_scene_selection(addr);
     return;
   }
   selected_go_name=d.name||"GameObject";
+  if(from_reference||scene_reference?.addr===addr)scene_reference={addr,inactive:d.active===false,component_missing:false};
   insp_sig=insp_signature(d);
   let h=`<div class="insp-hdr">
-    <input type="checkbox" ${d.active?'checked':''} onchange="update_go('${d.addr}','gameobject','active',this.checked)">
+    <input type="checkbox" aria-label="GameObject active (activeSelf)" ${d.active?'checked':''} onchange="update_go('${d.addr}','gameobject','active',this.checked)">
     <div class="ico" style="color:var(--type)"></div>
     <input type="text" class="inp" value="${esc(d.name)}" onchange="update_go('${d.addr}','gameobject','name',this.value)">
     <button class="btn btn-grn" style="padding:4px 8px;" onclick="open_add_comp('${d.addr}')" title="Add Component"> Add</button>
@@ -1852,8 +2030,12 @@ async function inspect_go(addr,refresh=false,component_addr='',field_name=''){
   if(component_addr){
     const component=(d.scripts||[]).find(sc=>String(sc.addr).toLowerCase()===String(component_addr).toLowerCase());
     if(component){ue('filter').value=field_name;await ue_open({key:'r'+component.addr,label:'[R] '+component.name+' "'+d.name+'"',go:d.addr,name:d.name,component});}
-    else if(field_name)ue_log('Component not returned by the scene inspector; refresh the object.');
+    else {
+      if(scene_reference)scene_reference.component_missing=true;
+      ue_log('Component not returned by the scene inspector; refresh the object.');
+    }
   }
+  render_scene_reference();
 }
 
 async function delete_go(addr){
@@ -1863,6 +2045,8 @@ async function delete_go(addr){
   scene_inspect_generation++;
   document.getElementById('scene-insp').innerHTML='<div style="padding:30px;text-align:center;color:var(--fg-dim);">Destroy scheduled</div>';
   selected_go_addr=null;
+  scene_reference=null;
+  render_scene_reference();
   await new Promise(resolve=>setTimeout(resolve,350));
   await load_scene(true);
 }
@@ -1927,16 +2111,28 @@ async function open_object_ref(raw,field_name=''){
   let addr=String(raw).replace(/^0x/i,'').split(' ')[0].toLowerCase();
   if(!/^[0-9a-f]{1,16}$/.test(addr)||/^0+$/.test(addr))return;
   const request_id=++scene_inspect_generation;
+  const origin=navigation_epoch;
   scene_inspect_pending=request_id;
-  let d=await fetch(`/api/object/info?addr=${addr}`).then(r=>r.json()).catch(()=>null);
+  let d;
+  try{
+    const response=await fetch(`/api/object/info?addr=${addr}`);
+    const data=await response.json();
+    d=!response.ok?{lookup_error:data?.error||'HTTP '+response.status}:data;
+  }catch(error){d={lookup_error:'Could not reach the object inspector. Retry the reference.'};}
   if(scene_inspect_pending===request_id)scene_inspect_pending=0;
-  if(request_id!==scene_inspect_generation)return;
-  if(!d||!d.ok){alert(d?.error||'Object is no longer valid');return;}
+  if(request_id!==scene_inspect_generation||origin!==navigation_epoch)return;
+  if(d?.lookup_error){alert(d.lookup_error);return;}
+  if(!d||typeof d.ok!=='boolean'){alert(d?.error||'Object inspector returned an incomplete response. Retry the reference.');return;}
+  if(!d.ok){alert(d.error||'Object unavailable. Refresh the source list and retry.');return;}
   if(d.kind==='gameobject'||d.kind==='component'){
-    if(!d.go){alert('GameObject not found');return;}
+    const owner=String(d.go||'').replace(/^0x/i,'');
+    if(!/^[a-f0-9]{1,16}$/i.test(owner)||/^0+$/.test(owner)){
+      alert('Object lookup succeeded, but its scene owner could not be resolved. Check that the scene is loaded and retry.');
+      return;
+    }
     close_collection();
     switch_tab('scene');
-    await inspect_go(d.go,false,d.kind==='component'?addr:'',field_name);
+    await inspect_go(owner,false,d.kind==='component'?addr:'',field_name,true);
     return;
   }
   if(d.kind==='collection'||d.kind==='counted'){open_collection(addr);return;}
@@ -2114,7 +2310,7 @@ function build_field_row(r,da,dis,with_save,show_loop){
     h+=`<input type="checkbox" class="sing-input" ${(r.val===true||r.val==="true")?'checked':''} ${da} ${dis} style="width:16px;height:16px;">`;
   } else {
     let is_num=["System.Int32","Int32","int","System.Single","Single","float","System.Double","Double","double","System.Int64","Int64","long","System.UInt32","UInt32","uint","System.UInt64","UInt64","ulong","System.Byte","Byte","byte","System.Int16","Int16","short"].includes(t);
-    let sv=String(r.val||'').replace(/^"|"$/g,'');
+    let sv=String(r.val??'').replace(/^"|"$/g,'');
     let is_obj=!is_num&&t!=="System.String"&&t!=="String"&&t!=="string";
     h+=`<input id="${row_id}" class="inp sing-input" ${is_num?'type="number" step="any"':'type="text"'} value="${esc(sv)}" ${da} ${dis} style="min-width:80px;flex:1;">`;
     let oref=is_obj?parse_obj_ref(r.val):null;
@@ -2230,33 +2426,97 @@ function prompt_loop(btn){
   let ns=document.getElementById('ctrl-ns')?.value||cns;
   let cls=document.getElementById('ctrl-cls')?.value||ccls;
   if(tt==='script'){ns=cns;cls=ccls;asm=casm;}
-  fetch('/api/loop/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({addr,asm,ns,cls,name,ftype,isProp:is_prop,val,interval})}).then(r=>r.json()).then(d=>{
-    if(d.ok){btn.style.background='var(--grn)';refresh_loops_ui();}
-  });
+  btn.disabled=true;
+  fetch('/api/loop/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({addr,asm,ns,cls,name,ftype,isProp:is_prop,val,interval})}).then(async response=>{
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw Error(data.error||'Request failed');
+    btn.style.background='var(--grn)';
+    refresh_loops_ui();
+  }).catch(error=>alert('Could not start loop: '+error.message)).finally(()=>{btn.disabled=false;});
+}
+
+let loops_request=0,loops_stopping_all=false,loops_have_rows=false,loops_page=0;
+let loops_items=[];
+function render_pager(name,page,count){
+  const range=page_range(page,count),{start,end,max_page}=range;
+  document.getElementById(name+'-pages').hidden=max_page===0;
+  document.getElementById(name+'-range').textContent=(start+1)+'–'+end+' of '+count;
+  document.getElementById(name+'-prev').disabled=range.page===0;
+  document.getElementById(name+'-next').disabled=range.page===max_page;
+  return range;
+}
+function loops_move_page(delta){loops_page+=delta;loops_render();}
+
+function loops_set_stop_all(){
+  document.getElementById('loops-stop-all').disabled=loops_stopping_all||!loops_have_rows;
 }
 
 async function refresh_loops_ui(){
-  let loops=await fetch('/api/loop/list').then(r=>r.json());
-  let el=document.getElementById('loops-list');
+  const status=document.getElementById('loops-status');
+  const request=++loops_request;
+  status.textContent='Loading active loops…';
+  let loops;
+  try{
+    const response=await fetch('/api/loop/list',{cache:'no-store'});
+    loops=await response.json();
+    if(request!==loops_request)return;
+    if(!response.ok||!Array.isArray(loops))throw Error('Invalid response');
+  }catch(error){
+    if(request===loops_request)status.textContent='Could not load active loops.'+(loops_have_rows?' Showing the last received rows.':'');
+    return;
+  }
+  loops_items=loops.filter(loop=>loop&&loop.active!==false&&typeof loop.id==='string');
+  loops_have_rows=loops_items.length>0;
+  loops_set_stop_all();
+  status.textContent='';loops_render();
+}
+function loops_render(){
+  const el=document.getElementById('loops-list');
+  const range=render_pager('loops',loops_page,loops_items.length);
+  loops_page=range.page;
+  const loops=loops_items.slice(range.start,range.end);
   if(!loops.length){el.innerHTML='<div style="color:var(--fg-dim);padding:14px;text-align:center;">No active memory loops</div>';return;}
-  el.innerHTML=loops.map(lp=>`
-    <div class="loop-row">
-
-      <span class="loop-id">${esc(lp.cls)}.${esc(lp.name)}</span>
-      <span style="color:var(--str);font-family:Consolas,monospace;font-size:12px;">${esc(lp.val)}</span>
-      <span style="color:var(--fg-dim);font-size:12px;">${lp.interval}ms</span>
-      <button class="btn btn-red" style="padding:2px 8px;" onclick="remove_loop('${esc(lp.id)}',this)"> Stop</button>
-    </div>`).join('');
+  el.innerHTML=loops.map(lp=>
+    '<div class="loop-row"><span class="loop-id">'+esc(lp.cls)+'.'+esc(lp.name)+'<span class="loop_target">'+esc(lp.id)+'</span></span>'
+    +'<span style="color:var(--str);font-family:Consolas,monospace;font-size:12px;">'+esc(lp.val)+'</span>'
+    +'<span style="color:var(--fg-dim);font-size:12px;">'+esc(lp.interval)+'ms</span>'
+    +'<button class="btn btn-red" style="padding:2px 8px;">Stop</button></div>'
+  ).join('');
+  el.querySelectorAll('button').forEach((button,index)=>{
+    const loop=loops[index];
+    button.setAttribute('aria-label','Stop '+loop.cls+'.'+loop.name+' ('+loop.id+')');
+    button.onclick=()=>remove_loop(loop.id,button);
+  });
 }
 
 async function remove_loop(id,btn){
-  await fetch('/api/loop/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
-  btn?.closest('.loop-row')?.remove();
+  if(btn?.disabled)return;
+  if(btn)btn.disabled=true;
+  try{
+    const response=await fetch('/api/loop/remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+    const result=await response.json();
+    if(!response.ok||!result.ok)throw Error(result.error||'Request failed');
+    await refresh_loops_ui();
+  }catch(error){
+    if(btn){btn.disabled=false;btn.textContent='Retry stop';}
+    document.getElementById('loops-status').textContent='Could not stop loop: '+error.message;
+  }finally{if(btn)btn.disabled=false;}
 }
 
 async function remove_all_loops(){
-  await fetch('/api/loop/removeall',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-  refresh_loops_ui();
+  if(loops_stopping_all||!loops_have_rows)return;
+  loops_stopping_all=true;
+  loops_set_stop_all();
+  ++loops_request;
+  const status=document.getElementById('loops-status');
+  status.textContent='Stopping all loops…';
+  try{
+    const response=await fetch('/api/loop/removeall',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+    const result=await response.json();
+    if(!response.ok||!result.ok)throw Error(result.error||'Request failed');
+    await refresh_loops_ui();
+  }catch(error){status.textContent='Could not stop all loops: '+error.message;}
+  finally{loops_stopping_all=false;loops_set_stop_all();}
 }
 
 async function download_dump(){
@@ -2450,9 +2710,17 @@ function close_dump(e){
   }
 }
 
+let freeze_request=0,freeze_changing=false;
+
 async function refresh_freeze(){
-  let d=await fetch('/api/freeze').then(r=>r.json()).catch(()=>null);
-  if(d)apply_freeze_ui(d.frozen,d);
+  if(freeze_changing||document.hidden)return;
+  const request=++freeze_request;
+  try{
+    const response=await fetch('/api/freeze',{cache:'no-store'});
+    if(!response.ok)return;
+    const data=await response.json();
+    if(request===freeze_request&&typeof data.frozen==='boolean')apply_freeze_ui(data.frozen,data);
+  }catch(error){}
 }
 
 function apply_freeze_ui(on,d){
@@ -2464,12 +2732,21 @@ function apply_freeze_ui(on,d){
 }
 
 async function toggle_freeze(){
-  let cur=document.getElementById('btn-freeze').classList.contains('active');
-  let d=await fetch('/api/freeze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:!cur})}).then(r=>r.json()).catch(()=>null);
-  if(!d){alert('Freeze request failed');return;}
-  if(!d.ok){alert('Freeze failed: '+(d.error||'unknown'));return;}
-  apply_freeze_ui(d.frozen,d);
+  if(freeze_changing)return;
+  const button=document.getElementById('btn-freeze');
+  const on=!button.classList.contains('active');
+  freeze_changing=true;
+  button.disabled=true;
+  ++freeze_request;
+  try{
+    const response=await fetch('/api/freeze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on})});
+    const data=await response.json();
+    if(!response.ok||!data.ok||typeof data.frozen!=='boolean')throw Error(data.error||'Request failed');
+    apply_freeze_ui(data.frozen,data);
+  }catch(error){alert('Freeze failed: '+error.message);}
+  finally{freeze_changing=false;button.disabled=false;}
 }
+
 setInterval(()=>{if(document.getElementById('btn-freeze')&&document.getElementById('btn-freeze').classList.contains('active'))refresh_freeze();},2000);
 refresh_freeze();
 
@@ -2477,7 +2754,10 @@ let calls_seq=0;
 let calls_items=[];
 let calls_methods=[];
 let calls_timer=null,calls_polling=false;
+let calls_status_request=0,calls_clear_pending=false,calls_callers_request=0,calls_methods_request=0,calls_methods_total=0;
 let calls_paused=false;
+let calls_time_origin=null;
+const calls_search_cache=new WeakMap();
 const calls_max_ui=4000;
 
 function calls_on_show(){
@@ -2488,25 +2768,43 @@ async function calls_tick(){
   if(!document.getElementById('pnl-calls').classList.contains('active')){clearInterval(calls_timer);calls_timer=null;return;}
   if(calls_polling||document.hidden)return;
   calls_polling=true;
+  const feed=document.getElementById('calls-feed');
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),6000);
   try{
     const epoch=calls_epoch;
-    let d=await fetch('/api/calls/log?since='+calls_seq+'&compact=1').then(r=>r.json());
+    const response=await fetch('/api/calls/log?since='+calls_seq+'&compact=1',{signal:controller.signal,cache:'no-store'});
+    const data=await response.json();
+    if(response.ok===false||data.error||!Array.isArray(data.items))throw Error(data.error||'Log unavailable');
     if(epoch!==calls_epoch)return;
-    if(d.latest<calls_seq){calls_items=[];calls_seq=0;}
-    if(d.items&&d.items.length){
-      if(d.methods)for(const row of d.items)Object.assign(row,d.methods[row.m]);
-      calls_items=calls_items.concat(d.items);
-      if(calls_items.length>calls_max_ui)calls_items=calls_items.slice(calls_items.length-calls_max_ui);
-      calls_seq=d.seq;
-      calls_render();
-    }else if(d.latest===0&&calls_items.length){calls_items=[];calls_seq=0;calls_render();}
-    await calls_poll_status();
-  }catch(e){}finally{calls_polling=false;}
+    const reset=data.latest<calls_seq||(data.latest===0&&calls_items.length>0);
+    if(reset){calls_items=[];calls_seq=0;calls_time_origin=null;}
+    if(data.items.length){
+      if(data.methods)for(const row of data.items)Object.assign(row,data.methods[row.m]);
+      if(calls_time_origin===null)calls_time_origin=data.items[0].t;
+      calls_items=calls_items.concat(data.items).slice(-calls_max_ui);
+      calls_seq=data.seq;
+    }
+    if(reset||data.items.length)calls_render();
+    feed.textContent='Log connected';
+    feed.removeAttribute('data-stale');
+    await calls_poll_status(controller.signal);
+  }catch(error){
+    feed.textContent='Log unavailable · showing last received rows';
+    feed.setAttribute('data-stale','');
+  }finally{clearTimeout(timeout);calls_polling=false;}
 }
 
-async function calls_poll_status(){
-  let s=await fetch('/api/calls/status').then(r=>r.json()).catch(()=>null);
-  if(!s)return;
+async function calls_poll_status(signal){
+  const request=++calls_status_request;
+  const marker=document.getElementById('calls-status-state');
+  const s=await fetch('/api/calls/status',{signal,cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
+  if(request!==calls_status_request)return;
+  if(!s||typeof s.hooked!=='number'||typeof s.capacity!=='number'){
+    marker.textContent='Capture status unavailable · showing last received status';
+    return;
+  }
+  marker.textContent='';
   calls_paused=s.paused;
   const total=document.getElementById('calls-total-limit');
   if(total && document.activeElement!==total && s.total_limit!=null)total.value=s.total_limit;
@@ -2556,14 +2854,30 @@ async function calls_toggle_pause(){
 }
 
 async function calls_clear(){
-  await fetch('/api/calls/clear',{method:'POST'});
-  ++calls_epoch;calls_items=[];calls_seq=0;calls_render();
+  if(calls_clear_pending)return;
+  calls_clear_pending=true;
+  const button=document.getElementById('calls-clear');
+  button.disabled=true;
+  try{
+    const response=await fetch('/api/calls/clear',{method:'POST'});
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw Error(data.error||'Request failed');
+    ++calls_epoch;calls_items=[];calls_seq=0;calls_time_origin=null;calls_render();
+  }catch(error){alert('Could not clear calls: '+error.message);}
+  finally{calls_clear_pending=false;button.disabled=false;}
 }
 
 async function calls_config(){
-  let lim=parseInt(document.getElementById('calls-limit').value);
-  if(isNaN(lim))return;
-  await fetch('/api/calls/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({limit:lim,total_limit:parseInt(document.getElementById("calls-total-limit").value)})});
+  const rate=document.getElementById('calls-limit');
+  const total=document.getElementById('calls-total-limit');
+  if(!rate.reportValidity()||!total.reportValidity())return;
+  const limit=rate.valueAsNumber,total_limit=total.valueAsNumber;
+  if(!Number.isInteger(limit)||!Number.isInteger(total_limit))return;
+  try{
+    const response=await fetch('/api/calls/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({limit,total_limit})});
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw Error(data.error||'Request failed');
+  }catch(error){alert('Could not change capture limits: '+error.message);}
 }
 
 let calls_epoch=0;
@@ -2581,17 +2895,34 @@ async function calls_ignore_one(id,ignored){
 }
 function calls_ignore_all(ignored){return calls_ignore_one(null,ignored);}
 async function calls_show_methods(only=false){
+  const request=++calls_methods_request;
+  const heading=document.getElementById('callsMethodsTitle');
+  const list=document.getElementById('callsMethodsList');
   document.getElementById('ignored_only').checked=only;
   document.getElementById('callsMethodsModal').classList.add('open');
-  let d=await fetch('/api/calls/methods').then(r=>r.json()).catch(()=>null);
-  calls_methods=d?d.methods:[];
-  document.getElementById('callsMethodsTitle').textContent='Hooked methods ('+(d?d.total:0)+')';
-  calls_render_methods();
+  heading.textContent='Loading methods…';
+  try{
+    const response=await fetch('/api/calls/methods',{cache:'no-store'});
+    const data=await response.json();
+    if(request!==calls_methods_request)return;
+    if(!response.ok||!Array.isArray(data.methods))throw Error('Methods unavailable');
+    calls_methods=data.methods;
+    calls_methods_total=Number.isInteger(data.total)?data.total:data.methods.length;
+    calls_render_methods();
+  }catch(error){
+    if(request!==calls_methods_request)return;
+    heading.textContent='Methods unavailable';
+    list.textContent='Could not load methods. Open Manage methods to retry.';
+  }
 }
 
 function calls_render_methods(){
   let q=(document.getElementById('callsMethodsFilter').value||'').toLowerCase();
-  let list=calls_methods.filter(m=>!document.getElementById('ignored_only').checked||m.i).filter(m=>!q||(m.c+'::'+m.f).toLowerCase().includes(q)).slice(0,600);
+  const matching=calls_methods.filter(m=>!document.getElementById('ignored_only').checked||m.i).filter(m=>!q||(m.c+'::'+m.f).toLowerCase().includes(q));
+  const list=matching.slice(0,600);
+  document.getElementById('callsMethodsTitle').textContent='Hooked methods ('+calls_methods_total+')'
+    +(matching.length>list.length?' · Showing '+list.length+' of '+matching.length+' matches. Refine filter.':'')
+    +(calls_methods_total>calls_methods.length?' · '+calls_methods.length+' returned':'');
   document.getElementById('callsMethodsList').innerHTML=list.map(m=>`<div class="calls-m${m.i?' ign':''}">
     <button class="btn" onclick="calls_ignore_one(${m.id},${!m.i})">${m.i?'Resume':'Ignore'}</button>
     <span style="flex:1;overflow:hidden;text-overflow:ellipsis;"><span style="color:var(--type)">${esc(m.c)}</span>::<span style="color:var(--mth);font-weight:700;">${esc(m.f)}</span>(${esc(m.p)})</span>
@@ -2622,27 +2953,45 @@ async function ws_api(url,opts){
 }
 function ws_post(url,obj){return ws_api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)});}
 
+const ws_dialog_queue=[];
+let ws_dialog_active=false;
 function ws_dialog(o){
   return new Promise(resolve=>{
-    const m=document.getElementById('wsModal');
-    const inp=document.getElementById('wsModalInput');
-    const ok=document.getElementById('wsModalOk');
-    const cancel=document.getElementById('wsModalCancel');
-    document.getElementById('wsModalTitle').textContent=o.title||'';
-    document.getElementById('wsModalMsg').textContent=o.message||'';
-    inp.style.display=o.input!==undefined?'block':'none';
-    inp.value=o.input||'';
-    ok.textContent=o.ok||'OK';
-    ok.className='btn '+(o.danger?'btn-red':'btn-grn');
-    cancel.style.display=o.alert?'none':'';
-    function done(v){m.classList.remove('open');ok.onclick=null;cancel.onclick=null;inp.onkeydown=null;m.onclick=null;resolve(v);}
-    ok.onclick=()=>done({ok:true,value:inp.value});
-    cancel.onclick=()=>done({ok:false});
-    m.onclick=e=>{if(e.target===m)done({ok:false});};
-    inp.onkeydown=e=>{if(e.key==='Enter')done({ok:true,value:inp.value});if(e.key==='Escape')done({ok:false});};
-    m.classList.add('open');
-    if(o.input!==undefined)setTimeout(()=>{inp.focus();inp.select();},40);
+    ws_dialog_queue.push([o,resolve]);
+    ws_next_dialog();
   });
+}
+
+function ws_next_dialog(){
+  if(ws_dialog_active||!ws_dialog_queue.length)return;
+  ws_dialog_active=true;
+  const [o,resolve]=ws_dialog_queue.shift();
+  const m=document.getElementById('wsModal');
+  const inp=document.getElementById('wsModalInput');
+  const ok=document.getElementById('wsModalOk');
+  const cancel=document.getElementById('wsModalCancel');
+  document.getElementById('wsModalTitle').textContent=o.title||'';
+  document.getElementById('wsModalMsg').textContent=o.message||'';
+  inp.style.display=o.input!==undefined?'block':'none';
+  inp.value=o.input||'';
+  ok.textContent=o.ok||'OK';
+  ok.className='btn '+(o.danger?'btn-red':'btn-grn');
+  cancel.style.display=o.alert?'none':'';
+  let timer=0;
+  function done(value){
+    clearTimeout(timer);
+    m.classList.remove('open');
+    ok.onclick=null;cancel.onclick=null;inp.onkeydown=null;m.onclick=null;
+    ws_dialog_active=false;
+    resolve(value);
+    ws_next_dialog();
+  }
+  ok.onclick=()=>done({ok:true,value:inp.value});
+  cancel.onclick=()=>done({ok:false});
+  m.onclick=e=>{if(e.target===m)done({ok:false});};
+  inp.onkeydown=e=>{if(e.key==='Enter')done({ok:true,value:inp.value});if(e.key==='Escape')done({ok:false});};
+  m.classList.add('open');
+  if(o.input!==undefined)timer=setTimeout(()=>{inp.focus();inp.select();},40);
 }
 
 function ws_toggle_sidebar(){document.getElementById('ws-side').classList.toggle('show');}
@@ -2665,12 +3014,15 @@ function ws_side_tab(t){
   if(t==='tasks')ws_tasks_poll();
 }
 
+let ws_tasks_seq=0;
 async function ws_tasks_poll(){
+  const seq=++ws_tasks_seq;
   const status=document.getElementById('ws-tasks-status');
   const list=document.getElementById('ws-task-list');
   try{
     const response=await fetch('/api/lua/tasks',{cache:'no-store'});
     const data=await response.json();
+    if(seq!==ws_tasks_seq)return;
     if(!response.ok)throw new Error(data.error||'request failed');
     list.textContent='';
     if(!data.runtime_ready){
@@ -2700,7 +3052,7 @@ async function ws_tasks_poll(){
       list.appendChild(row);
     }
   }catch(error){
-    status.textContent='Could not load Lua tasks: '+error.message;
+    if(seq===ws_tasks_seq)status.textContent='Could not load Lua tasks: '+error.message;
   }
 }
 
@@ -2723,11 +3075,14 @@ setInterval(()=>{
   if(!document.hidden&&document.getElementById('tab-lua').classList.contains('active')&&ws.side==='tasks')ws_tasks_poll();
 },2000);
 
-let gf_cur='';
+let gf_cur='',gf_folder_seq=0,gf_view_seq=0;
 async function gf_load(path){
-  const d=await fetch('/api/fs/list?path='+encodeURIComponent(path||'')).then(r=>r.json()).catch(()=>null);
-  const list=document.getElementById('gf-list');
+  const seq=++gf_folder_seq;
+  ++gf_view_seq;
   document.getElementById('gf-view').style.display='none';
+  const d=await fetch('/api/fs/list?path='+encodeURIComponent(path||'')).then(r=>r.json()).catch(()=>null);
+  if(seq!==gf_folder_seq)return;
+  const list=document.getElementById('gf-list');
   if(!d||d.error||!Array.isArray(d.items)){list.innerHTML='<div class="ws-hint">'+ws_esc(d&&d.error||'File list unavailable. Retry from the app data root.')+'</div>';return;}
   gf_cur=d.path;
   document.getElementById('gf-path').value=d.path;
@@ -2740,7 +3095,10 @@ function gf_up(){
 async function gf_click(el){
   const full=gf_cur+'/'+el.dataset.name;
   if(el.dataset.dir==='1'){gf_load(full);return;}
+  const seq=++gf_view_seq;
+  const folder_seq=gf_folder_seq;
   const d=await fetch('/api/fs/read?path='+encodeURIComponent(full)).then(r=>r.json()).catch(()=>null);
+  if(seq!==gf_view_seq||folder_seq!==gf_folder_seq)return;
   const v=document.getElementById('gf-view');
   v.style.display='block';
   if(!d||d.error)v.textContent='Error: '+(d?d.error:'request failed');
@@ -2923,21 +3281,43 @@ function ws_row_click(row){
   if(window.innerWidth<=860)document.getElementById('ws-side').classList.remove('show');
 }
 
+let ws_open_seq=0;
+const ws_open_pending=new Map();
 async function ws_open_file(path){
+  const seq=++ws_open_seq;
   if(!ws.buf[path]){
+    let request=ws_open_pending.get(path);
+    if(!request){
+      request=ws_api('/api/ws/file?path='+encodeURIComponent(path));
+      ws_open_pending.set(path,request);
+    }
     try{
-      let d=await ws_api('/api/ws/file?path='+encodeURIComponent(path));
-      ws.buf[path]={text:d.content,dirty:false};
-    }catch(e){ws_log('Open failed: '+e.message);return;}
+      const data=await request;
+      if(!ws.buf[path]){
+        if(ws_open_pending.get(path)!==request)return;
+        ws_open_pending.delete(path);
+        if(!data||typeof data.content!=='string')throw new Error('Invalid file response');
+        ws.buf[path]={text:data.content,dirty:false};
+      }
+    }catch(error){
+      if(ws_open_pending.get(path)===request)ws_open_pending.delete(path);
+      if(seq===ws_open_seq)ws_log('Open failed: '+error.message);
+      return;
+    }
   }
   if(!ws.open.includes(path))ws.open.push(path);
-  ws.active=path;
-  document.getElementById('ws-side').classList.remove('show');
-  ws_render_editor();
+  if(seq===ws_open_seq){
+    ws.active=path;
+    document.getElementById('ws-side').classList.remove('show');
+    ws_render_editor();
+  }else ws_render_tabs();
   ws_render_tree();
 }
 
+function ws_confirm_navigation(event){event.preventDefault();event.returnValue='';}
 function ws_render_tabs(){
+  if(Object.values(ws.buf).some(buffer=>buffer.dirty))window.addEventListener('beforeunload',ws_confirm_navigation);
+  else window.removeEventListener('beforeunload',ws_confirm_navigation);
   const el=document.getElementById('ws-tabs');
   let html='';
   for(const p of ws.open){
@@ -2960,24 +3340,9 @@ function ws_is_large_text(text){
 function ws_set_large_mode(on){
   if(ws.large===on)return;
   ws.large=on;
-  const ed=document.getElementById('lua-editor');
-  ed.classList.toggle('ws-large',on);
   document.getElementById('ws-large-note').hidden=!on;
-  document.getElementById('ws-gutter').style.display=on?'none':'';
-  if(on){++ac_seq;ac_close();document.getElementById('lua-hl').textContent='';}
+  if(on){++ac_seq;ac_close();}
 }
-function ws_update_gutter(){
-  const ed=document.getElementById('lua-editor');
-  if(ws.large){document.getElementById('ws-gutter').textContent='';return;}
-  const n=ed.value.split('\n').length;
-  let t='';
-  for(let i=1;i<=n;i++)t+=i+(i<n?'\n':'');
-  const g=document.getElementById('ws-gutter');
-  g.textContent=t;
-  g.scrollTop=ed.scrollTop;
-
-}
-
 function ws_render_editor(){
   const ed=document.getElementById('lua-editor');
   const empty=document.getElementById('ws-empty');
@@ -2992,7 +3357,6 @@ function ws_render_editor(){
     empty.style.display='flex';
   }
   ws_set_large_mode(ws_is_large_text(ed.value));
-  ws_update_gutter();
   lua_hl_sync();
 }
 
@@ -3010,14 +3374,29 @@ async function ws_close_file(path){
 }
 
 async function ws_save_file(path){
-  const b=ws.buf[path];
-  if(!b||!b.dirty)return true;
-  try{
-    await ws_post('/api/ws/file',{path:path,content:b.text});
-    b.dirty=false;
-    ws_render_tabs();
-    return true;
-  }catch(e){ws_log('Save failed ('+path+'): '+e.message);return false;}
+  const buffer=ws.buf[path];
+  if(!buffer||!buffer.dirty)return true;
+  const text=buffer.text;
+  async function save(){
+    if(ws.buf[path]!==buffer)return false;
+    if(!buffer.dirty&&buffer.text===text)return true;
+    try{
+      const response=await ws_post('/api/ws/file',{path,content:text});
+      if(!response||response.ok!==true)throw new Error('Invalid save response');
+      if(ws.buf[path]!==buffer)return false;
+      if(buffer.text!==text){
+        ws_log('Save completed for an older revision ('+path+'); newer edits are unsaved.');
+        return false;
+      }
+      buffer.dirty=false;
+      ws_render_tabs();
+      return true;
+    }catch(error){ws_log('Save failed ('+path+'): '+error.message);return false;}
+  }
+  const task=buffer.save_pending?buffer.save_pending.then(save):save();
+  buffer.save_pending=task;
+  try{return await task;}
+  finally{if(buffer.save_pending===task)delete buffer.save_pending;}
 }
 
 async function ws_save_all(){
@@ -3132,6 +3511,7 @@ function ws_remap(from,to){
   ws.buf=nb;
   ws.expanded=Object.fromEntries(Object.entries(ws.expanded).map(([k,v])=>[map(k),v]));
   ws.open=ws.open.map(map);
+  for(const path of ws_open_pending.keys())if(map(path)!==path)ws_open_pending.delete(path);
   if(ws.active)ws.active=map(ws.active);
   if(ws.sel_dir)ws.sel_dir=map(ws.sel_dir);
 }
@@ -3157,6 +3537,7 @@ async function ws_delete(path,is_dir){
     const gone=p=>p===path||p.startsWith(path+'/');
     ws.open=ws.open.filter(p=>!gone(p));
     for(const p of Object.keys(ws.buf))if(gone(p))delete ws.buf[p];
+    for(const p of ws_open_pending.keys())if(gone(p))ws_open_pending.delete(p);
     if(ws.active&&gone(ws.active))ws.active=ws.open.length?ws.open[ws.open.length-1]:null;
     if(gone(ws.sel_dir))ws.sel_dir='';
     await ws_refresh();
@@ -3166,7 +3547,8 @@ async function ws_delete(path,is_dir){
 
 let ws_run_main=true;
 async function ws_run(path){
-  path=path||(ws.active&&/\.lua$/i.test(ws.active)?ws.active:'main.lua');
+  path=path||ws.active||'main.lua';
+  if(!/\.lua$/i.test(path)){ws_log('Run skipped: select a .lua file.');return;}
   if(!(await ws_save_all()))return;
   ws_log('> Running '+path+(ws_run_main?' (main thread)':''));
   try{
@@ -3176,6 +3558,8 @@ async function ws_run(path){
 }
 
 async function ws_reset_after_replace(){
+  ++ws_open_seq;
+  ws_open_pending.clear();
   ws.open=[];ws.buf=Object.create(null);ws.active=null;ws.sel_dir='';ws.expanded={};
   await ws_refresh();
   if(ws.entries.some(e=>!e.dir&&e.path==='main.lua'))await ws_open_file('main.lua');
@@ -3301,16 +3685,13 @@ async function ws_delete_device_zip(name){
     b.dirty=true;
     ws_set_large_mode(ws_is_large_text(b.text));
     if(!was)ws_render_tabs();
-    ws_update_gutter();
   });
-  ed.addEventListener('scroll',()=>{document.getElementById('ws-gutter').scrollTop=ed.scrollTop;});
   ed.addEventListener('keydown',e=>{
+    if(e.isComposing||e.keyCode===229)return;
     if(e.key==='Tab'){
       e.preventDefault();
       const s=ed.selectionStart,t=ed.selectionEnd;
-      ed.value=ed.value.substring(0,s)+'  '+ed.value.substring(t);
-      ed.selectionStart=ed.selectionEnd=s+2;
-      ed.dispatchEvent(new Event('input'));
+      lua_editor_insert(ed,'  ',s,t);
     }
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){
       e.preventDefault();
@@ -3324,7 +3705,7 @@ async function ws_delete_device_zip(name){
 })();
 
 let ftrack_items=[];
-let ftrack_timer=null;
+let ftrack_timer=null,ftrack_loading=false,ftrack_revision=0,ftrack_snapshot='',ftrack_clear_pending=false;
 
 function ftrack_on_show(){
   ftrack_poll();
@@ -3337,23 +3718,44 @@ async function ftrack_tick(){
 }
 
 async function ftrack_poll(){
-  let d=await fetch('/api/freeze/tracker').then(r=>r.json()).catch(()=>null);
-  if(!d)return;
-  ftrack_items=(d.items||[]).slice().sort((a,b)=>b.count-a.count);
-  let total=ftrack_items.reduce((s,x)=>s+x.count,0);
-  document.getElementById('ftrack-status').textContent=`${d.frozen?'Freeze ON':'Freeze OFF'} | ${ftrack_items.length} unique callers | ${total} blocked`;
-  ftrack_render();
+  if(ftrack_loading||document.hidden)return;
+  ftrack_loading=true;
+  const revision=ftrack_revision;
+  const status=document.getElementById('ftrack-status');
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),6000);
+  try{
+    const response=await fetch('/api/freeze/tracker',{cache:'no-store',signal:controller.signal});
+    const data=await response.json();
+    if(revision!==ftrack_revision)return;
+    if(response.ok===false||!Array.isArray(data.items))throw Error('Tracker unavailable');
+    const snapshot=JSON.stringify(data.items);
+    const total=data.items.reduce((sum,item)=>sum+item.count,0);
+    const label=`${data.frozen?'Freeze ON':'Freeze OFF'} | ${data.items.length} unique callers | ${total} blocked`;
+    if(status.textContent!==label)status.textContent=label;
+    if(snapshot!==ftrack_snapshot){
+      ftrack_snapshot=snapshot;
+      ftrack_items=data.items.slice().sort((a,b)=>b.count-a.count);
+      ftrack_render();
+    }
+  }catch(error){if(revision===ftrack_revision)status.textContent='Tracker unavailable · showing last received rows';}
+  finally{clearTimeout(timeout);ftrack_loading=false;}
 }
 
+let ftrack_page=0;
+function ftrack_move_page(delta){ftrack_page+=delta;document.getElementById("ftrack-list").scrollTop=0;ftrack_render();}
 function ftrack_render(){
   let q=(document.getElementById('ftrack-filter').value||'').toLowerCase();
   let list=q?ftrack_items.filter(x=>(x.caller+' '+x.action+' '+(x.target||'')).toLowerCase().includes(q)):ftrack_items;
   let out=document.getElementById('ftrack-list');
+  const range=render_pager('ftrack',ftrack_page,list.length);
+  ftrack_page=range.page;
   if(!list.length){
-    out.innerHTML='<div style="padding:30px;text-align:center;color:var(--fg-dim);">No blocked attempts recorded yet</div>';
+    const empty=q&&ftrack_items.length?'No matching blocked attempts':'No blocked attempts recorded yet';
+    out.innerHTML='<div style="padding:30px;text-align:center;color:var(--fg-dim);">'+empty+'</div>';
     return;
   }
-  out.innerHTML=list.map(x=>{
+  out.innerHTML=list.slice(range.start,range.end).map(x=>{
     let badge=x.in_scene?'<span style="color:#4ec9b0;font-size:12px;margin-left:6px;">[SCENE]</span>':'<span style="color:var(--fg-dim);font-size:12px;margin-left:6px;">[OFF-SCENE]</span>';
     let tgt=x.target&&x.target!=='none'?`<div style="color:var(--fg-dim);font-size:12px;margin-top:2px;">Target: ${esc(x.target)}</div>`:'';
     return `<div class="calls-row" style="align-items:flex-start;"><span class="cr-t" style="color:var(--str);font-weight:700;">x${x.count}</span><div style="flex:1;"><span class="cr-c">${esc(x.caller)}</span> <span style="color:var(--fg-dim)">-&gt;</span> <span class="cr-f">${esc(x.action)}</span>${badge}${tgt}</div></div>`;
@@ -3361,70 +3763,140 @@ function ftrack_render(){
 }
 
 async function ftrack_clear(){
-  await fetch('/api/freeze/tracker/clear',{method:'POST'});
-  ftrack_items=[];
-  ftrack_render();
-  ftrack_poll();
+  if(ftrack_clear_pending)return;
+  ftrack_clear_pending=true;
+  const button=document.getElementById('ftrack-clear');
+  const status=document.getElementById('ftrack-status');
+  button.disabled=true;
+  try{
+    const response=await fetch('/api/freeze/tracker/clear',{method:'POST'});
+    const data=await response.json();
+    if(!response.ok||!data.ok)throw Error(data.error||'Request failed');
+    ++ftrack_revision;
+    ftrack_snapshot='';
+    ftrack_items=[];
+    ftrack_render();
+    status.textContent='Tracker history cleared';
+    ftrack_poll();
+  }catch(error){
+    status.textContent='Could not clear tracker · showing last received rows';
+  }finally{ftrack_clear_pending=false;button.disabled=false;}
 }
 
 function ic(n){return n==='chevron-right'?'▶︎':'';}
 
-let mgr_timer=null;
-function mgr_fmt_held(s){
-  if(s===undefined||s===null)return'-';
-  return(s<90?Math.round(s)+' s':Math.floor(s/60)+' m '+Math.round(s%60)+' s');
+let mgr_request=null,mgr_action=null,mgr_manual_output=false,mgr_unsaved_options=false;
+const mgr_el=id=>document.getElementById('mgr-'+id);
+function mgr_fmt_held(seconds){
+  if(typeof seconds!=='number'||!Number.isFinite(seconds)||seconds<0)return '-';
+  const rounded=Math.round(seconds);
+  return rounded<90?rounded+' s':Math.floor(rounded/60)+' m '+rounded%60+' s';
 }
-async function mgr_on_show(){
-  await mgr_refresh();
-  if(mgr_timer)clearInterval(mgr_timer);
-  if(document.getElementById('pnl-mgr').classList.contains('active'))mgr_timer=setInterval(mgr_refresh,2000);
+function mgr_on_show(){return mgr_refresh();}
+async function mgr_refresh(after_write=false){
+  if(mgr_action)return;
+  if(mgr_request){
+    if(after_write)mgr_request.abort();
+    else return;
+  }
+  const controller=new AbortController();
+  mgr_request=controller;
+  const timeout=setTimeout(()=>controller.abort(),6000);
+  const is_current=()=>mgr_request===controller;
+  const banner=document.getElementById('boot-banner');
+  try{
+    const response=await fetch('/api/manager',{signal:controller.signal,cache:'no-store'});
+    const data=await response.json();
+    if(!is_current())return;
+    if(response.ok===false||!data||typeof data!=='object'||data.error)throw Error(data?.error||'Invalid status');
+    mgr_el('connection').textContent='';
+    banner.removeAttribute('data-stale');
+    const holding=data.holding,armed=data.hold;
+    if(holding){banner.style.display='flex';document.getElementById('boot-banner-t').textContent=mgr_fmt_held(data.holding_for);}
+    else banner.style.display='none';
+    if(!document.getElementById('pnl-mgr').classList.contains('active'))return;
+    const badge=mgr_el('state');
+    badge.textContent=holding?('FROZEN '+mgr_fmt_held(data.holding_for)):(armed?'Armed for next launch':'Idle');
+    badge.style.color=holding?'var(--mth)':(armed?'var(--str)':'var(--fg-dim)');
+    mgr_el('resume').style.display=holding?'inline-flex':'none';
+    if(!mgr_unsaved_options){
+      mgr_el('hold').checked=!!armed;
+      if(document.activeElement!==mgr_el('timeout'))mgr_el('timeout').value=data.hold_timeout??0;
+      mgr_el('autolua').checked=!!data.auto_lua;
+      if(document.activeElement!==mgr_el('autopath'))mgr_el('autopath').value=data.auto_lua_path||'main.lua';
+    }
+    mgr_el('boots').textContent=data.boot_count??'-';
+    mgr_el('resumed').textContent=data.resumed??'-';
+    mgr_el('lasthold').textContent=data.last_hold_seconds>0?mgr_fmt_held(data.last_hold_seconds):'-';
+    mgr_el('config').textContent=data.config||'-';
+    if(!mgr_manual_output)mgr_el('output').textContent=data.last_output||'-';
+  }catch(error){
+    if(!is_current())return;
+    mgr_el('connection').textContent='Status unavailable · showing last known state';
+    if(banner.style.display==='flex'&&!banner.hasAttribute('data-stale')){
+      banner.setAttribute('data-stale','');
+      document.getElementById('boot-banner-t').textContent+=' · status unavailable';
+    }
+  }finally{
+    clearTimeout(timeout);
+    if(is_current())mgr_request=null;
+  }
 }
-async function mgr_refresh(){
-  let d=await fetch('/api/manager').then(r=>r.json()).catch(()=>null);
-  if(!d)return;
-  const holding=d.holding,armed=d.hold;
-  const badge=document.getElementById('mgr-state');
-  badge.textContent=holding?('FROZEN '+mgr_fmt_held(d.holding_for)):(armed?'Armed for next launch':'Idle');
-  badge.style.color=holding?'var(--mth)':(armed?'var(--str)':'var(--fg-dim)');
-  document.getElementById('mgr-resume').style.display=holding?'inline-flex':'none';
-  document.getElementById('mgr-hold').checked=armed;
-  if(document.activeElement.id!=='mgr-timeout')document.getElementById('mgr-timeout').value=d.hold_timeout||0;
-  document.getElementById('mgr-autolua').checked=d.auto_lua;
-  if(document.activeElement.id!=='mgr-autopath')document.getElementById('mgr-autopath').value=d.auto_lua_path||'main.lua';
-  document.getElementById('mgr-boots').textContent=d.boot_count;
-  document.getElementById('mgr-resumed').textContent=d.resumed;
-  document.getElementById('mgr-lasthold').textContent=d.last_hold_seconds>0?mgr_fmt_held(d.last_hold_seconds):'-';
-  document.getElementById('mgr-config').textContent=d.config||'-';
-  document.getElementById('mgr-output').textContent=(d.last_output&&d.last_output.length)?d.last_output:'-';
-  const b=document.getElementById('boot-banner');
-  if(holding){b.style.display='flex';document.getElementById('boot-banner-t').textContent=mgr_fmt_held(d.holding_for);}
-  else b.style.display='none';
+async function mgr_submit(action,url,body){
+  if(mgr_action)return null;
+  const labels={save:['Sending options…','Options accepted'],resume:['Requesting resume…','Resume requested'],
+                run:['Running test…','Test run finished']};
+  const controls=['hold','timeout','autolua','autopath','resume','banner-resume','run'].map(mgr_el);
+  const controller=new AbortController();
+  mgr_action=action;
+  if(mgr_request){mgr_request.abort();mgr_request=null;}
+  const timeout=setTimeout(()=>controller.abort(),action==='run'?60000:12000);
+  for(const control of controls)control.disabled=true;
+  const feedback=mgr_el('feedback');
+  feedback.textContent=labels[action][0];
+  try{
+    const options={method:'POST',signal:controller.signal};
+    if(body){options.headers={'Content-Type':'application/json'};options.body=JSON.stringify(body);}
+    const response=await fetch(url,options),data=await response.json();
+    if(response.ok===false||!data?.ok)throw Error(data?.error||'Request rejected');
+    feedback.textContent=labels[action][1];
+    if(action==='save')mgr_unsaved_options=false;
+    if(action==='run'){
+      mgr_manual_output=true;
+      mgr_el('output-title').textContent='Last test run from this browser';
+      mgr_el('output').textContent=typeof data.output==='string'&&data.output.length?data.output:'(No output)';
+    }
+    return data;
+  }catch(error){
+    feedback.textContent=controller.signal.aborted?'No reply. Check the game state before retrying.':
+                         ({save:'Options not confirmed',resume:'Resume failed',run:'Test run failed'}[action])+': '+error.message;
+    return null;
+  }finally{
+    clearTimeout(timeout);
+    mgr_action=null;
+    for(const control of controls)control.disabled=false;
+  }
 }
 async function mgr_save(){
-  let body={
-    hold:document.getElementById('mgr-hold').checked,
-    auto_lua:document.getElementById('mgr-autolua').checked,
-    auto_lua_path:document.getElementById('mgr-autopath').value.trim()||'main.lua',
-    hold_timeout:parseInt(document.getElementById('mgr-timeout').value)||0
-  };
-  let d=await fetch('/api/manager',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json()).catch(()=>null);
-  if(d)await mgr_refresh();
+  if(mgr_action)return;
+  mgr_unsaved_options=true;
+  const raw=mgr_el('timeout').value;
+  const hold_timeout=Number(raw);
+  if(!raw.trim()||!Number.isInteger(hold_timeout)||hold_timeout<0||hold_timeout>2147483647){
+    mgr_el('feedback').textContent='Enter a whole number of seconds between 0 and 2147483647.';
+    return;
+  }
+  const body={hold:mgr_el('hold').checked,auto_lua:mgr_el('autolua').checked,
+              auto_lua_path:mgr_el('autopath').value.trim()||'main.lua',hold_timeout};
+  if(await mgr_submit('save','/api/manager',body))await mgr_refresh(true);
 }
 async function mgr_resume(){
-  await fetch('/api/manager/resume',{method:'POST'}).catch(()=>{});
-  await mgr_refresh();
+  if(await mgr_submit('resume','/api/manager/resume'))await mgr_refresh(true);
 }
 async function mgr_run_auto(){
-  let d=await fetch('/api/manager/run_auto_lua',{method:'POST'}).then(r=>r.json()).catch(()=>null);
-  if(d&&d.output)document.getElementById('mgr-output').textContent=d.output;
-  else if(d&&d.error)document.getElementById('mgr-output').textContent='Error: '+d.error;
-  mgr_refresh();
+  if(await mgr_submit('run','/api/manager/run_auto_lua'))await mgr_refresh(true);
 }
-setInterval(()=>{if(document.hidden)return;fetch('/api/manager').then(r=>r.json()).then(d=>{
-  const b=document.getElementById('boot-banner');
-  if(d&&d.holding){b.style.display='flex';document.getElementById('boot-banner-t').textContent=mgr_fmt_held(d.holding_for);}
-  else if(d&&!d.holding)b.style.display='none';
-}).catch(()=>{});},2000);
+setInterval(()=>{if(!document.hidden)mgr_refresh();},2000);
 const cls_icon={class:'box',struct:'square',enum:'list',interface:'circle-dot'};
 
 function side_tab(id){
@@ -3616,7 +4088,7 @@ async function fieldSignature(field){
           copy.textContent='Copy';
           copy.onclick=async()=>{try{await navigator.clipboard.writeText(text);copy.textContent='Copied'}catch{window.prompt('Copy signature',text)}};
           send.textContent='Send to scanner';
-          send.onclick=()=>{switch_tab('scanner');scanEl('mode').value='bytes';scanEl('value').value=text};
+          send.onclick=()=>{scanEl('mode').value='bytes';scanEl('value').value=text;switch_tab('scanner');};
           row.append(copy,send);fields.append(row);
         }
         if(!fields.childElementCount)fields.textContent='No readable numeric field in this snapshot.';
@@ -3632,7 +4104,7 @@ function format_code(d){
   let ind=ns?'    ':'';
   let lines=[];
   if(ns)lines.push(`<span class="c-kw">namespace</span> <span class="c-ty">${esc(ns)}</span> {`);
-  let decl=`${ind}<span class="c-kw">public ${t}</span> <span class="c-ty">${esc(name)}</span>`;
+  let decl=`${ind}<span class="c-kw">public ${d.static?'static ':''}${esc(t)}</span> <span class="c-ty">${esc(name)}</span>`;
   if(parent&&parent!=='Object'&&parent!=='ValueType')decl+=` <span class="c-op">:</span> <span class="c-ty">${esc(parent)}</span>`;
   lines.push(decl+' {');
   if((d.fields||[]).length)lines.push(`${ind}    <span class="c-cm">// fields</span>`);
@@ -3643,7 +4115,7 @@ function format_code(d){
   if((d.props||[]).length)lines.push('',`${ind}    <span class="c-cm">// properties</span>`);
   for(let p of d.props||[]){
     let acc=(p.g?'get; ':'')+(p.s?'set; ':'');
-    lines.push(`${ind}    <span class="c-kw">public</span> ${code_hl_type(p.type)} <span class="k-property">${esc(p.name)}</span> { <span class="c-kw">${acc}</span>}`);
+    lines.push(`${ind}    <span class="c-kw">public${p.static?' static':''}</span> ${code_hl_type(p.type)} <span class="k-property">${esc(p.name)}</span> { <span class="c-kw">${acc}</span>}`);
   }
   if((d.methods||[]).length)lines.push('',`${ind}    <span class="c-cm">// methods</span>`);
   for(let m of d.methods||[]){
@@ -3657,55 +4129,138 @@ function format_code(d){
   return lines.join('\n');
 }
 
+let class_request=null;
 async function load_cls(el,asm,ns,name){
+  if(class_request)class_request.abort();
+  const controller=new AbortController();
+  class_request=controller;
   document.querySelectorAll('#tree-root .tree-nc').forEach(e=>e.classList.remove('active'));
   if(el)el.classList.add('active');
   cur_asm=asm;cur_ns=ns;cur_cls=name;
   toggle_sidebar(false);
-  let d=await fetch(`/api/class?a=${encodeURIComponent(asm)}&ns=${encodeURIComponent(ns)}&n=${encodeURIComponent(name)}`).then(r=>r.json());
-  if(cur_asm!==asm||cur_ns!==ns||cur_cls!==name)return;
-  let bar=`<div class="mem-bar" style="white-space:normal;position:sticky;top:-8px;margin:-8px -12px 8px;">
-    <span class="mem-title grow">${esc((ns?ns+'.':'')+name)}</span>
-    <button class="btn btn-sm" onclick="highlight_class(this)" title="Show up to 64 active scene objects of this type">Highlight</button>
-    <button class="btn btn-sm" onclick="clear_highlight(this)">Clear highlight</button>
-    <button class="btn btn-sm" onclick="fieldSignature()">Generate Signature</button>
-    <button class="btn btn-sm" onclick="switch_tab('inst')">${ic('database')} Instances</button>
-    <button class="btn btn-sm btn-blu" onclick="open_static_controller()">${ic('gamepad-2')} Inspect static</button>
-    <button class="btn btn-sm" onclick="calls_watch_class('${esc(ns)}','${esc(name)}')">${ic('eye')} Watch all</button>
-  </div>`;
-  document.getElementById('pnl-code').innerHTML=bar+'<div hidden id="field-signature"></div><pre id="class_source">'+format_code(d)+'</pre>';
-  for(const button of document.querySelectorAll('#class_source [data-pattern]'))
-    button.onclick=()=>fieldSignature(d.fields[Number(button.dataset.pattern)]);
   switch_tab('code');
-  load_instances();
+  const panel=document.getElementById('pnl-code');
+  const status=document.createElement('div');
+  status.className='empty-pane';
+  status.setAttribute('role','status');
+  status.textContent='Loading '+(ns?ns+'.':'')+name+'…';
+  panel.replaceChildren(status);
+  const current=()=>class_request===controller&&cur_asm===asm&&cur_ns===ns&&cur_cls===name;
+  try{
+    const params=new URLSearchParams({a:asm,ns,n:name});
+    const response=await fetch('/api/class?'+params,{signal:controller.signal});
+    const d=await response.json();
+    if(!current())return;
+    if(response.ok===false||d?.error||!d?.name||['fields','props','methods'].some(key=>d[key]!=null&&!Array.isArray(d[key])))
+      throw Error(d?.error||'Invalid class metadata');
+    let bar=`<div class="mem-bar" style="white-space:normal;position:sticky;top:-8px;margin:-8px -12px 8px;">
+      <span class="mem-title grow">${esc((ns?ns+'.':'')+name)}</span><small>${esc(d.asm||asm)}</small>
+      <button class="btn btn-sm" onclick="highlight_class(this)" title="Show up to 64 active scene objects of this type">Highlight</button>
+      <button class="btn btn-sm" onclick="clear_highlight(this)">Clear highlight</button>
+      <button class="btn btn-sm" onclick="fieldSignature()">Generate Signature</button>
+      <button class="btn btn-sm" onclick="switch_tab('inst')">${ic('database')} Instances</button>
+      <button class="btn btn-sm btn-blu" onclick="open_static_controller()">${ic('gamepad-2')} Inspect static</button>
+      <button class="btn btn-sm" onclick="calls_watch_class('${esc(ns)}','${esc(name)}')">${ic('eye')} Watch all</button>
+    </div>`;
+    const groups=['fields','props','methods'];
+    const total=groups.reduce((sum,key)=>sum+(d[key]?.length||0),0), page_size=300;
+    panel.innerHTML=bar+(d.values===false?'<div role="status" class="ws-hint">Metadata only: static values unavailable.</div>':'')
+      +'<div hidden id="field-signature"></div><div class="paged_tools" id="class-pages" hidden><span></span><button class="btn">Previous members</button><button class="btn">Next members</button></div><pre id="class_source"></pre>';
+    const pages=panel.querySelector('#class-pages'),code=panel.querySelector('#class_source'),[prev,next]=pages.querySelectorAll('button');
+    let page=0;
+    const render=()=>{
+      const start=page*page_size,end=Math.min(total,start+page_size),slice={...d};
+      let offset=0;
+      for(const key of groups){
+        const members=d[key]||[];
+        slice[key]=end<=offset||start>=offset+members.length?[]:members.slice(Math.max(0,start-offset),end-offset);
+        offset+=members.length;
+      }
+      code.innerHTML=format_code(slice);
+      for(const button of code.querySelectorAll('[data-pattern]'))button.onclick=()=>fieldSignature(slice.fields[Number(button.dataset.pattern)]);
+      pages.hidden=total<=page_size;
+      pages.querySelector('span').textContent=(start+1)+'–'+end+' of '+total+' members';
+      prev.disabled=page===0;next.disabled=end>=total;
+    };
+    prev.onclick=()=>{if(page){--page;render();}};
+    next.onclick=()=>{if((page+1)*page_size<total){++page;render();}};
+    render();
+  }catch(error){
+    if(!current())return;
+    status.textContent='Could not load class: '+error.message+' ';
+    const retry=document.createElement('button');
+    retry.className='btn';
+    retry.textContent='Retry';
+    retry.onclick=()=>load_cls(el,asm,ns,name);
+    status.append(retry);
+  }finally{if(class_request===controller)class_request=null;}
 }
 
 const insp={d:null,asm:'',ns:'',cls:'',addr:'0x0',scope:'all',kinds:{property:true,field:true,method:true},filter:'',auto:false,timer:null,watched:{}};
 
 function insp_short(t){return String(t||'').replace(/^System\./,'');}
 
-async function insp_load_watched(){
-  insp.watched={};
-  let d=await fetch('/api/calls/methods').then(r=>r.json()).catch(()=>null);
-  for(let m of (d&&d.methods)||[])if(m.a)insp.watched[m.a.toUpperCase()]=m.id;
+let inspector_request=null,inspector_edit_revision=0;
+document.getElementById('ctrl-insp').addEventListener('input',event=>{
+  if(event.target.closest('#insp-list'))++inspector_edit_revision;
+});
+async function insp_load_watched(signal){
+  const watched=Object.create(null);
+  const data=await fetch('/api/calls/methods',{signal,cache:'no-store'}).then(response=>response.json()).catch(()=>null);
+  for(const method of Array.isArray(data?.methods)?data.methods:[])if(typeof method?.a==='string')watched[method.a.toUpperCase()]=method.id;
+  return watched;
 }
 
 async function load_controller(keep){
+  if(inspector_request){
+    if(keep)return;
+    inspector_request.abort();
+  }
+  const controller=new AbortController();
+  inspector_request=controller;
+  const signal=controller.signal;
   if(!keep)document.querySelector('#pnl-ctrl .scene-mgr').classList.add('viewing');
-  let addr=document.getElementById('ctrl-addr').value;
-  let asm=document.getElementById('ctrl-asm').value;
-  let ns=document.getElementById('ctrl-ns').value;
-  let cls=document.getElementById('ctrl-cls').value;
-  let is_static=document.getElementById('ctrl-static').checked;
-  let box=document.getElementById('ctrl-insp');
+  const controls=['addr','asm','ns','cls'].map(key=>document.getElementById('ctrl-'+key));
+  const selection=controls.map(el=>el.value);
+  const [addr,asm,ns,cls]=selection;
+  const edit_revision=inspector_edit_revision;
+  const box=document.getElementById('ctrl-insp');
+  const is_current=()=>inspector_request===controller&&controls.every((el,i)=>el.value===selection[i]);
+  const active_member=()=>document.activeElement?.matches('#insp-list input:not([readonly]),#insp-list select,#insp-list textarea');
+  const show_refresh_status=message=>{
+    const status=document.getElementById('insp-refresh-status');
+    if(status&&status.textContent!==message)status.textContent=message;
+  };
+  const show_changed=()=>{
+    if(!keep&&inspector_request===controller)box.textContent='Target changed. Select Inspect Target to load it.';
+  };
   if(!keep)box.innerHTML='<div class="ws-hint" style="text-align:center;padding:30px;">Loading target...</div>';
-  let d=await fetch(`/api/controller/inspect?addr=${addr}&asm=${encodeURIComponent(asm)}&ns=${encodeURIComponent(ns)}&cls=${encodeURIComponent(cls)}`).then(r=>r.json()).catch(()=>({}));
-  if(!d.name){box.innerHTML='<div class="ws-hint" style="text-align:center;padding:30px;color:var(--mth);">Target class or instance not found</div>';return;}
-  await insp_load_watched();
-  insp.d=d;insp.addr=addr;insp.asm=asm;insp.ns=ns;insp.cls=cls;
-  if(!keep)insp.scope='all';
-  if(keep&&document.getElementById('insp-list'))insp_list();
-  else insp_render();
+  try{
+    const params=new URLSearchParams({addr,asm,ns,cls});
+    const response=await fetch('/api/controller/inspect?'+params,{signal,cache:'no-store'});
+    const data=await response.json();
+    if(response.ok===false||data?.error||!data?.name||['fields','methods'].some(key=>data[key]!=null&&!Array.isArray(data[key])))
+      throw Error(data?.error||'Target class or instance not found');
+    if(!is_current()){show_changed();return;}
+    if(!keep){
+      const watched=await insp_load_watched(signal);
+      if(!is_current()){show_changed();return;}
+      insp.watched=watched;
+      insp.scope='all';
+    }else if(inspector_edit_revision!==edit_revision||active_member()){
+      show_refresh_status('Refresh deferred while editing.');
+      return;
+    }
+    Object.assign(insp,{d:data,addr,asm,ns,cls});
+    if(keep&&document.getElementById('insp-list')){
+      insp_list();
+      show_refresh_status('');
+    }else insp_render();
+  }catch(error){
+    if(!is_current()){show_changed();return;}
+    if(keep)show_refresh_status('Refresh failed; showing previous values. '+error.message);
+    else box.textContent=error.message;
+  }finally{if(inspector_request===controller)inspector_request=null;}
 }
 
 function insp_render(){
@@ -3721,6 +4276,7 @@ function insp_render(){
     <label class="chip${insp.auto?' on':''}" onclick="insp_auto(this)"><span class="sq"></span>Auto-update</label></div>
   <div class="mem-bar"><span class="lab" style="color:var(--fg-mut)">Scope</span><div class="seg">${seg('all','All')}${seg('instance','Instance')}${seg('static','Static')}</div>
     <div class="chips">${chip('property','Property')}${chip('field','Field')}${chip('method','Method')}</div></div>
+  <div id="insp-refresh-status" role="status" class="ws-hint"></div>
   <div id="insp-list"></div>`;
   insp_list();
 }
@@ -3746,7 +4302,7 @@ function value_inner(r,da,dis){
 
 function insp_list(){
   let d=insp.d;if(!d)return;
-  let q=(insp.filter||'').toLowerCase(),rows=[];
+  let q=(insp.filter||'').trim().toLowerCase(),rows=[];
   let ok_scope=s=>insp.scope==='all'||(insp.scope==='static'?s:!s);
   for(let f of d.fields||[]){
     let kind=f.isProp?'property':'field';
@@ -3818,7 +4374,7 @@ async function exec_method(asm,ns,cls,m_name,is_static,addr,idx){
   res.innerHTML=d.ok?`${esc(d.value)}${open_btn}`:`<span style="color:var(--mth)">${esc(d.error)}</span>`;
 }
 
-let signal_active=false;
+let signal_active=false,signal_view_epoch=0;
 let signal_frame_loop_running=false,signal_abort=null;
 let signal_frame_id=0;
 let signal_mode='locked';
@@ -3831,10 +4387,18 @@ let signal_frames_count=0;
 let signal_fps_started=0;
 let signal_last_status=0;
 let signal_decoder=null;
-let signal_decoder_codec='';
+let signal_decoder_key='';
+let signal_context=null;
+function signal_draw_frame(frame,width,height){
+  const canvas=document.getElementById('signal-canvas');
+  if(!canvas||!signal_active)return;
+  if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
+  if(!signal_context||signal_context.canvas!==canvas)signal_context=canvas.getContext('2d',{alpha:false,desynchronized:true});
+  if(signal_context)signal_context.drawImage(frame,0,0,width,height);
+}
 let signal_decoder_config=null;
 let signal_decoder_needs_keyframe=true;
-let signal_status_timer=null;
+let signal_status_timer=null,signal_capture_request=null,signal_capture_sample=null;
 
 function signal_send_input(event){
   if(!signal_active)return;
@@ -3876,23 +4440,66 @@ function signal_update_status(text){
   if(el)el.textContent=text;
 }
 
+function signal_show_capture_stats(data,now=performance.now()){
+  const info=document.getElementById('signal-capture-stats');
+  if(!info)return;
+  if(!data?.enabled||!data.encoder_ready){
+    info.hidden=true;
+    signal_capture_sample=null;
+    return;
+  }
+  const key=[data.source_mode,data.codec,data.width,data.height,data.fps_target].join(':');
+  const current={key,now,frames:Number(data.captured_frames),drops:Number(data.dropped_input_frames)};
+  const previous=signal_capture_sample;
+  signal_capture_sample=current;
+  const source={unity_camera_render_texture:'Camera texture',rgba_byte_buffer:'Pixel buffer',screen_framebuffer_legacy:'Framebuffer'}[data.source_mode]||'Camera capture';
+  const labels=[source,data.width+'×'+data.height,data.fps_target+' requested fps'];
+  if(Number.isFinite(data.effective_capture_fps))labels.push(data.effective_capture_fps+' capture limit');
+  if(Number.isFinite(data.game_update_fps)){
+    const baseline=Number.isFinite(data.baseline_game_fps)?' (baseline '+data.baseline_game_fps.toFixed(1)+')':'';
+    labels.push(data.game_update_fps.toFixed(1)+' Unity update fps'+baseline);
+  }
+  const protection={sampling:'Sampling before camera render',game_slow:'Protecting game FPS',capture_cost:'Capture CPU budget',capture_spikes:'Capture spikes',readback_busy:'GPU readback busy',yielding_to_game:'Capture paused for the game'};
+  if(Object.prototype.hasOwnProperty.call(protection,data.game_protection_state))labels.push(protection[data.game_protection_state]);
+  if(previous?.key===key&&now>previous.now&&current.frames>=previous.frames){
+    labels.push(((current.frames-previous.frames)*1000/(now-previous.now)).toFixed(1)+' capture fps');
+    if(current.drops>previous.drops)labels.push((current.drops-previous.drops)+' input drops');
+  }
+  const text=labels.join(' · ');
+  if(info.textContent!==text)info.textContent=text;
+  info.hidden=false;
+}
+
 async function signal_status_refresh(){
+  if(!signal_active||document.hidden||signal_capture_request)return;
+  const epoch=signal_view_epoch,controller=new AbortController();
+  signal_capture_request=controller;
+  const timeout=setTimeout(()=>controller.abort(),5000);
+  const is_current=()=>signal_active&&epoch===signal_view_epoch&&signal_capture_request===controller;
   try{
-    const response=await fetch('/api/signal/capture/status',{cache:'no-store'});
-    if(!response.ok)return;
+    const response=await fetch('/api/signal/capture/status',{cache:'no-store',signal:controller.signal});
+    if(!is_current())return;
+    if(!response.ok){signal_show_capture_stats(null);signal_update_status('Capture status unavailable · HTTP '+response.status);return;}
     const data=await response.json();
-    if(data.error){signal_update_status(data.error);return;}
-    if(!data.enabled){signal_update_status('Click the video to capture the mouse');return;}
-    if(!data.encoder_ready){signal_update_status('Starting Android MediaCodec H.264 encoder');return;}
-    if(!data.captured_frames){signal_update_status('Camera selected · waiting for Unity GLES render');return;}
-    const source=data.source_mode==='unity_camera_render_texture'?'Unity Camera':'Framebuffer';
-    signal_update_status(source+' · '+data.codec+' · '+data.width+'×'+data.height+' · '+data.fps_target+' fps target · '+data.captured_frames+' captured');
-  }catch(e){}
+    if(!is_current())return;
+    if(data.error){signal_show_capture_stats(null);signal_update_status(data.error);return;}
+    signal_show_capture_stats(data);
+    if(!data.enabled){signal_update_status('Waiting for a camera stream');return;}
+    const codec=data.codec?String(data.codec).toUpperCase()+' ':'';
+    if(!data.encoder_ready){signal_update_status('Starting Android MediaCodec '+codec+'encoder');return;}
+    if(!signal_last_h264_time&&!data.captured_frames)signal_update_status('Camera selected · waiting for the first frame');
+  }catch(error){if(is_current()){signal_show_capture_stats(null);signal_update_status('Capture status unavailable');}}
+  finally{
+    clearTimeout(timeout);
+    if(signal_capture_request===controller)signal_capture_request=null;
+  }
 }
 
 async function signal_configure_decoder(codec,width,height){
   if(!('VideoDecoder' in window)||!('EncodedVideoChunk' in window))throw new Error('This browser does not support WebCodecs decoding');
-  if(signal_decoder?.state==='configured'&&signal_decoder_codec===codec)return;
+  const key=[codec,width,height].join(':');
+  if(signal_decoder?.state==='configured'&&signal_decoder_key===key)return;
+  const session=signal_view_epoch;
   if(signal_decoder){try{signal_decoder.close();}catch(e){}}
   const config={codec,codedWidth:width,codedHeight:height,hardwareAcceleration:'prefer-hardware',optimizeForLatency:true,latencyMode:'realtime'};
   let support=await VideoDecoder.isConfigSupported(config);
@@ -3902,18 +4509,13 @@ async function signal_configure_decoder(codec,width,height){
     support=await VideoDecoder.isConfigSupported(config);
   }
   if(!support.supported)throw new Error('The browser decoder does not support '+codec);
+  if(!signal_active||session!==signal_view_epoch)return;
   signal_decoder=new VideoDecoder({
     output(frame){
       try{
+        if(!signal_active||session!==signal_view_epoch)return;
         signal_last_h264_time=performance.now();
-        const canvas=document.getElementById('signal-canvas');
-        if(canvas){
-          const width=frame.displayWidth||frame.codedWidth;
-          const height=frame.displayHeight||frame.codedHeight;
-          if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;}
-          const context=canvas.getContext('2d',{alpha:false,desynchronized:true});
-          context.drawImage(frame,0,0,width,height);
-        }
+        signal_draw_frame(frame,frame.displayWidth||frame.codedWidth,frame.displayHeight||frame.codedHeight);
         signal_frames_count++;
         const empty=document.getElementById('signal-empty');
         if(empty)empty.style.display='none';
@@ -3921,19 +4523,19 @@ async function signal_configure_decoder(codec,width,height){
         if(!signal_fps_started)signal_fps_started=now;
         if(now-signal_last_status>1000){
           const fps=signal_frames_count*1000/Math.max(1,now-signal_fps_started);
-          signal_update_status(codec+' · '+fps.toFixed(1)+' fps · '+frame.displayWidth+'×'+frame.displayHeight);
+          signal_update_status(codec+' · '+fps.toFixed(1)+' browser fps · '+frame.displayWidth+'×'+frame.displayHeight);
           signal_frames_count=0;
           signal_fps_started=now;
           signal_last_status=now;
         }
-      }catch(e){}
-      frame.close();
+      }catch(error){}
+      finally{frame.close();}
     },
-    error(error){signal_update_status('Video decoder: '+error.message);signal_decoder_needs_keyframe=true;}
+    error(error){if(session===signal_view_epoch){signal_update_status('Video decoder: '+error.message);signal_decoder_needs_keyframe=true;}}
   });
   signal_decoder_config=support.config||config;
   signal_decoder.configure(signal_decoder_config);
-  signal_decoder_codec=codec;
+  signal_decoder_key=key;
   signal_decoder_needs_keyframe=true;
 }
 
@@ -3943,7 +4545,8 @@ function signal_read_u64(view,offset){
 }
 
 async function signal_decode_packet(codec,width,height,pts,keyframe,discontinuity,data){
-  if(signal_decoder?.state!=='configured'||signal_decoder_codec!==codec)await signal_configure_decoder(codec,width,height);
+  if(signal_decoder?.state!=='configured'||signal_decoder_key!==[codec,width,height].join(':'))await signal_configure_decoder(codec,width,height);
+  if(!signal_active||signal_decoder?.state!=='configured')return;
   if(discontinuity){
     signal_decoder.reset();
     signal_decoder.configure(signal_decoder_config);
@@ -4123,7 +4726,7 @@ async function signal_jpeg_loop(){
 }
 
 async function signal_copy_lua_example(){
-  const code="local config = {\n    width = 640,\n    height = 360,\n    fps = 30,\n    bitrate = 4000000,\n    camera_name = nil,\n    tick_class = \"OVRManager\",\n    tick_method = \"LateUpdate\",\n    tick_assembly = nil,\n    move_speed = 3,\n    fast_multiplier = 4,\n    look_sensitivity = 0.12\n}\n\nlocal options = ...\nif type(options) ~= \"table\" then options = {} end\nlocal following = options.source ~= nil\nlocal stop_encoder = options.stop or signal.stop_camera\nif not following then\n    if signal_stream_stop then pcall(signal_stream_stop) end\n    pcall(stop_encoder)\nelse\n    config.width, config.height = options.width, options.height\n    config.fps, config.bitrate = options.fps, options.bitrate\nend\n\nlocal camera_class = find_class(\"UnityEngine.Camera\")\nlocal render_texture_class = find_class(\"UnityEngine.RenderTexture\")\nlocal texture_class = find_class(\"UnityEngine.Texture2D\")\nlocal game_object_class = find_class(\"UnityEngine.GameObject\")\nlocal rect_class = find_class(\"UnityEngine.Rect\")\n\nlocal state = {\n    source = nil,\n    capture_object = nil,\n    capture_camera = nil,\n    render_texture = nil,\n    readback_texture = nil,\n    rect_value = nil,\n    task_id = nil,\n    frame_index = 0,\n    submitted_frames = 0,\n    running = false,\n    capture_backend = nil,\n    yaw = 0,\n    pitch = 0,\n    pos_x = 0,\n    pos_y = 0,\n    pos_z = 0,\n    keys = {},\n    last_move = get_time(),\n    last_report = get_time(),\n    last_diagnose = 0,\n    reset_latch = false\n}\n\nlocal bindings = {\n    forward = {\"KeyW\", \"W\", \"w\"},\n    back = {\"KeyS\", \"S\", \"s\"},\n    left = {\"KeyA\", \"A\", \"a\"},\n    right = {\"KeyD\", \"D\", \"d\"},\n    up = {\"Space\", \" \", \"KeyE\", \"E\", \"e\"},\n    down = {\"ControlLeft\", \"ControlRight\", \"Control\", \"KeyQ\", \"Q\", \"q\"},\n    fast = {\"ShiftLeft\", \"ShiftRight\", \"Shift\"},\n    reset = {\"KeyR\", \"R\", \"r\"}\n}\n\nlocal function safe_get(object, name)\n    local ok, value = pcall(function() return object[name] end)\n    if ok then return value end\n    return nil\nend\n\nlocal function safe_set(object, name, value)\n    if value == nil then return end\n    pcall(function() object[name] = value end)\nend\n\nlocal function held(name)\n    for _, id in ipairs(bindings[name]) do\n        if state.keys[id] then return true end\n    end\n    return false\nend\n\nlocal function list_cameras()\n    local result = {}\n    local ok, found = pcall(find_objects_of_type, \"UnityEngine.Camera\")\n    if not ok or not found then return result end\n    local items = found\n    if type(found) ~= \"table\" then\n        local converted_ok, converted = pcall(to_table, found)\n        items = converted_ok and converted or {}\n    end\n    for _, camera in ipairs(items) do\n        if is_valid(camera) then\n            local name = safe_get(camera, \"name\")\n            if name ~= \"signal_capture_camera\" then\n                table.insert(result, camera)\n            end\n        end\n    end\n    return result\nend\n\nlocal function pick_camera()\n    local cameras = list_cameras()\n    for index, camera in ipairs(cameras) do\n        print(index, safe_get(camera, \"name\"), \"enabled\", tostring(safe_get(camera, \"enabled\")), \"depth\", tostring(safe_get(camera, \"depth\")))\n    end\n    if config.camera_name then\n        for _, camera in ipairs(cameras) do\n            if safe_get(camera, \"name\") == config.camera_name then return camera end\n        end\n    end\n    local main_camera = safe_get(camera_class, \"main\")\n    if main_camera and is_valid(main_camera) then return main_camera end\n    for _, camera in ipairs(cameras) do\n        if safe_get(camera, \"enabled\") then return camera end\n    end\n    return cameras[1]\nend\n\nlocal function read_rect_size(rect)\n    local rect_width = safe_get(rect, \"m_Width\")\n    local rect_height = safe_get(rect, \"m_Height\")\n    if rect_width == nil then rect_width = safe_get(rect, \"width\") end\n    if rect_height == nil then rect_height = safe_get(rect, \"height\") end\n    return rect_width, rect_height\nend\n\nlocal function make_rect(camera, width, height)\n    local ok, rect = pcall(function() return camera.pixelRect end)\n    if not ok or not rect then\n        local created_ok, created = pcall(function() return rect_class:new(0, 0, width, height) end)\n        if created_ok and created then return created end\n        error(\"could not build UnityEngine.Rect\")\n    end\n    local rect_width, rect_height = read_rect_size(rect)\n    if rect_width ~= width or rect_height ~= height then\n        safe_set(rect, \"m_XMin\", 0)\n        safe_set(rect, \"m_YMin\", 0)\n        safe_set(rect, \"m_Width\", width)\n        safe_set(rect, \"m_Height\", height)\n        safe_set(rect, \"x\", 0)\n        safe_set(rect, \"y\", 0)\n        safe_set(rect, \"width\", width)\n        safe_set(rect, \"height\", height)\n    end\n    return rect\nend\n\nlocal function sync_camera()\n    local source = state.source\n    local target = state.capture_camera\n    if not is_valid(source) or not is_valid(target) then return false end\n    safe_set(target, \"fieldOfView\", safe_get(source, \"fieldOfView\"))\n    safe_set(target, \"nearClipPlane\", safe_get(source, \"nearClipPlane\"))\n    safe_set(target, \"farClipPlane\", safe_get(source, \"farClipPlane\"))\n    safe_set(target, \"orthographicSize\", safe_get(source, \"orthographicSize\"))\n    safe_set(target, \"cullingMask\", safe_get(source, \"cullingMask\"))\n    safe_set(target, \"clearFlags\", safe_get(source, \"clearFlags\"))\n    safe_set(target, \"backgroundColor\", safe_get(source, \"backgroundColor\"))\n    safe_set(target, \"depthTextureMode\", safe_get(source, \"depthTextureMode\"))\n    safe_set(target, \"stereoTargetEye\", 0)\n    return true\nend\n\nlocal function reset_to_source()\n    local source = state.source\n    if not is_valid(source) then return end\n    local position = source.transform.position\n    state.pos_x = position.x\n    state.pos_y = position.y\n    state.pos_z = position.z\n    local euler = safe_get(source.transform, \"eulerAngles\")\n    local pitch = euler and euler.x or 0\n    local yaw = euler and euler.y or 0\n    if pitch > 180 then pitch = pitch - 360 end\n    state.pitch = math.max(-89, math.min(89, pitch))\n    state.yaw = yaw\nend\n\nlocal function update_fly()\n    local clock = get_time()\n    local dt = math.min(0.25, math.max(0, clock - state.last_move))\n    state.last_move = clock\n    if held(\"reset\") then\n        if not state.reset_latch then\n            state.reset_latch = true\n            reset_to_source()\n        end\n    else\n        state.reset_latch = false\n    end\n    if state.prev_pitch == state.pitch and state.prev_yaw == state.yaw and not state.reset_latch\n        and not held(\"forward\") and not held(\"back\") and not held(\"left\") and not held(\"right\")\n        and not held(\"up\") and not held(\"down\") then return end\n    local yaw_rad = math.rad(state.yaw)\n    local pitch_rad = math.rad(state.pitch)\n    local sin_yaw = math.sin(yaw_rad)\n    local cos_yaw = math.cos(yaw_rad)\n    local sin_pitch = math.sin(pitch_rad)\n    local cos_pitch = math.cos(pitch_rad)\n    local forward_x = cos_pitch * sin_yaw\n    local forward_y = -sin_pitch\n    local forward_z = cos_pitch * cos_yaw\n    local right_x = cos_yaw\n    local right_z = -sin_yaw\n    local axis_forward = (held(\"forward\") and 1 or 0) - (held(\"back\") and 1 or 0)\n    local axis_right = (held(\"right\") and 1 or 0) - (held(\"left\") and 1 or 0)\n    local axis_up = (held(\"up\") and 1 or 0) - (held(\"down\") and 1 or 0)\n    local move_x = forward_x * axis_forward + right_x * axis_right\n    local move_y = forward_y * axis_forward + axis_up\n    local move_z = forward_z * axis_forward + right_z * axis_right\n    local length = math.sqrt(move_x * move_x + move_y * move_y + move_z * move_z)\n    if length > 0 then\n        local speed = config.move_speed * (held(\"fast\") and config.fast_multiplier or 1)\n        local scale = speed * dt / length\n        state.pos_x = state.pos_x + move_x * scale\n        state.pos_y = state.pos_y + move_y * scale\n        state.pos_z = state.pos_z + move_z * scale\n    end\n    if length == 0 and state.prev_pitch == state.pitch and state.prev_yaw == state.yaw and not state.reset_latch then return end\n    state.prev_pitch, state.prev_yaw = state.pitch, state.yaw\n    local transform = state.transform\n    transform.position = vec3(state.pos_x, state.pos_y, state.pos_z)\n    transform.eulerAngles = vec3(state.pitch, state.yaw, 0)\nend\n\nlocal function register_input()\n    signal.keyboard(function(key, key_state, event)\n        local down = key_state == \"down\"\n        local code = event and event.code\n        if key and key ~= \"\" then state.keys[key] = down or nil end\n        if code and code ~= \"\" then state.keys[code] = down or nil end\n    end)\n    signal.mouse_move(function(dx, dy)\n        state.yaw = state.yaw + dx * config.look_sensitivity\n        state.pitch = math.max(-89, math.min(89, state.pitch + dy * config.look_sensitivity))\n    end)\nend\n\nlocal function unregister_input()\n    pcall(signal.keyboard, nil)\n    pcall(signal.mouse_move, nil)\n    state.keys = {}\nend\n\nlocal function destroy_all()\n    state.running = false\n    if not following then unregister_input() end\n    if state.task_id then cancel(state.task_id) end\n    state.task_id = nil\n    pcall(stop_encoder)\n    if state.capture_camera and is_valid(state.capture_camera) then\n        pcall(function() state.capture_camera.enabled = false end)\n        pcall(function() state.capture_camera.targetTexture = nil end)\n    end\n    if state.render_texture and is_valid(state.render_texture) and not (signal.retire_texture and signal.retire_texture(state.render_texture)) then\n        pcall(function() state.render_texture:Release() end)\n        pcall(function() state.render_texture:destroy() end)\n    end\n    if state.readback_texture and is_valid(state.readback_texture) then\n        pcall(function() state.readback_texture:destroy() end)\n    end\n    if state.capture_object and is_valid(state.capture_object) then\n        pcall(function() state.capture_object:destroy() end)\n    end\n    state.capture_object = nil\n    state.capture_camera = nil\n    state.render_texture = nil\n    state.readback_texture = nil\n    state.rect_value = nil\n    state.capture_backend = nil\nend\n\nlocal function create_capture()\n    local capture_object = game_object_class:new(\"signal_capture_camera\")\n    if not is_valid(capture_object) then error(\"could not create capture GameObject\") end\n    state.capture_object = capture_object\n    capture_object:SetActive(false)\n    local capture_camera = capture_object:add_component(\"UnityEngine.Camera\")\n    if not is_valid(capture_camera) then error(\"could not add Camera component\") end\n    state.capture_camera = capture_camera\n    state.render = capture_camera:get_method(\"Render\", 0)\n    assert(state.render and state.render:is_valid(), \"Camera.Render unavailable\")\n    state.transform = capture_camera.transform\n    state.source_transform = state.source.transform\n    reset_to_source()\n    local render_texture = render_texture_class:new(config.width, config.height, 24)\n    if not is_valid(render_texture) then error(\"could not create RenderTexture\") end\n    state.render_texture = render_texture\n    local created_ok, created = pcall(function() return render_texture:Create() end)\n    if not created_ok or created == false then error(\"could not create native RenderTexture storage\") end\n    sync_camera()\n    capture_camera.targetTexture = render_texture\n    state.rect_value = make_rect(capture_camera, config.width, config.height)\n    capture_camera.enabled = false\n    capture_object:SetActive(true)\n    capture_camera.enabled = false\n    if not following then signal.set_codec(\"h265\") end\n    state.capture_backend = signal.start_render_texture_encoder(render_texture, config.width, config.height, config.fps, config.bitrate)\n    if state.capture_backend == \"buffer\" then\n        local readback_texture = texture_class:new(config.width, config.height, 4, false)\n        if not is_valid(readback_texture) then error(\"could not create ReadPixels Texture2D\") end\n        state.readback_texture = readback_texture\n    elseif state.capture_backend ~= \"texture\" and state.capture_backend ~= \"async_buffer\" then\n        error(\"unknown native encoder input mode: \" .. tostring(state.capture_backend))\n    end\n    print(\"encoder input\", state.capture_backend, \"codec\", \"h265\", \"resolution\", config.width, config.height, \"fps\", config.fps, \"bitrate\", config.bitrate)\nend\n\nlocal function capture_buffer_frame()\n    local previous = safe_get(render_texture_class, \"active\")\n    local read_ok, read_error = pcall(function()\n        render_texture_class.active = state.render_texture\n        state.readback_texture:ReadPixels(state.rect_value, 0, 0)\n    end)\n    local restore_ok, restore_error = pcall(function() render_texture_class.active = previous end)\n    if not read_ok then error(\"ReadPixels failed: \" .. tostring(read_error)) end\n    if not restore_ok then error(\"could not restore RenderTexture.active: \" .. tostring(restore_error)) end\n    local raw = state.readback_texture:GetPixels32()\n    if not raw then error(\"could not read RGBA pixels from Texture2D\") end\n    if not signal.push_rgba(raw, config.width, config.height) then error(\"native H.265 encoder rejected the RGBA frame\") end\n    state.submitted_frames = state.submitted_frames + 1\nend\n\nlocal function capture_frame()\n    if not state.running then return end\n    if signal.encoder_running and not signal.encoder_running() then destroy_all() return end\n    if not is_valid(state.source) or not is_valid(state.capture_camera) or not is_valid(state.render_texture) then\n        print(\"camera or RenderTexture became invalid, stopping\")\n        destroy_all()\n        return\n    end\n    local now = get_time()\n    if state.capture_backend == \"async_buffer\" and signal.readback_pending and signal.readback_pending() then return end\n    if now >= (state.next_sync or 0) then\n        sync_camera()\n        state.next_sync = now + 0.5\n    end\n    if following then\n        local src, dst = state.source_transform, state.transform\n        dst.position = options.position or src.position\n        if options.rotation then dst.eulerAngles = options.rotation else dst.rotation = src.rotation end\n    else\n        update_fly()\n    end\n    state.render()\n    state.frame_index = state.frame_index + 1\n    if state.capture_backend == \"buffer\" then\n        capture_buffer_frame()\n    elseif state.capture_backend == \"async_buffer\" then\n        signal.request_render_texture_readback(state.render_texture)\n    end\n\nend\n\nlocal function tick()\n    if not state.running then return end\n    local ok, err = pcall(capture_frame)\n    if not ok then\n        print(\"capture error\", err)\n        destroy_all()\n    end\nend\n\nif not following then\n    signal_stream_stop = destroy_all\nend\n\nif config.tick_class and config.tick_method and not has_tick_hook() then\n    if config.tick_assembly then\n        print(\"tick hook\", pcall(set_tick_hook, config.tick_class, config.tick_method, config.tick_assembly))\n    else\n        print(\"tick hook\", pcall(set_tick_hook, config.tick_class, config.tick_method))\n    end\nend\npcall(dev.main_tasks, true)\n\nstate.source = options.source or pick_camera()\nassert(state.source and is_valid(state.source), \"No Unity Camera found\")\nprint(\"source camera\", safe_get(state.source, \"name\"))\n\nlocal ok, err = pcall(create_capture)\nif not ok then\n    destroy_all()\n    error(err)\nend\n\nif not following then register_input() end\nstate.last_move = get_time()\nstate.running = true\nlocal interval = 1 / math.max(1, config.fps)\nlocal queued = false\nlocal function run_frame()\n    queued = false\n    tick()\nend\nstate.task_id = every(interval, function()\n    if queued or not state.running then return end\n    if is_main_thread() then tick() return end\n    queued = true\n    local ok, err = pcall(main_thread, run_frame)\n    if not ok then\n        queued = false\n        print(\"Signal dispatch failed\", err)\n        cancel(state.task_id)\n    end\nend)\nprint(\"Signal started\", config.width, config.height, config.fps, state.capture_backend)\nreturn destroy_all\n";
+  const code="local config = {\n    width = 640,\n    height = 360,\n    fps = 30,\n    bitrate = 4000000,\n    camera_name = nil,\n    tick_class = \"OVRManager\",\n    tick_method = \"LateUpdate\",\n    tick_assembly = nil,\n    move_speed = 3,\n    fast_multiplier = 4,\n    look_sensitivity = 0.12\n}\n\nlocal options = ...\nif type(options) ~= \"table\" then options = {} end\nlocal following = options.source ~= nil\nlocal stop_encoder = options.stop or signal.stop_camera\nif not following then\n    if signal_stream_stop then pcall(signal_stream_stop) end\n    pcall(stop_encoder)\nelse\n    config.width, config.height = options.width, options.height\n    config.fps, config.bitrate = options.fps, options.bitrate\nend\n\nlocal camera_class = find_class(\"UnityEngine.Camera\")\nlocal legacy_timing = options.protect_game == nil\nlocal time_class = not legacy_timing and find_class(\"UnityEngine.Time\") or nil\nlocal protect_game = options.protect_game == true\nlocal lightweight_camera = options.lightweight_camera == true\nlocal publish_texture_frame = signal.publish_render_texture_frame\nlocal capture_rates = {config.fps}\nfor _, rate in ipairs({45, 30, 24, 20, 15, 10, 5}) do\n    if rate < config.fps then capture_rates[#capture_rates + 1] = rate end\nend\nlocal capture_level = 1\nlocal highest_capture_level = 1\nif protect_game then\n    while capture_rates[capture_level] > 30 do capture_level = capture_level + 1 end\nend\nlocal render_texture_class = find_class(\"UnityEngine.RenderTexture\")\nlocal texture_class = find_class(\"UnityEngine.Texture2D\")\nlocal game_object_class = find_class(\"UnityEngine.GameObject\")\nlocal rect_class = find_class(\"UnityEngine.Rect\")\n\nlocal state = {\n    source = nil,\n    capture_object = nil,\n    capture_camera = nil,\n    render_texture = nil,\n    readback_texture = nil,\n    rect_value = nil,\n    task_id = nil,\n    frame_index = 0,\n    submitted_frames = 0,\n    running = false,\n    capture_backend = nil,\n    yaw = 0,\n    pitch = 0,\n    pos_x = 0,\n    pos_y = 0,\n    pos_z = 0,\n    keys = {},\n    last_move = get_time(),\n    last_report = get_time(),\n    last_diagnose = 0,\n    reset_latch = false\n}\n\nlocal metrics = {\n    running = false, rendered_frames = 0, skipped_pending = 0, missed_intervals = 0,\n    render_ms_total = 0, render_ms_max = 0, submit_ms_total = 0, submit_ms_max = 0,\n    protect_game = protect_game, lightweight_camera = lightweight_camera,\n    effective_capture_fps = capture_rates[capture_level],\n    capture_ceiling_fps = capture_rates[highest_capture_level],\n    game_protection_state = legacy_timing and \"legacy_interval\" or (protect_game and \"sampling\" or \"fixed\"),\n    protection_changes = 0, rest_count = 0\n}\noptions.capture_metrics = metrics\n\nlocal bindings = {\n    forward = {\"KeyW\", \"W\", \"w\"},\n    back = {\"KeyS\", \"S\", \"s\"},\n    left = {\"KeyA\", \"A\", \"a\"},\n    right = {\"KeyD\", \"D\", \"d\"},\n    up = {\"Space\", \" \", \"KeyE\", \"E\", \"e\"},\n    down = {\"ControlLeft\", \"ControlRight\", \"Control\", \"KeyQ\", \"Q\", \"q\"},\n    fast = {\"ShiftLeft\", \"ShiftRight\", \"Shift\"},\n    reset = {\"KeyR\", \"R\", \"r\"}\n}\n\nlocal function safe_get(object, name)\n    local ok, value = pcall(function() return object[name] end)\n    if ok then return value end\n    return nil\nend\n\nlocal function safe_set(object, name, value)\n    if value == nil then return end\n    pcall(function() object[name] = value end)\nend\n\nlocal function report_game_budget()\n    if type(signal.report_game_capture_timing) == \"function\" then\n        signal.report_game_capture_timing(metrics.game_update_fps, metrics.baseline_game_fps,\n            metrics.effective_capture_fps, metrics.game_protection_state)\n    end\nend\n\nlocal function new_game_window(now, frame)\n    state.game_window = {started = now, frame = frame, work = 0, renders = 0, pending = 0, slow_frames = 0}\nend\n\nlocal function set_capture_level(level, now, reason)\n    capture_level = level\n    metrics.effective_capture_fps = capture_rates[level]\n    metrics.game_protection_state = reason\n    metrics.protection_changes = metrics.protection_changes + 1\n    state.next_capture = now + 1 / metrics.effective_capture_fps\n    state.healthy_windows = 0\nend\n\nlocal function game_budget_ready(now, unity_frame)\n    if not protect_game then return true end\n    local window = state.game_window\n    local valid_counter = type(unity_frame) == \"number\" and unity_frame >= 0\n    if not window then\n        new_game_window(now, unity_frame)\n        return false\n    end\n    local elapsed = now - window.started\n    if elapsed < 0 or elapsed > 2.5 or (valid_counter and type(window.frame) == \"number\" and unity_frame < window.frame) then\n        new_game_window(now, unity_frame)\n        state.next_capture = nil\n        state.healthy_windows = 0\n        return metrics.game_protection_state ~= \"sampling\"\n    end\n    if elapsed >= 0.7 then\n        local fps\n        if valid_counter and type(window.frame) == \"number\" and unity_frame > window.frame then\n            local sample = (unity_frame - window.frame) / elapsed\n            if sample >= 5 and sample <= 300 then fps = sample end\n        end\n        metrics.game_update_fps = fps\n        if metrics.game_protection_state == \"sampling\" then\n            metrics.baseline_game_fps = fps\n            metrics.game_protection_state = fps and \"protected\" or \"cpu_budget_only\"\n        elseif not state.rest_until or now >= state.rest_until then\n            local baseline = metrics.baseline_game_fps\n            local below_baseline = baseline and fps and fps < baseline * 0.88\n            local near_baseline = baseline and fps and fps >= baseline * 0.95\n            local busy = window.work / elapsed > 0.20\n            local spiky = window.slow_frames >= 2\n            local backpressure = window.pending >= 2 and window.pending > window.renders\n            if below_baseline or busy or spiky or backpressure then\n                state.healthy_windows = 0\n                local reason = below_baseline and \"game_slow\"\n                    or (busy and \"capture_cost\" or (spiky and \"capture_spikes\" or \"readback_busy\"))\n                if capture_level < #capture_rates then\n                    set_capture_level(capture_level + 1, now, reason)\n                elseif below_baseline and fps < baseline * 0.75 and window.renders > 0 then\n                    state.rest_until = now + 0.9\n                    metrics.game_protection_state = \"yielding_to_game\"\n                    metrics.rest_count = metrics.rest_count + 1\n                    state.next_capture = state.rest_until\n                end\n            elseif near_baseline and not backpressure and window.renders >= 2 and capture_level > highest_capture_level\n                and window.work / window.renders * capture_rates[capture_level - 1] < 0.14 then\n                state.healthy_windows = (state.healthy_windows or 0) + 1\n                if state.healthy_windows >= 4 then\n                    set_capture_level(capture_level - 1, now, \"recovering\")\n                end\n            else\n                state.healthy_windows = 0\n            end\n        end\n        new_game_window(now, unity_frame)\n        report_game_budget()\n    end\n    if state.rest_until then\n        if now < state.rest_until then return false end\n        state.rest_until = nil\n        metrics.game_protection_state = \"protected\"\n        state.next_capture = nil\n        report_game_budget()\n    end\n    return metrics.game_protection_state ~= \"sampling\"\nend\n\nlocal function held(name)\n    for _, id in ipairs(bindings[name]) do\n        if state.keys[id] then return true end\n    end\n    return false\nend\n\nlocal function list_cameras()\n    local result = {}\n    local ok, found = pcall(find_objects_of_type, \"UnityEngine.Camera\")\n    if not ok or not found then return result end\n    local items = found\n    if type(found) ~= \"table\" then\n        local converted_ok, converted = pcall(to_table, found)\n        items = converted_ok and converted or {}\n    end\n    for _, camera in ipairs(items) do\n        if is_valid(camera) then\n            local name = safe_get(camera, \"name\")\n            if name ~= \"signal_capture_camera\" then\n                table.insert(result, camera)\n            end\n        end\n    end\n    return result\nend\n\nlocal function pick_camera()\n    local cameras = list_cameras()\n    for index, camera in ipairs(cameras) do\n        print(index, safe_get(camera, \"name\"), \"enabled\", tostring(safe_get(camera, \"enabled\")), \"depth\", tostring(safe_get(camera, \"depth\")))\n    end\n    if config.camera_name then\n        for _, camera in ipairs(cameras) do\n            if safe_get(camera, \"name\") == config.camera_name then return camera end\n        end\n    end\n    local main_camera = safe_get(camera_class, \"main\")\n    if main_camera and is_valid(main_camera) then return main_camera end\n    for _, camera in ipairs(cameras) do\n        if safe_get(camera, \"enabled\") then return camera end\n    end\n    return cameras[1]\nend\n\nlocal function read_rect_size(rect)\n    local rect_width = safe_get(rect, \"m_Width\")\n    local rect_height = safe_get(rect, \"m_Height\")\n    if rect_width == nil then rect_width = safe_get(rect, \"width\") end\n    if rect_height == nil then rect_height = safe_get(rect, \"height\") end\n    return rect_width, rect_height\nend\n\nlocal function make_rect(camera, width, height)\n    local ok, rect = pcall(function() return camera.pixelRect end)\n    if not ok or not rect then\n        local created_ok, created = pcall(function() return rect_class:new(0, 0, width, height) end)\n        if created_ok and created then return created end\n        error(\"could not build UnityEngine.Rect\")\n    end\n    local rect_width, rect_height = read_rect_size(rect)\n    if rect_width ~= width or rect_height ~= height then\n        safe_set(rect, \"m_XMin\", 0)\n        safe_set(rect, \"m_YMin\", 0)\n        safe_set(rect, \"m_Width\", width)\n        safe_set(rect, \"m_Height\", height)\n        safe_set(rect, \"x\", 0)\n        safe_set(rect, \"y\", 0)\n        safe_set(rect, \"width\", width)\n        safe_set(rect, \"height\", height)\n    end\n    return rect\nend\n\nlocal function sync_camera()\n    local source = state.source\n    local target = state.capture_camera\n    if not is_valid(source) or not is_valid(target) then return false end\n    safe_set(target, \"fieldOfView\", safe_get(source, \"fieldOfView\"))\n    safe_set(target, \"nearClipPlane\", safe_get(source, \"nearClipPlane\"))\n    safe_set(target, \"farClipPlane\", safe_get(source, \"farClipPlane\"))\n    safe_set(target, \"orthographicSize\", safe_get(source, \"orthographicSize\"))\n    safe_set(target, \"cullingMask\", safe_get(source, \"cullingMask\"))\n    safe_set(target, \"clearFlags\", safe_get(source, \"clearFlags\"))\n    safe_set(target, \"backgroundColor\", safe_get(source, \"backgroundColor\"))\n    if lightweight_camera then\n        safe_set(target, \"allowHDR\", false)\n        safe_set(target, \"allowMSAA\", false)\n        safe_set(target, \"depthTextureMode\", 0)\n    else\n        safe_set(target, \"depthTextureMode\", safe_get(source, \"depthTextureMode\"))\n    end\n    safe_set(target, \"stereoTargetEye\", 0)\n    return true\nend\n\nlocal function reset_to_source()\n    local source = state.source\n    if not is_valid(source) then return end\n    local position = source.transform.position\n    state.pos_x = position.x\n    state.pos_y = position.y\n    state.pos_z = position.z\n    local euler = safe_get(source.transform, \"eulerAngles\")\n    local pitch = euler and euler.x or 0\n    local yaw = euler and euler.y or 0\n    if pitch > 180 then pitch = pitch - 360 end\n    state.pitch = math.max(-89, math.min(89, pitch))\n    state.yaw = yaw\nend\n\nlocal function update_fly()\n    local clock = get_time()\n    local dt = math.min(0.25, math.max(0, clock - state.last_move))\n    state.last_move = clock\n    if held(\"reset\") then\n        if not state.reset_latch then\n            state.reset_latch = true\n            reset_to_source()\n        end\n    else\n        state.reset_latch = false\n    end\n    if state.prev_pitch == state.pitch and state.prev_yaw == state.yaw and not state.reset_latch\n        and not held(\"forward\") and not held(\"back\") and not held(\"left\") and not held(\"right\")\n        and not held(\"up\") and not held(\"down\") then return end\n    local yaw_rad = math.rad(state.yaw)\n    local pitch_rad = math.rad(state.pitch)\n    local sin_yaw = math.sin(yaw_rad)\n    local cos_yaw = math.cos(yaw_rad)\n    local sin_pitch = math.sin(pitch_rad)\n    local cos_pitch = math.cos(pitch_rad)\n    local forward_x = cos_pitch * sin_yaw\n    local forward_y = -sin_pitch\n    local forward_z = cos_pitch * cos_yaw\n    local right_x = cos_yaw\n    local right_z = -sin_yaw\n    local axis_forward = (held(\"forward\") and 1 or 0) - (held(\"back\") and 1 or 0)\n    local axis_right = (held(\"right\") and 1 or 0) - (held(\"left\") and 1 or 0)\n    local axis_up = (held(\"up\") and 1 or 0) - (held(\"down\") and 1 or 0)\n    local move_x = forward_x * axis_forward + right_x * axis_right\n    local move_y = forward_y * axis_forward + axis_up\n    local move_z = forward_z * axis_forward + right_z * axis_right\n    local length = math.sqrt(move_x * move_x + move_y * move_y + move_z * move_z)\n    if length > 0 then\n        local speed = config.move_speed * (held(\"fast\") and config.fast_multiplier or 1)\n        local scale = speed * dt / length\n        state.pos_x = state.pos_x + move_x * scale\n        state.pos_y = state.pos_y + move_y * scale\n        state.pos_z = state.pos_z + move_z * scale\n    end\n    if length == 0 and state.prev_pitch == state.pitch and state.prev_yaw == state.yaw and not state.reset_latch then return end\n    state.prev_pitch, state.prev_yaw = state.pitch, state.yaw\n    local transform = state.transform\n    transform.position = vec3(state.pos_x, state.pos_y, state.pos_z)\n    transform.eulerAngles = vec3(state.pitch, state.yaw, 0)\nend\n\nlocal function register_input()\n    signal.keyboard(function(key, key_state, event)\n        local down = key_state == \"down\"\n        local code = event and event.code\n        if key and key ~= \"\" then state.keys[key] = down or nil end\n        if code and code ~= \"\" then state.keys[code] = down or nil end\n    end)\n    signal.mouse_move(function(dx, dy)\n        state.yaw = state.yaw + dx * config.look_sensitivity\n        state.pitch = math.max(-89, math.min(89, state.pitch + dy * config.look_sensitivity))\n    end)\nend\n\nlocal function unregister_input()\n    pcall(signal.keyboard, nil)\n    pcall(signal.mouse_move, nil)\n    state.keys = {}\nend\n\nlocal function destroy_all()\n    state.running = false\n    metrics.running = false\n    if not following then unregister_input() end\n    if state.task_id then cancel(state.task_id) end\n    state.task_id = nil\n    pcall(stop_encoder)\n    if state.capture_camera and is_valid(state.capture_camera) then\n        pcall(function() state.capture_camera.enabled = false end)\n        pcall(function() state.capture_camera.targetTexture = nil end)\n    end\n    if state.render_texture and is_valid(state.render_texture) and not (signal.retire_texture and signal.retire_texture(state.render_texture)) then\n        pcall(function() state.render_texture:Release() end)\n        pcall(function() state.render_texture:destroy() end)\n    end\n    if state.readback_texture and is_valid(state.readback_texture) then\n        pcall(function() state.readback_texture:destroy() end)\n    end\n    if state.capture_object and is_valid(state.capture_object) then\n        pcall(function() state.capture_object:destroy() end)\n    end\n    state.capture_object = nil\n    state.capture_camera = nil\n    state.render_texture = nil\n    state.readback_texture = nil\n    state.rect_value = nil\n    state.capture_backend = nil\nend\n\nlocal function create_capture()\n    local capture_object = game_object_class:new(\"signal_capture_camera\")\n    if not is_valid(capture_object) then error(\"could not create capture GameObject\") end\n    state.capture_object = capture_object\n    capture_object:SetActive(false)\n    local capture_camera = capture_object:add_component(\"UnityEngine.Camera\")\n    if not is_valid(capture_camera) then error(\"could not add Camera component\") end\n    state.capture_camera = capture_camera\n    state.render = capture_camera:get_method(\"Render\", 0)\n    assert(state.render and state.render:is_valid(), \"Camera.Render unavailable\")\n    state.transform = capture_camera.transform\n    state.source_transform = state.source.transform\n    reset_to_source()\n    local render_texture = render_texture_class:new(config.width, config.height, 24)\n    if not is_valid(render_texture) then error(\"could not create RenderTexture\") end\n    state.render_texture = render_texture\n    local created_ok, created = pcall(function() return render_texture:Create() end)\n    if not created_ok or created == false then error(\"could not create native RenderTexture storage\") end\n    sync_camera()\n    capture_camera.targetTexture = render_texture\n    state.rect_value = make_rect(capture_camera, config.width, config.height)\n    capture_camera.enabled = false\n    capture_object:SetActive(true)\n    capture_camera.enabled = false\n    if not following then signal.set_codec(\"h265\") end\n    local fresh_texture = not legacy_timing and type(publish_texture_frame) == \"function\"\n    state.capture_backend = signal.start_render_texture_encoder(render_texture, config.width, config.height, config.fps, config.bitrate, fresh_texture)\n    if state.capture_backend == \"buffer\" then\n        if protect_game then\n            while capture_rates[highest_capture_level] > 30 do highest_capture_level = highest_capture_level + 1 end\n            metrics.capture_ceiling_fps = capture_rates[highest_capture_level]\n        end\n        local readback_texture = texture_class:new(config.width, config.height, 4, false)\n        if not is_valid(readback_texture) then error(\"could not create ReadPixels Texture2D\") end\n        state.readback_texture = readback_texture\n    elseif state.capture_backend ~= \"texture\" and state.capture_backend ~= \"async_buffer\" then\n        error(\"unknown native encoder input mode: \" .. tostring(state.capture_backend))\n    end\n    metrics.capture_backend = state.capture_backend\n    print(\"encoder input\", state.capture_backend, \"resolution\", config.width, config.height, \"fps\", config.fps, \"bitrate\", config.bitrate)\nend\n\nlocal function capture_buffer_frame()\n    local previous = safe_get(render_texture_class, \"active\")\n    local read_ok, read_error = pcall(function()\n        render_texture_class.active = state.render_texture\n        state.readback_texture:ReadPixels(state.rect_value, 0, 0, false)\n    end)\n    local restore_ok, restore_error = pcall(function() render_texture_class.active = previous end)\n    if not read_ok then error(\"ReadPixels failed: \" .. tostring(read_error)) end\n    if not restore_ok then error(\"could not restore RenderTexture.active: \" .. tostring(restore_error)) end\n    local raw = state.readback_texture:GetPixels32()\n    if not raw then error(\"could not read RGBA pixels from Texture2D\") end\n    if not signal.push_rgba(raw, config.width, config.height) then error(\"native encoder rejected the RGBA frame\") end\n    state.submitted_frames = state.submitted_frames + 1\nend\n\nlocal function capture_legacy_frame()\n    if not state.running then return end\n    if signal.encoder_running and not signal.encoder_running() then destroy_all() return end\n    if signal.encoder_ready and not signal.encoder_ready() then return end\n    if not is_valid(state.source) or not is_valid(state.capture_camera) or not is_valid(state.render_texture) then\n        destroy_all()\n        return\n    end\n    if state.capture_backend == \"async_buffer\" and signal.readback_pending and signal.readback_pending() then\n        metrics.skipped_pending = metrics.skipped_pending + 1\n        return\n    end\n    local now = get_time()\n    if now >= (state.next_sync or 0) then\n        sync_camera()\n        state.next_sync = now + 0.5\n    end\n    if following then\n        local src, dst = state.source_transform, state.transform\n        dst.position = options.position or src.position\n        if options.rotation then dst.eulerAngles = options.rotation else dst.rotation = src.rotation end\n    else\n        update_fly()\n    end\n    state.render()\n    state.frame_index = state.frame_index + 1\n    metrics.rendered_frames = state.frame_index\n    if state.capture_backend == \"buffer\" then\n        capture_buffer_frame()\n    elseif state.capture_backend == \"async_buffer\" then\n        signal.request_render_texture_readback(state.render_texture)\n    end\nend\n\nlocal function capture_frame()\n    if not state.running then return end\n    if signal.encoder_running and not signal.encoder_running() then destroy_all() return end\n    local now = get_time()\n    if signal.encoder_ready and not signal.encoder_ready() then return end\n    local unity_frame = safe_get(time_class, \"frameCount\")\n    if type(unity_frame) == \"number\" and unity_frame == state.last_unity_frame then return end\n    state.last_unity_frame = unity_frame\n    if not game_budget_ready(now, unity_frame) then return end\n    local capture_interval = 1 / metrics.effective_capture_fps\n    local capture_slack = math.min(0.002, capture_interval * 0.1)\n    local due = state.next_capture or now\n    if now + capture_slack < due then return end\n    local intervals = math.floor((now + capture_slack - due) / capture_interval) + 1\n    state.next_capture = due + intervals * capture_interval\n    metrics.missed_intervals = metrics.missed_intervals + intervals - 1\n    if not is_valid(state.source) or not is_valid(state.capture_camera) or not is_valid(state.render_texture) then\n        print(\"camera or RenderTexture became invalid, stopping\")\n        destroy_all()\n        return\n    end\n    if state.capture_backend == \"async_buffer\" and signal.readback_pending and signal.readback_pending() then\n        metrics.skipped_pending = metrics.skipped_pending + 1\n        if state.game_window then state.game_window.pending = state.game_window.pending + 1 end\n        return\n    end\n    if now >= (state.next_sync or 0) then\n        sync_camera()\n        state.next_sync = now + 0.5\n    end\n    if following then\n        local src, dst = state.source_transform, state.transform\n        dst.position = options.position or src.position\n        if options.rotation then dst.eulerAngles = options.rotation else dst.rotation = src.rotation end\n    else\n        update_fly()\n    end\n    local render_started = get_time()\n    state.render()\n    local render_done = get_time()\n    local render_ms = (render_done - render_started) * 1000\n    metrics.render_ms_total = metrics.render_ms_total + render_ms\n    metrics.render_ms_max = math.max(metrics.render_ms_max, render_ms)\n    metrics.rendered_frames = metrics.rendered_frames + 1\n    state.frame_index = state.frame_index + 1\n    if state.capture_backend == \"buffer\" then\n        capture_buffer_frame()\n    elseif state.capture_backend == \"async_buffer\" then\n        signal.request_render_texture_readback(state.render_texture)\n    elseif type(publish_texture_frame) == \"function\" then\n        if not publish_texture_frame() then error(\"Signal texture encoder is no longer active\") end\n    end\n    local submit_done = get_time()\n    if state.game_window then\n        local elapsed = math.max(0, submit_done - now)\n        state.game_window.work = state.game_window.work + elapsed\n        state.game_window.renders = state.game_window.renders + 1\n        local budget = math.max(0.010, 0.65 / (metrics.baseline_game_fps or 60))\n        if elapsed > budget then state.game_window.slow_frames = state.game_window.slow_frames + 1 end\n    end\n    local submit_ms = (submit_done - render_done) * 1000\n    metrics.submit_ms_total = metrics.submit_ms_total + submit_ms\n    metrics.submit_ms_max = math.max(metrics.submit_ms_max, submit_ms)\nend\n\nlocal function tick()\n    if not state.running then return end\n    local ok, err = pcall(legacy_timing and capture_legacy_frame or capture_frame)\n    if not ok then\n        print(\"capture error\", err)\n        destroy_all()\n    end\nend\n\nif not following then\n    signal_stream_stop = destroy_all\nend\n\nif config.tick_class and config.tick_method and not has_tick_hook() then\n    if config.tick_assembly then\n        print(\"tick hook\", pcall(set_tick_hook, config.tick_class, config.tick_method, config.tick_assembly))\n    else\n        print(\"tick hook\", pcall(set_tick_hook, config.tick_class, config.tick_method))\n    end\nend\npcall(dev.main_tasks, true)\n\nstate.source = options.source or pick_camera()\nassert(state.source and is_valid(state.source), \"No Unity Camera found\")\nprint(\"source camera\", safe_get(state.source, \"name\"))\n\nlocal ok, err = pcall(create_capture)\nif not ok then\n    destroy_all()\n    error(err)\nend\n\nif not following then register_input() end\nstate.last_move = get_time()\nstate.running = true\nmetrics.running = true\nif not legacy_timing then report_game_budget() end\nlocal queued = false\nlocal function run_frame()\n    queued = false\n    tick()\nend\nlocal interval = legacy_timing and 1 / math.max(1, config.fps) or 0\nlocal scheduled, task_or_error = pcall(every, interval, function()\n    if queued or not state.running then return end\n    if is_main_thread() then tick() return end\n    queued = true\n    local ok, err = pcall(main_thread, run_frame)\n    if not ok then\n        queued = false\n        state.running, metrics.running = false, false\n        cancel(state.task_id)\n        print(\"Signal dispatch failed; stop the camera on the Unity main thread\", err)\n    end\nend)\nif not scheduled then\n    destroy_all()\n    error(task_or_error)\nend\nstate.task_id = task_or_error\nprint(\"Signal started\", config.width, config.height, config.fps, state.capture_backend)\nreturn destroy_all\n";
   try{await navigator.clipboard.writeText(code);signal_update_status('Lua camera example copied');}
   catch(e){const area=document.createElement('textarea');area.value=code;area.readOnly=true;area.style.cssText='position:fixed;inset:10%;width:80%;height:80%;z-index:99999';document.body.append(area);area.onblur=()=>area.remove();area.focus();area.select();}
 }
@@ -4182,8 +4785,10 @@ function signal_keydown(event){
     if(document.pointerLockElement)document.exitPointerLock();
     return;
   }
-  if(event.target&&event.target.closest&&event.target.closest('button,input,textarea,select,.signal-hud'))return;
+  if(event.code==='Tab'||event.metaKey)return;
+  if(event.target&&event.target.closest&&event.target.closest('button,input,textarea,select,.signal-hud,[contenteditable="true"]'))return;
   if(signal_mode==='locked'&&document.pointerLockElement!==signal_stage)return;
+  if(signal_mode==='free'&&(!event.target?.nodeType||!signal_stage.contains(event.target)))return;
   event.preventDefault();
   event.stopPropagation();
   if(!signal_pressed_keys.has(event.code)){
@@ -4235,6 +4840,7 @@ function signal_mouseup(event){
 }
 
 function signal_wheel(event){
+  if(signal_mode==='locked'&&document.pointerLockElement!==signal_stage)return;
   if(!signal_active||(event.target&&event.target.closest&&event.target.closest('.signal-hud')))return;
   event.preventDefault();
   signal_queue_event({type:'mouse_wheel',dx:event.deltaX,dy:event.deltaY});
@@ -4255,6 +4861,7 @@ function signal_release_keys(){
 function signal_enter(){
   if(signal_active)return;
   signal_active=true;
+  ++signal_view_epoch;
   signal_frame_id=0;
   signal_frames_count=0;
   signal_fps_started=0;
@@ -4277,6 +4884,8 @@ function signal_exit(exit_fullscreen,stop=false){
   const was_active=signal_active;
   signal_release_keys();
   signal_active=false;
+  ++signal_view_epoch;
+  if(signal_capture_request){signal_capture_request.abort();signal_capture_request=null;}
   if(signal_abort)signal_abort.abort();
   signal_pending_mouse_move=null;
   if(signal_mouse_frame){cancelAnimationFrame(signal_mouse_frame);signal_mouse_frame=0;}
@@ -4286,10 +4895,11 @@ function signal_exit(exit_fullscreen,stop=false){
   if(exit_fullscreen&&document.fullscreenElement){
     document.exitFullscreen().catch(()=>{});
   }
-  if(signal_decoder){try{signal_decoder.close();}catch(e){}signal_decoder=null;signal_decoder_codec='';signal_decoder_config=null;}
+  if(signal_decoder){try{signal_decoder.close();}catch(e){}signal_decoder=null;signal_decoder_key='';signal_decoder_config=null;}
   if(was_active)fetch('/api/signal/camera/stop'+(stop?'':'?viewer=1'),{method:'POST',keepalive:true}).catch(()=>{});
   const empty=document.getElementById('signal-empty');
   if(empty)empty.style.display='flex';
+  signal_show_capture_stats(null);
   signal_update_status('Signal idle');
 }
 
@@ -4298,7 +4908,14 @@ window.addEventListener('keyup',signal_keyup,true);
 window.addEventListener('blur',signal_release_keys);
 document.addEventListener('visibilitychange',()=>{
   if(!signal_active)return;
-  if(document.hidden)signal_abort?.abort();else signal_video_loop();
+  if(document.hidden){
+    signal_release_keys();
+    if(document.pointerLockElement===signal_stage)document.exitPointerLock();
+    signal_abort?.abort();
+  }else{
+    signal_video_loop();
+    signal_status_refresh();
+  }
 });
 document.addEventListener('pointerlockchange',signal_lock_state);
 document.addEventListener('pointerlockerror',signal_lock_state);
@@ -4336,6 +4953,7 @@ const export_menu=document.querySelector('.export');
 function select_tab(id){
   const current=document.getElementById('tab-'+id);
   if(!main_tabs.includes(current))return false;
+  if(!current.classList.contains('active'))++navigation_epoch;
   const inspecting=inspector_pages.includes(id);
   if(inspecting)inspector_page=id;
   document.body.classList.toggle('inspecting',inspecting);
@@ -4351,7 +4969,6 @@ function select_tab(id){
   }
   if(current.offsetWidth)current.scrollIntoView({block:'nearest',inline:'nearest'});
   export_menu.open=false;
-  if(id!=='mgr'&&mgr_timer){clearInterval(mgr_timer);mgr_timer=null;}
   if(id==='scene')requestAnimationFrame(paint_scene);
   if(id==='calls')requestAnimationFrame(calls_render);
   return true;
@@ -4450,28 +5067,67 @@ function setup_controls(){
 }
 
 const scanEl=id=>document.getElementById('scan-'+id);
-let scanRows=new Map(), scanController=null, scanLimit=100;
+let scanRows=new Map(), scanController=null, scan_page=0;
+let scan_done=false;
+const scan_page_size=100;
+let scan_render_frame=0;
+function scan_sync_controls(){
+  const mode=scanEl('mode').value;
+  const needs_value=mode==='exact'||mode==='bytes';
+  scanEl('mode').disabled=!!scanController;
+  scanEl('value').disabled=!!scanController||!needs_value;
+  scanEl('value').placeholder=mode==='bytes'?'FC E0 ?? 00':'Numeric value';
+  scanEl('first').disabled=!!scanController||mode==='changed'||mode==='same';
+  scanEl('next').disabled=!!scanController||!scanRows.size;
+  scanEl('stop').disabled=!scanController;
+}
+function scan_change_page(delta){
+  scan_page=Math.max(0,scan_page+delta);
+  scanEl("list").scrollTop=0;
+  scanRender();
+}
+function scan_schedule_render(){
+  scan_page=0;
+  if(scan_render_frame)return;
+  scan_render_frame=requestAnimationFrame(()=>{
+    scan_render_frame=0;
+    scanRender();
+  });
+}
 function scanRender(){
-  const filter=scanEl('filter').value.toLowerCase(), list=scanEl('list');
-  list.textContent='';
+  const query=scanEl('filter').value.trim().toLowerCase(), list=scanEl('list');
+  const fragment=document.createDocumentFragment();
   let count=0;
-  for(const f of scanRows.values()){
-    const title=f.decl+'.'+f.name;
-    if(!title.toLowerCase().includes(filter))continue;
-    if(++count>scanLimit)continue;
+  const start=scan_page*scan_page_size;
+  for(const field of scanRows.values()){
+    const title=field.decl+'.'+field.name;
+    if(query&&!field.search_text.includes(query))continue;
+    ++count;
+    if(count<=start||count>start+scan_page_size)continue;
     const row=document.createElement('button');
-    row.className='btn';
-    row.style.cssText='display:block;width:100%;height:auto;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:9px;margin-bottom:4px';
-    row.textContent=title+'  =  '+f.val;
-    const meta=document.createElement('div');
-    meta.style.cssText='font:12px var(--mono);color:var(--fg-dim);margin-top:5px';
-    meta.textContent=f.type+' · 0x'+f.addr+' + 0x'+f.offset.toString(16)+' · '+f.hex.match(/../g).join(' ')+(f.previous!==undefined?' · was '+f.previous:'');
-    row.appendChild(meta);
-    row.onclick=()=>open_object_ref(f.addr,f.name);
-    list.appendChild(row);
+    row.className='scan_row btn';
+    row.textContent=title+'  =  '+field.val;
+    const meta=document.createElement('span');
+    meta.className='scan_meta';
+    meta.style.display='block';
+    const bytes=typeof field.hex==='string'?(field.hex.match(/../g)||[]).join(' '):'';
+    const offset=Number.isInteger(field.offset)&&field.offset>=0?' + 0x'+field.offset.toString(16):'';
+    meta.textContent=field.type+' · 0x'+field.addr+offset+(bytes?' · '+bytes:'')+(field.previous!==undefined?' · was '+field.previous:'');
+    row.append(meta);
+    row.onclick=()=>open_object_ref(field.addr,field.name);
+    fragment.append(row);
   }
-  scanEl('count').textContent=count+' of '+scanRows.size+' matches';
-  scanEl('more').hidden=count<=scanLimit;
+  if(!count){
+    const empty=document.createElement('div');
+    empty.className='empty-pane';
+    empty.textContent=query?'No matching fields.':scan_done?'No fields matched this scan.':'No results yet. Run First scan.';
+    fragment.append(empty);
+  }
+  list.replaceChildren(fragment);
+  const range=count?(start+1)+'–'+Math.min(count,start+scan_page_size):'0';
+  scanEl('count').textContent=range+' of '+count+' filtered · '+scanRows.size+' total';
+  scanEl('prev').hidden=scan_page===0;
+  scanEl('more').hidden=count<=start+scan_page_size;
 }
 async function scanRun(next){
   if(scanController)return;
@@ -4485,7 +5141,7 @@ async function scanRun(next){
     if(!r.ok||d.error)throw Error(d.error||'Scan failed');
     return d;
   }
-  scanEl('stop').disabled=false;
+  scan_sync_controls();
   try{
     const params=new URLSearchParams({mode,q:scanEl('value').value.trim()});
     const prior=new Map();
@@ -4495,6 +5151,8 @@ async function scanRun(next){
     }
     status.textContent='Finding active scripts…';
     const data=next?{addresses:[...new Set([...scanRows.values()].map(f=>f.addr))]}:await get('/api/scanner/scripts');
+    if(signal.aborted)throw Error('Stopped');
+    if(!Array.isArray(data.addresses))throw Error('Invalid scanner response');
     const rows=new Map();
     let i=0,partial=0,missing=0;
     const started=performance.now();
@@ -4509,6 +5167,7 @@ async function scanRun(next){
       if(!Array.isArray(batch)||batch.length!==ids.length)throw Error('Incomplete scanner response');
       for(const d of batch){
         const addr=data.addresses[i++];
+        if(!d||typeof d.ok!=='boolean'||(d.ok&&!Array.isArray(d.fields)))throw Error('Invalid scanner response');
         if(!d.ok){missing++;continue;}
         if(d.truncated)partial++;
         for(const field of d.fields){
@@ -4516,16 +5175,20 @@ async function scanRun(next){
           const old=scanRows.get(key);
           if(next&&!old)continue;
           if(rows.size>=50000)throw Error('Over 50,000 matches. Narrow the first scan.');
-          rows.set(key,{...field,addr,previous:old?.val});
+          const search_text=[field.decl,field.name,field.type,field.val,addr,field.hex].join(" ").toLowerCase();
+          rows.set(key,{...field,addr,previous:old?.val,search_text});
         }
       }
     }
+    if(signal.aborted)throw Error('Stopped');
     scanRows=rows;
-    scanLimit=100;
+    scan_done=true;
+    scan_page=0;
+    scanEl("list").scrollTop=0;
     scanRender();
     status.textContent=i+' scripts · '+partial+' partial · '+missing+' unavailable'+(data.total>i?' · '+(data.total-i)+' beyond limit':'')+' · '+((performance.now()-started)/1000).toFixed(2)+' s';
   }catch(e){status.textContent=(signal.aborted?'Stopped':e.message)+' · prior results kept';}
-  finally{scanController=null;scanEl('stop').disabled=true;}
+  finally{scanController=null;scan_sync_controls();}
 }
 
 function switch_tab(id){
@@ -4535,41 +5198,73 @@ function switch_tab(id){
   else if(signal_active)signal_exit(true);
   if(id==='loops')refresh_loops_ui();
   if(id==='calls')calls_on_show();
+  if(id==='scanner')scan_sync_controls();
+  if(id==='inst')load_instances();
   if(id==='lua')ws_on_show();
   if(id==='ftrack')ftrack_on_show();
   if(id==='mgr')mgr_on_show();
   if(id==='info')runtime_info_refresh();
 }
 
+let runtime_info_request=0;
+let runtime_info_loaded=false,runtime_info_page=0;
+let runtime_info_methods=[];
+const page_row_limit=100;
+function page_range(page,count){
+  const max_page=Math.max(0,Math.ceil(count/page_row_limit)-1);
+  page=Math.max(0,Math.min(max_page,page));
+  const start=page*page_row_limit,end=Math.min(start+page_row_limit,count);
+  return {page,start,end,max_page};
+}
+function runtime_info_move_page(delta){
+  runtime_info_page+=delta;runtime_info_render();
+  document.getElementById('runtime-info-methods').scrollTop=0;
+}
+function runtime_info_render(){
+  const query=document.getElementById('runtime-info-filter').value.trim().toLowerCase();
+  const matches=query?runtime_info_methods.filter(method=>method.search_text.includes(query)):runtime_info_methods;
+  const {start,end,page,max_page}=page_range(runtime_info_page,matches.length);
+  runtime_info_page=page;
+  const rows=document.createDocumentFragment();
+  for(const method of matches.slice(start,end)){
+    const row=document.createElement('div'),original=document.createElement('span'),runtime=document.createElement('span');
+    row.className='runtime_info_row';
+    original.textContent=method.original;runtime.textContent=method.runtime;
+    row.append(original,runtime);rows.append(row);
+  }
+  if(!matches.length)rows.append(query?'No matching method names.':'No renamed-method map is available for this build.');
+  const count=document.getElementById('runtime-info-count');
+  count.textContent=!query&&matches.length<=page_row_limit?matches.length+' mapped methods':
+    (matches.length?(start+1)+'–'+end:'0')+' of '+matches.length+' results · '+runtime_info_methods.length+' mapped methods';
+  document.getElementById('runtime-info-methods').replaceChildren(rows);
+  document.getElementById('runtime-info-prev').disabled=page===0;
+  document.getElementById('runtime-info-next').disabled=page>=max_page;
+}
 async function runtime_info_refresh(){
+  const request=++runtime_info_request;
   const status=document.getElementById('runtime-info-status');
+  status.textContent=runtime_info_loaded?'Refreshing runtime information. Showing the last loaded data.':'Loading runtime information…';
   try{
     const response=await fetch('/api/ws/runtime_info',{cache:'no-store'});
-    const data=await response.json();
-    if(!response.ok)throw new Error(data.error||'request failed');
+    let data;
+    try{data=await response.json();}
+    catch{throw Error(response.ok?'Invalid runtime response':'HTTP '+response.status+' returned a non-JSON response');}
+    if(request!==runtime_info_request)return;
+    if(!response.ok||data?.error)throw Error(data?.error||'HTTP '+response.status);
+    if(!data||typeof data!=='object'||Array.isArray(data))throw Error('Invalid runtime response');
+    const methods=Array.isArray(data.renamed_methods)?data.renamed_methods:[];
+    for(const method of methods)if(!method||typeof method.original!=='string'||typeof method.runtime!=='string')throw Error('Invalid renamed-method map');
+    runtime_info_methods=methods.map(method=>({...method,search_text:(method.original+' '+method.runtime).toLowerCase()}));
+    runtime_info_page=0;
     document.getElementById('runtime-info-unity').textContent=data.unity_version||'Unavailable';
     document.getElementById('runtime-info-luabnm').textContent=data.luabnm_version||'Unavailable';
     document.getElementById('runtime-info-variant').textContent=data.unity_variant||'Unavailable';
-    document.getElementById('runtime-info-count').textContent=(data.renamed_method_count||0)+' mapped methods';
-    const list=document.getElementById('runtime-info-methods');
-    list.textContent='';
-    if(!data.renamed_methods.length){
-      list.textContent='No renamed-method map is available for this build.';
-    }else{
-      for(const method of data.renamed_methods){
-        const row=document.createElement('div');
-        row.style.cssText='display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;padding:5px 8px;border-bottom:1px solid var(--brd);font-family:var(--mono);font-size:12px;';
-        const original=document.createElement('span');
-        original.textContent=method.original;
-        const runtime=document.createElement('span');
-        runtime.textContent=method.runtime;
-        row.append(original,runtime);
-        list.appendChild(row);
-      }
-    }
+    runtime_info_render();
+    runtime_info_loaded=true;
     status.textContent='Loaded from the running native build.';
   }catch(error){
-    status.textContent='Runtime information unavailable: '+error.message;
+    if(request!==runtime_info_request)return;
+    status.textContent=(runtime_info_loaded?'Refresh failed. Showing stale runtime information: ':'Runtime information unavailable: ')+error.message;
   }
 }
 
@@ -4861,19 +5556,22 @@ async function calls_action(button,mode){
 function calls_visible(){
   let q=(document.getElementById('calls-filter').value||'').toLowerCase();
   let items=calls_items;
-  if(q)items=items.filter(i=>((i.c||'')+'::'+(i.f||'')+' '+(i.a||'')+' '+((i.cb||[]).join(' '))).toLowerCase().includes(q));
+  if(q)items=items.filter(item=>{
+    if(!calls_search_cache.has(item))calls_search_cache.set(item,((item.c||'')+'::'+(item.f||'')+' '+(item.a||'')+' '+((item.cb||[]).join(' '))+(item.th!=null?' thread '+item.th:'')).toLowerCase());
+    return calls_search_cache.get(item).includes(q);
+  });
   return items;
 }
 function calls_render(){
   const items=calls_visible(),q=document.getElementById("calls-filter").value;
-  let t0=items.length?items[0].t:0;
+  const t0=calls_time_origin??calls_items[0]?.t??0;
   let out=document.getElementById('calls-log');
   if(!items.length){
     out.onscroll=null;out.paint=null;
     out.innerHTML='<div class="empty-pane">'+(q?'No matching calls.':'Watch a class or select a method in Inspector. Ignore removes past and future entries for that method.')+'</div>';
     return;
   }
-  const height=compact.matches?48:32;
+  const height=matchMedia("(max-width: 860px)").matches?48:32;
   const follow=document.getElementById('calls-follow');
   const paint=()=>{
     const start=Math.max(0,Math.min(items.length-1,Math.floor(out.scrollTop/height))-5);
@@ -4881,7 +5579,7 @@ function calls_render(){
     let h=items.slice(start,end).map(i=>{
     let inst=i.i?` <span style="color:var(--fg-dim)">${esc(i.i)}</span>`:'';
     let cb=(i.cb&&i.cb.length)?`<span class="cr-cb" title="${esc(i.cb.join('\n'))}" onclick="calls_pick_caller(this.dataset.c)" data-c="${esc(i.cb[0])}">&larr; ${esc(i.cb[0])}</span>`:'';
-    return `<div class="calls-row"><span class="cr-t">${((i.t-t0)/1000).toFixed(2)}</span><span class="call_content"><span class="cr-c" onclick="calls_show_callers(${i.m})" title="Show callers">${esc(i.c||'?')}</span>::<span class="cr-f">${esc(i.f||'?')}</span>${inst}(<span class="cr-a">${esc(i.a)}</span>)${cb}</span><span class="call-actions"><button class="btn" title="Generate LuaBNM script" onclick="calls_action(this,'copy')"><span>Generate&nbsp;</span>LuaBNM<span>&nbsp;script</span></button><button class="btn" onclick="calls_action(this,'run')">Recall</button><button class="btn" title="Edited Recall" onclick="calls_action(this,'edit')">Edit<span>ed Recall</span></button><button class="btn ignore_method" title="Remove history and stop recording this method" onclick="calls_ignore_one(${i.m},true)">Ignore</button></span></div>`;
+    return `<div class="calls-row"><span class="cr-t" title="${i.th==null?'Capture time':'Thread '+esc(i.th)}">${((i.t-t0)/1000).toFixed(2)}</span><span class="call_content"><span class="cr-c" onclick="calls_show_callers(${i.m})" title="Show callers">${esc(i.c||'?')}</span>::<span class="cr-f">${esc(i.f||'?')}</span>${inst}(<span class="cr-a">${esc(i.a)}</span>)${cb}</span><span class="call-actions"><button class="btn" title="Generate LuaBNM script" onclick="calls_action(this,'copy')"><span>Generate&nbsp;</span>LuaBNM<span>&nbsp;script</span></button><button class="btn" onclick="calls_action(this,'run')">Recall</button><button class="btn" title="Edited Recall" onclick="calls_action(this,'edit')">Edit<span>ed Recall</span></button><button class="btn ignore_method" title="Remove history and stop recording this method" onclick="calls_ignore_one(${i.m},true)">Ignore</button></span></div>`;
   }).join('');
     const markup='<div style="height:'+height*start+'px"></div>'+h+'<div style="height:'+height*(items.length-end)+'px"></div>';
     if(markup!==out.last_markup||!out.firstElementChild||out.firstElementChild.className==='empty-pane'){
@@ -4902,8 +5600,10 @@ function calls_pick_caller(c){
 }
 
 async function calls_show_callers(id){
-  let d=await fetch('/api/calls/callers?m='+id).then(r=>r.json()).catch(()=>null);
-  let box=document.getElementById('calls-callers');
+  const request=++calls_callers_request;
+  const box=document.getElementById('calls-callers');
+  const d=await fetch('/api/calls/callers?m='+id,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
+  if(request!==calls_callers_request)return;
   if(!d||!d.callers||!d.callers.length){box.style.display='none';return;}
   box.style.display='flex';
   box.innerHTML='<span style="color:var(--fg-mut)">Callers:</span>'+d.callers.map(c=>`<span data-c="${esc(c.c)}" onclick="calls_pick_caller(this.dataset.c)">${esc(c.c)}<b>${c.n}</b></span>`).join('')+`<span style="margin-left:auto" onclick="this.parentElement.style.display='none'">${ic('x')}</span>`;
@@ -4950,55 +5650,146 @@ const lua_api_names=new Set(lua_api_list.map(a=>a[0]));
 
 function lua_hl_esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 
-function lua_highlight(src){
-  let out='',i=0,n=src.length;
-  const span=(c,t)=>`<span class="${c}">${lua_hl_esc(t)}</span>`;
-  while(i<n){
-    let c=src[i];
-    if(c==='-'&&src[i+1]==='-'){
-      let m=/^--\[(=*)\[/.exec(src.slice(i,i+40));
-      let end;
-      if(m){let close=']'+m[1]+']';end=src.indexOf(close,i+m[0].length);end=end<0?n:end+close.length;}
-      else{end=src.indexOf('\n',i);if(end<0)end=n;}
-      out+=span('c-cm',src.slice(i,end));i=end;
-    }else if(c==='"'||c==="'"){
-      let j=i+1;
-      while(j<n&&src[j]!==c&&src[j]!=='\n'){if(src[j]==='\\')j++;j++;}
-      j=Math.min(n,j+1);
-      out+=span('c-st',src.slice(i,j));i=j;
-    }else if(c==='['&&/^\[=*\[/.test(src.slice(i,i+20))){
-      let m=/^\[(=*)\[/.exec(src.slice(i,i+20));
-      let close=']'+m[1]+']';
-      let end=src.indexOf(close,i+m[0].length);end=end<0?n:end+close.length;
-      out+=span('c-st',src.slice(i,end));i=end;
-    }else if(/[0-9]/.test(c)||(c==='.'&&/[0-9]/.test(src[i+1]||''))){
-      let m=/^(0[xX][0-9a-fA-F]+|\d*\.?\d+([eE][+-]?\d+)?|\d+\.)/.exec(src.slice(i,i+40));
-      let t=m?m[0]:c;
-      out+=span('c-nm',t);i+=t.length;
-    }else if(/[A-Za-z_]/.test(c)){
-      let j=i+1;
-      while(j<n&&/[A-Za-z0-9_]/.test(src[j]))j++;
-      let w=src.slice(i,j);
-      let k=j;while(k<n&&(src[k]===' '||src[k]==='\t'))k++;
-      let prev=i>0?src[i-1]:'';
-      if(lua_keywords.has(w))out+=span('c-kw',w);
-      else if(lua_api_names.has(w)&&prev!=='.'&&prev!==':')out+=span('c-gl',w);
-      else if(src[k]==='('||(prev===':'&&src[k]==='('))out+=span('c-fn',w);
-      else out+=span('c-kw',w);
-      i=j;
-    }else if('+-*/%^#&~|<>=.:,;(){}[]'.includes(c)){
-      out+=span('c-op',c);i++;
-    }else{out+=lua_hl_esc(c);i++;}
+function lua_token_line(line,incoming,paint){
+  const marks=/((?:--)?\[)(=*)\[|--|["']/g;
+  const words=/0[xX](?:[0-9a-fA-F]+(?:\.(?!\.)[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)(?:[pP][+-]?\d+)?|(?:\d+\.(?!\.)\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?|[A-Za-z_][A-Za-z0-9_]*|[+\-*\/%^#&~|<>=.:,;(){}\[\]]+/g;
+  const emit=(kind,text)=>kind&&text?'<span class="'+kind+'">'+lua_hl_esc(text)+'</span>':lua_hl_esc(text);
+  let html='',pos=0,state=incoming;
+  function plain(end){
+    if(!paint){pos=end;return;}
+    words.lastIndex=pos;
+    let token;
+    while((token=words.exec(line))&&token.index<end){
+      const offset=token.index,text=token[0].slice(0,end-offset),first=text[0];
+      let kind;
+      if(lua_keywords.has(text))kind='c-kw';
+      else if(/[A-Za-z_]/.test(first)){
+        const previous=line[offset-1];
+        if(lua_api_names.has(text)&&previous!=='.'&&previous!==':')kind='c-gl';
+        else if(/^[ \t]*\(/.test(line.slice(offset+text.length)))kind='c-fn';
+      }else if(/[0-9]/.test(first)||(first==='.'&&/[0-9]/.test(text[1]||'')))kind='c-nm';
+      else kind='c-op';
+      html+=emit('',line.slice(pos,offset))+emit(kind,text);
+      pos=offset+text.length;
+    }
+    html+=emit('',line.slice(pos,end));pos=end;
   }
-  return out+'\n';
+  while(pos<line.length||state){
+    if(state){
+      const start=pos;
+      let end=line.length,next='';
+      if(state[0]==='s'){
+        const quote=state[1];
+        let match_pos=pos;
+        if(state[2]==='z')while(match_pos<line.length&&/\s/.test(line[match_pos]))match_pos++;
+        if(match_pos===line.length&&state[2]==='z')next=state;
+        for(let i=match_pos;i<line.length;i++){
+          if(line[i]===quote){end=i+1;break;}
+          if(line[i]!=='\\')continue;
+          if(i+1===line.length){next='s'+quote;break;}
+          if(line[++i]==='z'){
+            while(i+1<line.length&&/\s/.test(line[i+1]))i++;
+            if(i+1===line.length){next='s'+quote+'z';break;}
+          }
+        }
+      }else{
+        const close=']'+state.slice(1)+']',found=line.indexOf(close,pos);
+        if(found<0)next=state;
+        else end=found+close.length;
+      }
+      if(paint)html+=emit(state[0]==='c'?'c-cm':'c-st',line.slice(start,end));
+      pos=end;state=next;
+      if(pos===line.length)break;
+      continue;
+    }
+    marks.lastIndex=pos;
+    const mark=marks.exec(line);
+    if(!mark){plain(line.length);break;}
+    plain(mark.index);
+    if(mark[0]==='--'){
+      if(paint)html+=emit('c-cm',line.slice(pos));
+      break;
+    }
+    const kind=mark[1]&&mark[1][0]==='-'?'c-cm':'c-st';
+    if(paint)html+=emit(kind,mark[0]);
+    state=mark[1]?(kind==='c-cm'?'c':'l')+mark[2]:'s'+mark[0];
+    pos=marks.lastIndex;
+    if(pos===line.length&&state[0]==='s')state='';
+  }
+  return {state,html};
 }
 
-function lua_hl_sync(){
-  let ed=document.getElementById('lua-editor'),hl=document.getElementById('lua-hl');
-  if(ws.large){hl.textContent='';return;}
-  hl.innerHTML=lua_highlight(ed.value);
-  hl.scrollTop=ed.scrollTop;hl.scrollLeft=ed.scrollLeft;
+function lua_viewport(editor,layer,gutter=null){
+  const lines_node=document.createElement('div'),gutter_node=gutter&&document.createElement('div');
+  lines_node.className='code_lines';
+  layer.append(lines_node);
+  if(gutter_node){gutter_node.className='code_lines';gutter.append(gutter_node);}
+  let text=null,lines=[],states=[''],dirty=true,composing=false,frame=0,last_first=-1,last_last=-1,metrics_dirty=true,line_height,pad_top,pad_left;
+  function render(){
+    frame=0;
+    const width=editor.clientWidth,height=editor.clientHeight;
+    if(!width||!height)return;
+    if(metrics_dirty){
+      const style=getComputedStyle(editor);
+      line_height=parseFloat(style.lineHeight)||18;
+      pad_top=parseFloat(style.paddingTop)||0;
+      pad_left=parseFloat(style.paddingLeft)||0;
+      metrics_dirty=false;
+    }
+    if(dirty){
+      const value=editor.value;
+      dirty=false;
+      if(value!==text){
+        const updated=value.split('\n');
+        let common=0;
+        while(common<states.length-1&&common<updated.length&&updated[common]===lines[common])common++;
+        states.length=common+1;
+        lines=updated;text=value;last_first=-1;
+      }
+    }
+    const top=editor.scrollTop,left=editor.scrollLeft,first=Math.min(lines.length-1,Math.max(0,Math.floor((top-pad_top)/line_height)-3));
+    const last=Math.min(lines.length,Math.ceil((top+height-pad_top)/line_height)+3);
+    layer.style.width=width+'px';
+    layer.style.height=height+'px';
+    lines_node.style.transform='translate('+String(pad_left-left)+'px,'+String(pad_top+first*line_height-top)+'px)';
+    if(gutter_node)gutter_node.style.transform='translateY('+String(pad_top+first*line_height-top)+'px)';
+    if(!composing&&(first!==last_first||last!==last_last)){
+      while(states.length<=first)states.push(lua_token_line(lines[states.length-1],states[states.length-1],false).state);
+      const html=[],numbers=[];
+      let paint_budget=12000;
+      for(let i=first;i<last;i++){
+        const line=lines[i],paint=line.length<=2048&&line.length<=paint_budget,token=lua_token_line(line,states[i],paint);
+        if(paint)paint_budget-=line.length;
+        if(states.length===i+1)states.push(token.state);
+        html.push('<div class="code_line" style="height:'+line_height+'px">'+(paint?token.html:lua_hl_esc(line))+'</div>');
+        if(gutter_node)numbers.push('<div class="code_line" style="height:'+line_height+'px">'+(i+1)+'</div>');
+      }
+      lines_node.innerHTML=html.join('');
+      if(gutter_node)gutter_node.innerHTML=numbers.join('');
+      last_first=first;last_last=last;
+    }
+    layer.style.visibility=composing?'hidden':'';
+    editor.classList.toggle('code_painted',!composing);
+  }
+  function queue(){
+    if(!frame)frame=requestAnimationFrame(render);
+  }
+  editor.addEventListener('scroll',queue,{passive:true});
+  editor.addEventListener('compositionstart',()=>{
+    composing=true;layer.style.visibility='hidden';editor.classList.remove('code_painted');
+  });
+  editor.addEventListener('compositionend',()=>{composing=false;dirty=true;queue();});
+  if(typeof ResizeObserver==='function')new ResizeObserver(()=>{metrics_dirty=true;queue();}).observe(editor);
+  else window.addEventListener('resize',()=>{metrics_dirty=true;queue();});
+  queue();
+  return {
+    update(){dirty=true;queue();},
+    metrics(){metrics_dirty=true;last_first=-1;queue();}
+  };
 }
+
+const ws_viewport=lua_viewport(document.getElementById('lua-editor'),document.getElementById('lua-hl'),document.getElementById('ws-gutter'));
+function lua_hl_sync(){ws_viewport.update();}
 
 const ac={items:[],sel:0,open:false,start:0,class_cache:{},char_w:7.2};
 
@@ -5113,22 +5904,21 @@ function ac_accept(i){
   let it=ac.items[i],ed=document.getElementById('lua-editor');
   if(!it)return;
   let pos=ed.selectionStart;
-  ed.value=ed.value.slice(0,ac.start)+it.t+ed.value.slice(pos);
-  ed.selectionStart=ed.selectionEnd=ac.start+it.t.length;
+  lua_editor_insert(ed,it.t,ac.start,pos);
+  ++ac_seq;
   ac_close();
-  ed.dispatchEvent(new Event('input'));
 }
 
 (function(){
   const ed=document.getElementById('lua-editor');
   ac_measure();
-  ed.addEventListener('input',()=>{lua_hl_sync();ac_update(false);});
+  ed.addEventListener('input',e=>{lua_hl_sync();if(!e.isComposing)ac_update(false);else{++ac_seq;ac_close();}});
   ed.addEventListener('scroll',()=>{
-    let hl=document.getElementById('lua-hl');hl.scrollTop=ed.scrollTop;hl.scrollLeft=ed.scrollLeft;
     if(ac.open)ac_render();
   });
   ed.addEventListener('blur',()=>setTimeout(ac_close,150));
   ed.addEventListener('keydown',e=>{
+    if(e.isComposing||e.keyCode===229)return;
     if(ac.open){
       if(e.key==='ArrowDown'||e.key==='ArrowUp'){
         e.preventDefault();e.stopImmediatePropagation();
@@ -5160,8 +5950,10 @@ function ue_log(message){
   while(log.childElementCount>2000)log.firstChild.remove();
   log.scrollTop=log.scrollHeight;
 }
-async function ue_api(path,data){
-  const res=await fetch('/api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});
+async function ue_api(path,data,signal){
+  const options=data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{};
+  if(signal)options.signal=signal;
+  const res=await fetch('/api/'+path,options);
   const result=await res.json();
   if(!res.ok||result.error||result.ok===false)throw Error(result.error||res.status);
   return result;
@@ -5174,7 +5966,10 @@ function ue_menu(e){
   menu.style.top=Math.max(0,Math.min(innerHeight-menu.offsetHeight,e.clientY))+'px';
 }
 function ue_setup(){
-  ue('menu').innerHTML=main_tabs.map(tab=>`<button onclick="switch_tab('${tab.id.slice(4)}')">${esc(tab.textContent)}</button>`).join('')+
+  ue('menu').innerHTML=main_tabs.map(tab=>{
+    const label=Array.from(tab.childNodes).filter(node=>node.getAttribute?.('aria-hidden')!=='true').map(node=>node.textContent).join('').trim();
+    return `<button onclick="switch_tab('${tab.id.slice(4)}')">${esc(label)}</button>`;
+  }).join('')+
     `<button onclick="toggle_live_sync()">Live</button><button onclick="open_dump()">Dump scene</button><button onclick="toggle_freeze()">Toggle Freeze</button><button onclick="load_scene(true)">Refresh</button><button onclick="load_scene(true,true)">Full hierarchy</button><button onclick="download_dump()">C# dump</button><button onclick="download_dummy_dlls()">Dummy DLLs</button>`;
   document.addEventListener('click',e=>{ue('menu').hidden=true;if(e.target.matches('.ue_title span,#ue_windows'))ue_menu(e)});
   for(const title of document.querySelectorAll('.ue_title'))title.oncontextmenu=ue_menu;
@@ -5196,6 +5991,8 @@ function ue_close(key){
     if(last)return ue_open(last);
     ue_active=null;
     selected_go_addr=null;
+    scene_reference=null;
+    render_scene_reference();
     scene_inspect_generation++;
     scene_inspect_pending=0;
     document.getElementById('scene-insp').textContent='';
@@ -5211,7 +6008,8 @@ function ue_chips(){
 function ue_select(t){
   ue_tabs.set(t.key,t);
   ue_active=t;
-  selected_go_addr=t.go;
+  selected_go_addr=t.go?String(t.go).toLowerCase():null;
+  render_scene_reference();
   ue_chips();
   ue('info').hidden=ue('members').hidden=!t.component;
   document.getElementById('scene-insp').hidden=!!t.component;
@@ -5438,6 +6236,10 @@ function highlight_preferences_setup(){
   const form=document.getElementById('highlight_preferences'),status=document.getElementById('highlight_status');
   function fill(values){for(const [key,value] of Object.entries(values))form.elements[key].value=value;}
   fill(highlight_preferences_read());
+  try{
+    const saved=JSON.parse(localStorage.getItem('bnm.highlight'));
+    if(saved&&typeof saved==='object'&&!Array.isArray(saved))status.textContent='Browser preferences loaded. Runtime state not checked.';
+  }catch{status.textContent='Using defaults. Saved browser preferences could not be read.';}
   async function apply(){
     if(!form.reportValidity())return;
     const values={};
@@ -5445,16 +6247,23 @@ function highlight_preferences_setup(){
     const controls=[...form.querySelectorAll('button,input')];
     controls.forEach(el=>el.disabled=true);
     status.textContent='Applying…';
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),10000);
     try{
-      const response=await ue_api('lua/exec',{code:highlight_style_code(values)+"\nprint('BNM_HIGHLIGHT_SETTINGS_OK')"});
+      const response=await ue_api('lua/exec',{code:highlight_style_code(values)+"\nprint('BNM_HIGHLIGHT_SETTINGS_OK')"},controller.signal);
       if(!String(response.output||'').includes('BNM_HIGHLIGHT_SETTINGS_OK')||/RuntimeError:|SyntaxError:|Error:/.test(response.output||''))throw Error(response.output||'No response from Unity');
       try{localStorage.setItem('bnm.highlight',JSON.stringify(values));status.textContent='Applied to current and future highlights.';}
       catch{status.textContent='Applied to active highlights; browser storage unavailable.';}
-    }catch(e){status.textContent='Highlight settings: '+e.message;}
-    finally{controls.forEach(el=>el.disabled=false);}
+      return true;
+    }catch(e){
+      status.textContent=controller.signal.aborted?'Timed out waiting for Unity. Application could not be confirmed; browser preferences were not changed.':'Highlight settings: '+e.message+' Browser preferences were not changed.';
+    }finally{
+      clearTimeout(timeout);
+      controls.forEach(el=>el.disabled=false);
+    }
   }
   form.addEventListener('submit',e=>{e.preventDefault();apply();});
-  document.getElementById('highlight_defaults').onclick=()=>{fill(highlight_defaults);apply();};
+  document.getElementById('highlight_defaults').onclick=async()=>{const stored=highlight_preferences_read();fill(highlight_defaults);if(!await apply())fill(stored);};
 }
 async function run_highlight(button,expr){
   if(button.disabled)return;
@@ -5566,44 +6375,72 @@ ue('class').oninput=()=>{
 ue('class').onkeydown=e=>{if(!ue_keys(e,'classes')&&e.key==='Enter')ue_search()};
 ue('class').onblur=()=>ue('classes').hidden=true;
 const ue_editor=ue('editor');
-function ue_sync(){
-  const hl=ue('highlight');
-  hl.innerHTML=lua_highlight(ue_editor.value);
-  hl.scrollTop=ue_editor.scrollTop;
-  hl.scrollLeft=ue_editor.scrollLeft;
-}
-ue_editor.onscroll=()=>{ue_sync();ue('popup').hidden=true};
-ue_editor.onblur=()=>ue('popup').hidden=true;
-ue_editor.oninput=async()=>{
-  ue_sync();
+const ue_viewport=lua_viewport(ue_editor,ue('highlight'));
+let ue_suggestion=0,ue_suggestion_timer=0;
+function ue_sync(){ue_viewport.update();}
+function ue_close_suggestion(){
+  ++ue_suggestion;
+  clearTimeout(ue_suggestion_timer);
   ue('popup').hidden=true;
-  if(!ue('suggest').checked)return;
-  const source=ue_editor.value,at=ue_editor.selectionStart,head=source.slice(0,at),lines=head.split('\n'),line=lines.pop();
+}
+function lua_editor_insert(editor,text,from,to){
+  editor.focus({preventScroll:true});
+  editor.setSelectionRange(from,to);
+  let inserted=false;
+  try{inserted=document.execCommand('insertText',false,text);}catch{}
+  if(!inserted){
+    editor.setRangeText(text,from,to,'end');
+    editor.dispatchEvent(new InputEvent('input',{inputType:'insertText',data:text,bubbles:true}));
+  }
+}
+ue_editor.addEventListener('scroll',ue_close_suggestion,{passive:true});
+ue_editor.onblur=ue_close_suggestion;
+ue_editor.addEventListener('compositionstart',ue_close_suggestion);
+ue_editor.oninput=e=>{
+  ue_sync();
+  ue_close_suggestion();
+  if(!ue('suggest').checked||e.isComposing||e.inputType==='insertFromPaste'||e.inputType==='insertFromDrop')return;
+  const source=ue_editor.value,at=ue_editor.selectionStart;
+  if(source.length>=ws_large_char_limit||ue_editor.selectionEnd!==at)return;
+  ue_suggestion_timer=setTimeout(()=>ue_find_suggestion(source,at,ue_suggestion),110);
+};
+async function ue_find_suggestion(source,at,request){
+  if(document.activeElement!==ue_editor||ws_is_large_text(source))return;
+  const start=at>0?source.lastIndexOf('\n',at-1)+1:0,line=source.slice(start,at);
   const match=line.match(/(?:(\w+)[.:])?(\w*)$/);
   if(!match||!match[0])return;
-  const words=match[1]?(await ac_class_members(ac_vars(head)[match[1]]||match[1])).map(x=>x.t):[...lua_keywords,...lua_api_names];
-  if(ue_editor.value!==source||document.activeElement!==ue_editor||at!==ue_editor.selectionStart)return;
-  const items=words.filter(x=>x.toLowerCase().startsWith(match[2].toLowerCase())).slice(0,8);
+  const words=match[1]?(await ac_class_members(ac_vars(source.slice(0,at))[match[1]]||match[1])).map(x=>x.t):[...lua_keywords,...lua_api_names];
+  if(request!==ue_suggestion||ue_editor.value!==source||document.activeElement!==ue_editor||at!==ue_editor.selectionStart||at!==ue_editor.selectionEnd)return;
+  const query=match[2].toLowerCase(),items=words.filter(x=>x.toLowerCase().startsWith(query)).slice(0,8);
   const w=Math.min(370,ue_editor.clientWidth);
+  let row=0;
+  for(let i=0;i<start;i++)if(source.charCodeAt(i)===10)row++;
+  let col=0;
+  for(const c of line)col+=c==='\t'?4-col%4:1;
   ue_popup('popup',items,i=>{
-    ue_editor.setRangeText(items[i],at-match[2].length,at,'end');
-    ue_sync();
-  },Math.max(0,Math.min(ue_editor.clientWidth-w,5+line.length*8.43-ue_editor.scrollLeft)),Math.max(0,Math.min(ue_editor.clientHeight-items.length*25-24,5+(lines.length+1)*18-ue_editor.scrollTop)),w);
-};
+    lua_editor_insert(ue_editor,items[i],at-match[2].length,at);
+    ue_close_suggestion();
+  },Math.max(0,Math.min(ue_editor.clientWidth-w,5+col*ac.char_w-ue_editor.scrollLeft)),Math.max(0,Math.min(ue_editor.clientHeight-items.length*25-24,5+(row+1)*18-ue_editor.scrollTop)),w);
+}
 ue_editor.onkeydown=e=>{
+  if(e.isComposing||e.keyCode===229)return;
   if(ue_keys(e,'popup'))return;
   if(e.ctrlKey&&e.code==='KeyR'&&ue('ctrl').checked){e.preventDefault();ue_compile();return}
   if(e.key==='Tab'||(e.key==='Enter'&&ue('indent').checked)){
     e.preventDefault();
-    const line=ue_editor.value.slice(0,ue_editor.selectionStart).split('\n').pop();
-    ue_editor.setRangeText(e.key==='Tab'?'    ':'\n'+line.match(/^\s*/)[0]+(/(then|do|function.*\))\s*$/.test(line)?'    ':''),ue_editor.selectionStart,ue_editor.selectionEnd,'end');
-    ue_sync();
+    let text='    ';
+    const at=ue_editor.selectionStart,source=ue_editor.value;
+    if(e.key==='Enter'){
+      const from=at>0?source.lastIndexOf('\n',at-1)+1:0,line=source.slice(from,at);
+      text='\n'+line.match(/^[ \t]*/)[0]+(/(then|do|function.*\))[ \t]*$/.test(line)?'    ':'');
+    }
+    lua_editor_insert(ue_editor,text,at,ue_editor.selectionEnd);
   }
 };
 async function ue_compile(){
   try{const d=await ue_api('lua/exec',{code:ue_editor.value});ue_log(d.output||d.result||'OK')}catch(e){ue_log(e)}
 }
-function ue_reset(){ue_editor.value='';ue_sync();ue_editor.focus()}
+function ue_reset(){ue_close_suggestion();ue_editor.value='';ue_sync();ue_editor.focus()}
 function ue_file(){
   const url=URL.createObjectURL(new Blob([ue('log').innerText],{type:'text/plain'}));
   window.open(url,'_blank','noopener');
@@ -5647,12 +6484,9 @@ const ui_paths={
   save:'M3 3h15l3 3v15H3zM7 3v7h10V3M7 21v-7h10v7'
 };
 const symbols={scanner:'search',scene:'account_tree',code:'code',inst:'layers',ctrl:'zoom_in',calls:'monitor_heart',loops:'repeat',lua:'terminal',ftrack:'view_column',mgr:'dashboard',signal:'videocam',info:'info',settings:'settings',component:'deployed_code',dump:'download',file_add:'note_add',folder_add:'create_new_folder',upload:'upload_file',refresh:'refresh',delete:'delete',rename:'edit',preview:'visibility',close:'close',up:'arrow_upward',clear:'clear_all',menu:'menu',play:'play_arrow',stop:'stop',save:'save'};
-const symbol_link=document.createElement('link');
-symbol_link.rel='stylesheet';
-symbol_link.referrerPolicy='no-referrer';
-symbol_link.href='https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght@500&icon_names='+Object.values(symbols).sort().join(',')+'&display=swap';
-symbol_link.onload=()=>document.fonts.load('500 20px "Material Symbols Outlined"','search').then(fonts=>{if(fonts.length)document.documentElement.classList.add('symbols-ready');}).catch(()=>{});
-document.head.append(symbol_link);
+if(document.fonts)document.fonts.load('500 20px "Material Symbols Outlined"','search').then(fonts=>{
+  if(fonts.length)document.documentElement.classList.add('symbols-ready');
+}).catch(()=>{});
 function ui_icon(key){
   return ui_paths[key]?`<span aria-hidden="true" class="bnm-symbol">${symbols[key]}</span><svg class="ui_icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${ui_paths[key]}"/></svg>`:'';
 }
@@ -5669,8 +6503,12 @@ function ui_preferences(values){
   root.style.setProperty('--ui',ui_fonts[font]);
   root.style.setProperty('--ui_size',size+'px');
   root.classList.toggle('show_icons',icons);
-  try{localStorage.setItem('bnm.appearance',JSON.stringify({font,size,icons}))}catch{}
+  const status=document.getElementById('appearance-status');
+  try{localStorage.setItem('bnm.appearance',JSON.stringify({font,size,icons}));status.textContent='';}
+  catch{status.textContent='Browser storage unavailable. Changes apply only for this session.';}
   ac_measure();
+  ue_viewport.metrics();
+  ws_viewport.metrics();
 }
 function ui_setup(){
   const form=document.getElementById('ui_preferences');

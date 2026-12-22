@@ -1,5 +1,6 @@
 local source, stop, select_source = signal._source, signal.stop_camera, signal.select_camera
 signal._source = nil
+local camera_status = signal.camera_status
 local active, options
 local function start_capture(...)
 @capture
@@ -33,18 +34,67 @@ local function bound(x, default, low, high)
     assert(n == n and math.abs(n) < math.huge, "Expected finite camera settings")
     return math.max(low, math.min(high, math.floor(n)))
 end
-function signal.start_camera(width, height, fps, bitrate)
+function signal.start_camera(width, height, fps, bitrate, settings)
+    assert(settings == nil or type(settings) == "table", "Expected capture settings table")
+    settings = settings or {}
+    assert(settings.protect_game == nil or type(settings.protect_game) == "boolean", "Expected boolean protect_game")
+    assert(settings.lightweight_camera == nil or type(settings.lightweight_camera) == "boolean", "Expected boolean lightweight_camera")
     local camera = source()
+    local next_options = {source=camera, stop=stop, width=bound(width,960,320,1920), height=bound(height,540,180,1080), fps=bound(fps,30,5,60), bitrate=bound(bitrate,4000000,1000000,30000000), protect_game=settings.protect_game, lightweight_camera=settings.lightweight_camera}
+    next_options.width = next_options.width - next_options.width%2
+    next_options.height = next_options.height - next_options.height%2
     signal.stop_camera()
-    options = {source=camera, stop=stop, width=bound(width,960,320,1920), height=bound(height,540,180,1080), fps=bound(fps,30,5,60), bitrate=bound(bitrate,4000000,1000000,30000000)}
-    options.width = options.width - options.width%2
-    options.height = options.height - options.height%2
-    active = start_capture(options)
+    active = start_capture(next_options)
+    options = next_options
     return true
 end
+function signal.camera_status()
+    local status = camera_status()
+    local time_ok, frame_count = pcall(function() return find_class("UnityEngine.Time").frameCount end)
+    if time_ok and type(frame_count) == "number" then status.unity_frame_count = frame_count end
+    local metrics = options and options.capture_metrics
+    if not metrics then return status end
+    if status.unity_frame_count then
+        local now = get_time()
+        local elapsed = metrics.sample_time and now - metrics.sample_time
+        local delta = metrics.sample_frame and frame_count - metrics.sample_frame
+        if not elapsed or elapsed > 10 or delta < 0 then
+            metrics.sample_time, metrics.sample_frame, metrics.unity_fps = now, frame_count, nil
+        elseif elapsed >= 0.5 then
+            metrics.sample_time, metrics.sample_frame = now, frame_count
+            metrics.unity_fps = delta / elapsed
+        end
+        status.observed_unity_fps = metrics.unity_fps
+    end
+    status.running = status.running and metrics.running
+    status.width, status.height, status.fps = options.width, options.height, options.fps
+    status.capture_backend = metrics.capture_backend
+    status.protect_game = metrics.protect_game
+    status.lightweight_camera = metrics.lightweight_camera
+    status.effective_capture_fps = metrics.effective_capture_fps
+    status.capture_ceiling_fps = metrics.capture_ceiling_fps
+    status.game_update_fps = metrics.game_update_fps
+    status.baseline_game_fps = metrics.baseline_game_fps
+    status.game_protection_state = metrics.game_protection_state
+    status.protection_changes = metrics.protection_changes
+    status.rest_count = metrics.rest_count
+    status.rendered_frames = metrics.rendered_frames
+    status.skipped_pending = metrics.skipped_pending
+    status.missed_intervals = metrics.missed_intervals
+    if metrics.game_protection_state ~= "legacy_interval" then
+        status.render_ms_mean = metrics.render_ms_total / math.max(1, metrics.rendered_frames)
+        status.render_ms_max = metrics.render_ms_max
+        status.submit_ms_mean = metrics.submit_ms_total / math.max(1, metrics.rendered_frames)
+        status.submit_ms_max = metrics.submit_ms_max
+    end
+    return status
+end
 local function check_view(...)
-    assert(active and is_main_thread(), "Start a camera on the Unity main thread first")
-    for _,v in ipairs({...}) do assert(type(v)=="number" and math.abs(v)<math.huge,"Expected finite view coordinates") end
+    assert(active and options.capture_metrics.running and is_main_thread(), "Start a camera on the Unity main thread first")
+    for index = 1, select('#', ...) do
+        local value = select(index, ...)
+        assert(type(value) == "number" and math.abs(value) < math.huge, "Expected finite view coordinates")
+    end
 end
 function signal.set_view_rotation(yaw,pitch)
     check_view(yaw,pitch)

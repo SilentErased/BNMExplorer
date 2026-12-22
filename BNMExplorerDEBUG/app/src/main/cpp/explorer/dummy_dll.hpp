@@ -28,6 +28,7 @@
 #include <unordered_set>
 #include <vector>
 #include "json.hpp"
+#include "dump_layout.hpp"
 #include <dlfcn.h>
 #include "autodetect/variant_namespace.hpp"
 #ifndef BNM_APP_NAMESPACE_OPEN
@@ -1987,7 +1988,7 @@ static bool dummy_emit_advanced_method_body(std::ostringstream& out, Il2CppClass
 static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, dummy_dll_builder& types, int depth,
                                   std::unordered_set<Il2CppClass*>& visited, bool advanced,
                                   const dummy_runtime_snapshot_context* runtime_values,
-                                  arm64_analysis_context* arm64_context) {
+                                  arm64_analysis_context* arm64_context, const std::vector<dump_load_segment>& dump_segments) {
     if (!klass || !is_valid_pointer(klass) || !is_readable(klass, sizeof(Il2CppClass)) || depth > 64 || !visited.insert(klass).second) return;
     std::string class_name = dummy_dll_builder::safe_cstr(klass->name);
     if (class_name.empty()) return;
@@ -2038,8 +2039,8 @@ static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, d
         FieldInfo* field = &klass->fields[i];
         if (!is_valid_pointer(field) || !is_readable(field, sizeof(FieldInfo)) || !field->name || !is_valid_pointer(field->name) ||
             !field->type || !is_valid_pointer(field->type) || !is_readable(field->type, sizeof(Il2CppType))) continue;
-        uint32_t field_flags = field_flags_fn ? field_flags_fn(field) : 0x6u;
-        if (field->type->attrs & 0x10u) field_flags |= 0x10u;
+        uint32_t field_flags = field_flags_fn ? field_flags_fn(field) : field->type->attrs;
+        field_flags |= field->type->attrs & (0x10u | 0x40u);
         bool is_static = (field_flags & 0x10u) != 0;
         std::string field_name = dummy_dll_builder::safe_cstr(field->name, "unknown_field");
         std::string field_type_name = type_name(field->type);
@@ -2070,7 +2071,9 @@ static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, d
         if (is_static) out << "static ";
         if (field_flags & 0x40u) out << "literal ";
         if (field_flags & 0x20u) out << "readonly ";
-        out << types.type_display(field->type) << ' ' << field_name << ";\n";
+        out << types.type_display(field->type) << ' ' << field_name << ';';
+        dump_write_field_layout(out, field->offset, field_flags);
+        out << '\n';
     }
     const PropertyInfo* property_array = reinterpret_cast<const PropertyInfo*>(klass->properties);
     for (uint16_t i = 0; i < klass->property_count && property_array && is_valid_pointer(property_array); ++i) {
@@ -2123,6 +2126,8 @@ static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, d
         const MethodInfo* method = klass->methods[i];
         if (!method || !is_valid_pointer(method) || !is_readable(method, sizeof(MethodInfo)) || !method->name || !is_valid_pointer(method->name)) continue;
         uint32_t method_flags = method->flags;
+        const auto address = method_flags & 0x400u ? 0 : reinterpret_cast<uintptr_t>(method->methodPointer);
+        dump_write_native_location(out, indent + "    ", dump_find_native_location(address, dump_segments));
         out << indent << "    " << dummy_access_name(method_flags) << ' ';
         if (method_flags & 0x10u) out << "static ";
         if (method_flags & 0x400u) out << "abstract ";
@@ -2155,14 +2160,14 @@ static void dummy_dump_class_body(std::ostringstream& out, Il2CppClass* klass, d
             if (!is_readable(&nested_array[i], sizeof(Il2CppClass*))) continue;
             Il2CppClass* nested = const_cast<Il2CppClass*>(nested_array[i]);
             if (!nested || !is_valid_pointer(nested)) continue;
-            dummy_dump_class_body(out, nested, types, depth + 1, visited, advanced, runtime_values, arm64_context);
+            dummy_dump_class_body(out, nested, types, depth + 1, visited, advanced, runtime_values, arm64_context, dump_segments);
         }
     }
     out << indent << "}\n";
 }
 
-static std::string dummy_build_dump_cs(Il2CppImage* image, bool advanced = false, const dummy_runtime_snapshot_context* runtime_values = nullptr,
-                                       std::string* error_out = nullptr) {
+static std::string dummy_build_dump_cs(Il2CppImage* image, bool advanced, const dummy_runtime_snapshot_context* runtime_values,
+                                       std::string* error_out, const std::vector<dump_load_segment>& dump_segments) {
     if (error_out) error_out->clear();
     std::ostringstream out;
     try {
@@ -2222,7 +2227,7 @@ static std::string dummy_build_dump_cs(Il2CppImage* image, bool advanced = false
                 std::ostringstream class_output;
                 if (!ns.empty()) class_output << "namespace " << ns << "\n{\n";
                 dummy_dump_class_body(class_output, klass, types, ns.empty() ? 0 : 1, visited, advanced, runtime_values,
-                                      advanced ? &arm64_context : nullptr);
+                                      advanced ? &arm64_context : nullptr, dump_segments);
                 if (!ns.empty()) class_output << "}\n";
                 out << class_output.str();
             } catch (const std::exception& error) {

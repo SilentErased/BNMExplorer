@@ -881,12 +881,13 @@ static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
     if (is_static && !m.il2cpp_field_static_get_value)
         return luaL_error(L, "field '%s': il2cpp_field_static_get_value is unavailable", fi->name);
     size_t field_size = field_storage_size(fi, k);
+    if (!field_size || field_size > max_value_slot_bytes)
+        return luaL_error(L, "field '%s' has an unsupported storage size", fi->name);
     if (k == value_kind::unsupported || k == value_kind::unknown) {
         if (fi->type->byref) {
+            value_slot slot{};
             const void* src = nullptr;
             if (is_static) {
-                value_slot slot;
-                memset(slot.bytes, 0, sizeof(slot.bytes));
                 if (m.il2cpp_runtime_class_init && fi->parent) m.il2cpp_runtime_class_init(fi->parent);
                 m.il2cpp_field_static_get_value(fi, slot.bytes);
                 src = slot.bytes;
@@ -895,8 +896,11 @@ static int read_field(lua_State* L, const lua_ref* r, FieldInfo* fi) {
                 check_instance_readable(L, r, fi, field_size);
                 src = (const uint8_t*)r->inst + fi->offset;
             }
+            uintptr_t stored_address = 0;
+            if (!safe_copy_bytes(src, &stored_address, sizeof(stored_address)))
+                return luaL_error(L, "field '%s' has unreadable reference storage", fi->name);
             char address_text[32];
-            snprintf(address_text, sizeof(address_text), "0x%llX", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(*(const void**)src)));
+            snprintf(address_text, sizeof(address_text), "0x%llX", static_cast<unsigned long long>(stored_address));
             lua_pushstring(L, address_text);
             return 1;
         }
@@ -947,6 +951,8 @@ static int write_field(lua_State* L, const lua_ref* r, FieldInfo* fi, int value_
     if (is_static && !m.il2cpp_field_static_set_value)
         return luaL_error(L, "field '%s': il2cpp_field_static_set_value is unavailable", fi->name);
     size_t field_size = field_storage_size(fi, k);
+    if (!field_size || field_size > max_value_slot_bytes)
+        return luaL_error(L, "field '%s' has an unsupported storage size", fi->name);
     if (k == value_kind::unsupported || k == value_kind::unknown) {
         if (fi->type->byref) {
             uintptr_t addr = 0;
@@ -1103,7 +1109,7 @@ static int l_ref_get_method(lua_State* L) {
             }
         }
     } else {
-        int argc = lua_gettop(L) >= off + 2 ? (int)luaL_checknumber(L, off + 2) : -1;
+        int argc = lua_gettop(L) >= off + 2 ? lua_check_integral<int>(L, off + 2) : -1;
         if (r->klass) {
             const auto& cand = find_candidates(r->klass, name, argc);
             for (auto* candidate : cand) {
@@ -1124,7 +1130,7 @@ static int l_ref_get_generic_method(lua_State* L) {
     int off = 0;
     lua_ref* r = closure_self(L, off);
     const char* name = luaL_checkstring(L, off + 1);
-    int argc = lua_gettop(L) >= off + 2 ? (int)luaL_checkinteger(L, off + 2) : -1;
+    int argc = lua_gettop(L) >= off + 2 ? lua_check_integral<int>(L, off + 2) : -1;
     if (!r->klass) return luaL_error(L, "invalid class");
     const auto& candidates = find_candidates(r->klass, name, argc);
     MethodInfo* selected=nullptr;

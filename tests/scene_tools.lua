@@ -82,3 +82,27 @@ highlight.stop()
 target.dead=true
 assert(not pcall(highlight.object,target))
 print("PASS single GameObject, component, stale target, live style, shader fallback and validation")
+target.dead=nil
+scene.find_objects_of_type=function() return {{gameObject=target,name="Single"},{gameObject=target,name="Duplicate"},target} end
+assert(highlight.box("GameObject","",16)==1)
+highlight.stop()
+assert(not pcall(highlight.box,"GameObject","",0/0))
+assert(not pcall(highlight.box,"GameObject","",math.huge))
+local scheduled=every
+every=function() error("scheduler refused") end
+local released_before=released
+assert(not pcall(highlight.object,target))
+assert(released==released_before+2 and last_material.dead)
+every=scheduled
+
+local sample_bounds={m_Center=vec3(0,0,0),m_Extents=vec3(1,2,3)}
+local sample={full_name="UnityEngine.GameObject",name="Fallback",get_component=function() return {bounds=sample_bounds} end,transform={position=vec3(0/0,0,0)}}
+assert(highlight.object(sample)==1)
+sample_bounds.m_Center.x=math.huge
+tick()
+assert(last_line.enabled==false)
+sample_bounds.m_Center.x=0
+tick()
+assert(last_line.enabled==true)
+highlight.stop()
+print("PASS owner deduplication, nonfinite limits, scheduler rollback and transient invalid bounds")

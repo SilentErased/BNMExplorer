@@ -146,7 +146,7 @@ print(dev.info().tick_hook, dev.info().main_pumping)
 read before writing
 ~~~
 
-LuaBNM calls native code directly. A bad call kills the game and you have to relaunch. These rules prevent most crashes.
+LuaBNM calls native code directly. A bad call kills the game and you have to relaunch. These practices reduce common errors but cannot contain native faults.
 
 - Unity calls run on the main thread. Install `set_tick_hook` once at the top of `main.lua`.
 
@@ -164,7 +164,7 @@ LuaBNM calls native code directly. A bad call kills the game and you have to rel
 
 - Do not call `http.request` in a frame callback. Use the async versions.
 
-- While developing, turn on `dev.debug_pcall(true)` and test risky calls inside `dev.guard`.
+- For ordinary Lua errors use `dev.debug_pcall(true)` and `dev.guard`. Neither contains a native crash.
 
 - Never write to a field or call a method you found by walking a class dump without checking the type with `ref:list_members()` first.
 
@@ -172,15 +172,15 @@ LuaBNM calls native code directly. A bad call kills the game and you have to rel
 
 ~~~lua
 local function safe_every(seconds, fn)
-  local failed = false
-  return every(seconds, function()
-    if failed then return end
+  local id
+  id = every(seconds, function()
     local ok, err = pcall(fn)
     if not ok then
-      failed = true
+      cancel(id)
       print("task stopped: " .. tostring(err))
     end
   end)
+  return id
 end
 
 local cache = {}
@@ -1118,7 +1118,8 @@ The background worker pumps due tasks about every 8 ms. After `set_tick_hook` su
 ~~~lua
 local count = 0
 
-local id = every(1, function()
+local id
+id = every(1, function()
   count = count + 1
   print("tick", count)
   if count >= 5 then cancel(id) end
@@ -2073,9 +2074,14 @@ parent | reference | GameObject to attach the source to
 
 ~~~lua
 on_game_start(function()
-  local clip = audio.load("Custom_Sounds/test.wav")
-  local handle = audio.play(clip, { volume = 1, loop = false, spatial_blend = 0 })
-  after(5, function() audio.stop(handle) end)
+  local clip, load_error = audio.load("Custom_Sounds/test.wav")
+  if not clip then print("load failed", load_error) return end
+  local handle, play_error = audio.play(clip, { volume = 1, loop = false, spatial_blend = 0 })
+  if not handle then print("play failed", play_error) return end
+  after(5, function()
+    local stopped, stop_error = audio.stop(handle)
+    if not stopped then print("stop failed", stop_error) end
+  end)
 end)
 ~~~
 
@@ -2128,7 +2134,7 @@ dev.main_tasks([on]) -> boolean
 dev.guard_calls([on]) -> boolean
 ~~~
 
-Each one gets or sets a flag. `debug_pcall` logs every `pcall` failure. `main_tasks` runs scheduler tasks on the main thread. `guard_calls` (on by default) wraps IL2CPP method calls in a signal checkpoint, so a segfault inside a call becomes the Lua error `native crash (signal) inside 'Name'; the call was aborted` instead of killing the game. It costs time, so turn it off in hot paths after testing.
+Each one gets or sets a flag. `debug_pcall` logs protected-call failures. `main_tasks` schedules tasks on the Unity main thread when the dispatcher is available. `guard_calls` is a compatibility flag (off by default); changing it does not install native crash recovery.
 
 **On failure** Check runtime state and argument types.
 
@@ -2146,7 +2152,7 @@ print(dev.guard_calls())
 dev.guard(fn, ...) -> ok, result_or_error
 ~~~
 
-Runs `fn` in a crash sandbox one level deep. A native segfault inside becomes `ok = false` with a text error. After a caught fault the process is alive but may be unstable, so restart the game before you trust it again.
+Runs `fn` in a protected Lua coroutine without allowing yields. Ordinary Lua errors return `false` and an error. This does not catch native faults and does not make an invalid IL2CPP call safe. Execution stops on the caller’s deadline.
 
 **On failure** Check runtime state and argument types.
 
@@ -2154,9 +2160,9 @@ Runs `fn` in a crash sandbox one level deep. A native segfault inside becomes `o
 
 ~~~lua
 local ok, result = dev.guard(function()
-  return risky_ref:SomeNativeCall()
+  error("fixture error")
 end)
-if not ok then print("survived", result) end
+if not ok then print("Lua error", result) end
 ~~~
 
 ## dev.self_test / log_path / log_clear
@@ -2407,14 +2413,19 @@ ws://DEVICE_IP:4193/api/signal/ws | WS | Binary image frames out, JSON input in
 ~~~text
 signal.select_camera(camera_or_id) -> camera
 signal.selected_camera() -> camera or nil
-signal.start_camera([width,height,fps,bitrate]) -> boolean
+signal.start_camera([width,height,fps,bitrate,settings]) -> boolean
+signal.camera_status() -> table
 signal.set_view_rotation(yaw,pitch) -> boolean
 signal.set_view_transform(x,y,z,yaw,pitch) -> boolean
 signal.reset_view() -> boolean
 signal.request_render_texture_readback(texture) -> boolean
 ~~~
 
-Use the main thread. Select a live camera before starting capture. View controls require an active capture. The camera helper uses the same RenderTexture path as freecamera_h265.lua. A separate camera renders the scene again. Start at 640×360 and 24 or 30 fps. GPU readback needs the matching render texture encoder. Check camera_status after an encoder error.
+Use the Unity main thread and select a live camera before starting capture. Signal follows the selected camera by rendering a separate camera to a RenderTexture. View controls require an active capture.
+
+The default uses the v6.0 interval scheduler and, on OpenGL ES, v6.0-style texture sampling. The requested FPS is a target, not a measured game or stream frame rate. There is no adaptive startup wait or automatic bandwidth downshift by default. Start at 640×360 and 24 or 30 FPS.
+
+Pass `settings = {protect_game = true`} to opt in to adaptive capture, or `settings = {protect_game = false`} for fixed-deadline profiling. These modes keep the newer pacing and texture publication path. Set `lightweight_camera = true` to disable HDR, MSAA, and extra depth textures on the capture camera only. Visual output may differ.
 
 **On failure** Check the main thread, selected camera and camera_status().
 

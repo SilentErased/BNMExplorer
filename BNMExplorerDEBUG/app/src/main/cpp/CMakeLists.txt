@@ -14,7 +14,19 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(bnm_enable_thin_lto "Enable ThinLTO for Android release builds" ON)
+option(bnm_compact_release "Favor smaller Android release machine code" ON)
 option(bnm_enable_hidden_visibility "Hide internal symbols in Android release builds" ON)
+option(bnm_full_native_debug "Keep full DWARF for the native release variants" OFF)
+set(bnm_native_jobs "2" CACHE STRING "Maximum parallel native variant compiles with Ninja")
+set(bnm_lto_jobs "2" CACHE STRING "Maximum parallel ThinLTO backends")
+foreach(job_count IN ITEMS bnm_native_jobs bnm_lto_jobs)
+    if(NOT ${job_count} MATCHES "^[1-9][0-9]*$")
+        message(FATAL_ERROR "${job_count} must be a positive integer")
+    endif()
+endforeach()
+if(CMAKE_GENERATOR MATCHES "Ninja")
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS "bnm_native_pool=${bnm_native_jobs}")
+endif()
 
 if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     if(bnm_enable_thin_lto)
@@ -27,8 +39,13 @@ if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     endif()
 endif()
 
-set(CMAKE_C_FLAGS_RELEASE "-Os -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables")
-set(CMAKE_CXX_FLAGS_RELEASE "-Os -ffunction-sections -fdata-sections")
+set(bnm_release_opt "-Os")
+if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND bnm_compact_release)
+    set(bnm_release_opt "-Oz")
+endif()
+
+set(CMAKE_C_FLAGS_RELEASE "${bnm_release_opt} -ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables")
+set(CMAKE_CXX_FLAGS_RELEASE "${bnm_release_opt} -ffunction-sections -fdata-sections")
 set(CMAKE_C_FLAGS_DEBUG "-Os -gline-tables-only -fno-omit-frame-pointer -ffunction-sections -fdata-sections")
 set(CMAKE_CXX_FLAGS_DEBUG "-Os -gline-tables-only -fno-omit-frame-pointer -ffunction-sections -fdata-sections")
 add_link_options(-Wl,--gc-sections -Wl,--icf=all)
@@ -118,6 +135,16 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
 )
 
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/BNMExplorer.map")
+if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND bnm_enable_thin_lto)
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
+            "$<$<CONFIG:Release>:LINKER:--thinlto-jobs=${bnm_lto_jobs}>"
+            "$<$<CONFIG:Release>:LINKER:--thinlto-cache-dir=${CMAKE_CURRENT_BINARY_DIR}/thinlto-cache>"
+            "$<$<CONFIG:Release>:LINKER:--thinlto-cache-policy=cache_size_bytes=2g:cache_size=10%>"
+    )
+endif()
+if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND ANDROID_PLATFORM_LEVEL GREATER_EQUAL 23)
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "$<$<CONFIG:Release>:LINKER:--pack-dyn-relocs=android>")
+endif()
 
 set_source_files_properties(explorer/signal_capture.cpp PROPERTIES COMPILE_OPTIONS "-O3")
 set_source_files_properties(extern/audio/stb_vorbis.c PROPERTIES LANGUAGE C)
@@ -149,6 +176,12 @@ function(add_bnm_variant variant unity_version unity_patch)
     set_target_properties(${bnm_target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
     add_library(${native_target} OBJECT native-lib.cpp)
+    if(CMAKE_GENERATOR MATCHES "Ninja")
+        set_property(TARGET ${native_target} PROPERTY JOB_POOL_COMPILE bnm_native_pool)
+    endif()
+    if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND NOT bnm_full_native_debug)
+        target_compile_options(${native_target} PRIVATE "$<$<CONFIG:Release>:-g0>")
+    endif()
     target_include_directories(${native_target} PRIVATE
             ${PUBLIC_INCLUDE_DIRS}
             ${BNM_INCLUDE_DIRS}
@@ -211,6 +244,10 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 )
 
 if(BNM_ENABLE_HTTPS)
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
+            "$<$<CONFIG:Release>:LINKER:--exclude-libs,libssl.a>"
+            "$<$<CONFIG:Release>:LINKER:--exclude-libs,libcrypto.a>"
+    )
     target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE
             ${BNM_OPENSSL_ROOT}/lib/libssl.a
             ${BNM_OPENSSL_ROOT}/lib/libcrypto.a

@@ -4057,12 +4057,13 @@ namespace BNM_APP_NAMESPACE {
                 out << dummy_arm64_method_analysis_attribute_source();
             }
             size_t completed_images = 0;
+            const auto dump_segments = dump_loaded_segments();
             for (Il2CppImage* info : selected_images) {
                 std::string file_name = "<unknown>";
                 try {
                     file_name = dummy_dll_builder::image_file_name(info);
                     std::string dump_error;
-                    std::string source = dummy_build_dump_cs(info, advanced, advanced && runtime_snapshot_ready ? runtime_values.get() : nullptr, &dump_error);
+                    std::string source = dummy_build_dump_cs(info, advanced, advanced && runtime_snapshot_ready ? runtime_values.get() : nullptr, &dump_error, dump_segments);
                     if (source.empty()) {
                         failed_images.emplace_back(file_name, dump_error.empty() ? "assembly produced no source" : dump_error);
                         LOGW("[Dump] Assembly skipped name=%s error=%s", file_name.c_str(), dump_error.c_str());
@@ -4169,6 +4170,7 @@ namespace BNM_APP_NAMESPACE {
                     combined_dump << dummy_arm64_method_analysis_attribute_source();
                 }
 
+                const auto dump_segments = dump_loaded_segments();
                 for (Il2CppImage* info : selected_images) {
                     std::string file_name = dummy_dll_builder::image_file_name(info);
                     try {
@@ -4200,7 +4202,7 @@ namespace BNM_APP_NAMESPACE {
                     }
                     try {
                         std::string dump_error;
-                        std::string source = dummy_build_dump_cs(info, advanced, advanced && runtime_snapshot_ready ? runtime_values.get() : nullptr, &dump_error);
+                        std::string source = dummy_build_dump_cs(info, advanced, advanced && runtime_snapshot_ready ? runtime_values.get() : nullptr, &dump_error, dump_segments);
                         if (source.empty()) {
                             manifest["failed"].push_back({{"name", file_name}, {"stage", "dump_cs"}, {"error", dump_error.empty() ? "assembly produced no source" : dump_error}});
                         } else {

@@ -25,7 +25,15 @@ jobs:
           git diff --exit-code
           node tests/tree.js
           python3 tests/host.py
+          python3 tests/docs_lua.py
+          python3 tests/dump_layout.py
+          node tests/signal_status.js
           cpp=BNMExplorerDEBUG/app/src/main/cpp
+          g++ -std=c++17 -I"$cpp/explorer" tests/signal_cadence.cpp -o /tmp/bnm-signal-cadence
+          /tmp/bnm-signal-cadence
+          g++ -std=c++17 -I"$cpp/explorer" tests/signal_texture_gate.cpp -pthread -o /tmp/bnm-signal-texture-gate
+          /tmp/bnm-signal-texture-gate
+          python3 tests/signal_timing_telemetry.py
           g++ -std=c++20 -I"$cpp/Include" -I"$cpp/explorer" tests/mcp.cpp "$cpp/explorer/lua_docs.cpp" -pthread -o /tmp/mcp
           /tmp/mcp
       - name: Setup Pages

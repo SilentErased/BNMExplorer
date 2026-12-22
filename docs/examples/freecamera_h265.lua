@@ -25,6 +25,20 @@ else
 end
 
 local camera_class = find_class("UnityEngine.Camera")
+local legacy_timing = options.protect_game == nil
+local time_class = not legacy_timing and find_class("UnityEngine.Time") or nil
+local protect_game = options.protect_game == true
+local lightweight_camera = options.lightweight_camera == true
+local publish_texture_frame = signal.publish_render_texture_frame
+local capture_rates = {config.fps}
+for _, rate in ipairs({45, 30, 24, 20, 15, 10, 5}) do
+    if rate < config.fps then capture_rates[#capture_rates + 1] = rate end
+end
+local capture_level = 1
+local highest_capture_level = 1
+if protect_game then
+    while capture_rates[capture_level] > 30 do capture_level = capture_level + 1 end
+end
 local render_texture_class = find_class("UnityEngine.RenderTexture")
 local texture_class = find_class("UnityEngine.Texture2D")
 local game_object_class = find_class("UnityEngine.GameObject")
@@ -54,6 +68,17 @@ local state = {
     reset_latch = false
 }
 
+local metrics = {
+    running = false, rendered_frames = 0, skipped_pending = 0, missed_intervals = 0,
+    render_ms_total = 0, render_ms_max = 0, submit_ms_total = 0, submit_ms_max = 0,
+    protect_game = protect_game, lightweight_camera = lightweight_camera,
+    effective_capture_fps = capture_rates[capture_level],
+    capture_ceiling_fps = capture_rates[highest_capture_level],
+    game_protection_state = legacy_timing and "legacy_interval" or (protect_game and "sampling" or "fixed"),
+    protection_changes = 0, rest_count = 0
+}
+options.capture_metrics = metrics
+
 local bindings = {
     forward = {"KeyW", "W", "w"},
     back = {"KeyS", "S", "s"},
@@ -74,6 +99,93 @@ end
 local function safe_set(object, name, value)
     if value == nil then return end
     pcall(function() object[name] = value end)
+end
+
+local function report_game_budget()
+    if type(signal.report_game_capture_timing) == "function" then
+        signal.report_game_capture_timing(metrics.game_update_fps, metrics.baseline_game_fps,
+            metrics.effective_capture_fps, metrics.game_protection_state)
+    end
+end
+
+local function new_game_window(now, frame)
+    state.game_window = {started = now, frame = frame, work = 0, renders = 0, pending = 0, slow_frames = 0}
+end
+
+local function set_capture_level(level, now, reason)
+    capture_level = level
+    metrics.effective_capture_fps = capture_rates[level]
+    metrics.game_protection_state = reason
+    metrics.protection_changes = metrics.protection_changes + 1
+    state.next_capture = now + 1 / metrics.effective_capture_fps
+    state.healthy_windows = 0
+end
+
+local function game_budget_ready(now, unity_frame)
+    if not protect_game then return true end
+    local window = state.game_window
+    local valid_counter = type(unity_frame) == "number" and unity_frame >= 0
+    if not window then
+        new_game_window(now, unity_frame)
+        return false
+    end
+    local elapsed = now - window.started
+    if elapsed < 0 or elapsed > 2.5 or (valid_counter and type(window.frame) == "number" and unity_frame < window.frame) then
+        new_game_window(now, unity_frame)
+        state.next_capture = nil
+        state.healthy_windows = 0
+        return metrics.game_protection_state ~= "sampling"
+    end
+    if elapsed >= 0.7 then
+        local fps
+        if valid_counter and type(window.frame) == "number" and unity_frame > window.frame then
+            local sample = (unity_frame - window.frame) / elapsed
+            if sample >= 5 and sample <= 300 then fps = sample end
+        end
+        metrics.game_update_fps = fps
+        if metrics.game_protection_state == "sampling" then
+            metrics.baseline_game_fps = fps
+            metrics.game_protection_state = fps and "protected" or "cpu_budget_only"
+        elseif not state.rest_until or now >= state.rest_until then
+            local baseline = metrics.baseline_game_fps
+            local below_baseline = baseline and fps and fps < baseline * 0.88
+            local near_baseline = baseline and fps and fps >= baseline * 0.95
+            local busy = window.work / elapsed > 0.20
+            local spiky = window.slow_frames >= 2
+            local backpressure = window.pending >= 2 and window.pending > window.renders
+            if below_baseline or busy or spiky or backpressure then
+                state.healthy_windows = 0
+                local reason = below_baseline and "game_slow"
+                    or (busy and "capture_cost" or (spiky and "capture_spikes" or "readback_busy"))
+                if capture_level < #capture_rates then
+                    set_capture_level(capture_level + 1, now, reason)
+                elseif below_baseline and fps < baseline * 0.75 and window.renders > 0 then
+                    state.rest_until = now + 0.9
+                    metrics.game_protection_state = "yielding_to_game"
+                    metrics.rest_count = metrics.rest_count + 1
+                    state.next_capture = state.rest_until
+                end
+            elseif near_baseline and not backpressure and window.renders >= 2 and capture_level > highest_capture_level
+                and window.work / window.renders * capture_rates[capture_level - 1] < 0.14 then
+                state.healthy_windows = (state.healthy_windows or 0) + 1
+                if state.healthy_windows >= 4 then
+                    set_capture_level(capture_level - 1, now, "recovering")
+                end
+            else
+                state.healthy_windows = 0
+            end
+        end
+        new_game_window(now, unity_frame)
+        report_game_budget()
+    end
+    if state.rest_until then
+        if now < state.rest_until then return false end
+        state.rest_until = nil
+        metrics.game_protection_state = "protected"
+        state.next_capture = nil
+        report_game_budget()
+    end
+    return metrics.game_protection_state ~= "sampling"
 end
 
 local function held(name)
@@ -161,7 +273,13 @@ local function sync_camera()
     safe_set(target, "cullingMask", safe_get(source, "cullingMask"))
     safe_set(target, "clearFlags", safe_get(source, "clearFlags"))
     safe_set(target, "backgroundColor", safe_get(source, "backgroundColor"))
-    safe_set(target, "depthTextureMode", safe_get(source, "depthTextureMode"))
+    if lightweight_camera then
+        safe_set(target, "allowHDR", false)
+        safe_set(target, "allowMSAA", false)
+        safe_set(target, "depthTextureMode", 0)
+    else
+        safe_set(target, "depthTextureMode", safe_get(source, "depthTextureMode"))
+    end
     safe_set(target, "stereoTargetEye", 0)
     return true
 end
@@ -249,6 +367,7 @@ end
 
 local function destroy_all()
     state.running = false
+    metrics.running = false
     if not following then unregister_input() end
     if state.task_id then cancel(state.task_id) end
     state.task_id = nil
@@ -300,42 +419,51 @@ local function create_capture()
     capture_object:SetActive(true)
     capture_camera.enabled = false
     if not following then signal.set_codec("h265") end
-    state.capture_backend = signal.start_render_texture_encoder(render_texture, config.width, config.height, config.fps, config.bitrate)
+    local fresh_texture = not legacy_timing and type(publish_texture_frame) == "function"
+    state.capture_backend = signal.start_render_texture_encoder(render_texture, config.width, config.height, config.fps, config.bitrate, fresh_texture)
     if state.capture_backend == "buffer" then
+        if protect_game then
+            while capture_rates[highest_capture_level] > 30 do highest_capture_level = highest_capture_level + 1 end
+            metrics.capture_ceiling_fps = capture_rates[highest_capture_level]
+        end
         local readback_texture = texture_class:new(config.width, config.height, 4, false)
         if not is_valid(readback_texture) then error("could not create ReadPixels Texture2D") end
         state.readback_texture = readback_texture
     elseif state.capture_backend ~= "texture" and state.capture_backend ~= "async_buffer" then
         error("unknown native encoder input mode: " .. tostring(state.capture_backend))
     end
-    print("encoder input", state.capture_backend, "codec", "h265", "resolution", config.width, config.height, "fps", config.fps, "bitrate", config.bitrate)
+    metrics.capture_backend = state.capture_backend
+    print("encoder input", state.capture_backend, "resolution", config.width, config.height, "fps", config.fps, "bitrate", config.bitrate)
 end
 
 local function capture_buffer_frame()
     local previous = safe_get(render_texture_class, "active")
     local read_ok, read_error = pcall(function()
         render_texture_class.active = state.render_texture
-        state.readback_texture:ReadPixels(state.rect_value, 0, 0)
+        state.readback_texture:ReadPixels(state.rect_value, 0, 0, false)
     end)
     local restore_ok, restore_error = pcall(function() render_texture_class.active = previous end)
     if not read_ok then error("ReadPixels failed: " .. tostring(read_error)) end
     if not restore_ok then error("could not restore RenderTexture.active: " .. tostring(restore_error)) end
     local raw = state.readback_texture:GetPixels32()
     if not raw then error("could not read RGBA pixels from Texture2D") end
-    if not signal.push_rgba(raw, config.width, config.height) then error("native H.265 encoder rejected the RGBA frame") end
+    if not signal.push_rgba(raw, config.width, config.height) then error("native encoder rejected the RGBA frame") end
     state.submitted_frames = state.submitted_frames + 1
 end
 
-local function capture_frame()
+local function capture_legacy_frame()
     if not state.running then return end
     if signal.encoder_running and not signal.encoder_running() then destroy_all() return end
+    if signal.encoder_ready and not signal.encoder_ready() then return end
     if not is_valid(state.source) or not is_valid(state.capture_camera) or not is_valid(state.render_texture) then
-        print("camera or RenderTexture became invalid, stopping")
         destroy_all()
         return
     end
+    if state.capture_backend == "async_buffer" and signal.readback_pending and signal.readback_pending() then
+        metrics.skipped_pending = metrics.skipped_pending + 1
+        return
+    end
     local now = get_time()
-    if state.capture_backend == "async_buffer" and signal.readback_pending and signal.readback_pending() then return end
     if now >= (state.next_sync or 0) then
         sync_camera()
         state.next_sync = now + 0.5
@@ -349,17 +477,82 @@ local function capture_frame()
     end
     state.render()
     state.frame_index = state.frame_index + 1
+    metrics.rendered_frames = state.frame_index
     if state.capture_backend == "buffer" then
         capture_buffer_frame()
     elseif state.capture_backend == "async_buffer" then
         signal.request_render_texture_readback(state.render_texture)
     end
+end
 
+local function capture_frame()
+    if not state.running then return end
+    if signal.encoder_running and not signal.encoder_running() then destroy_all() return end
+    local now = get_time()
+    if signal.encoder_ready and not signal.encoder_ready() then return end
+    local unity_frame = safe_get(time_class, "frameCount")
+    if type(unity_frame) == "number" and unity_frame == state.last_unity_frame then return end
+    state.last_unity_frame = unity_frame
+    if not game_budget_ready(now, unity_frame) then return end
+    local capture_interval = 1 / metrics.effective_capture_fps
+    local capture_slack = math.min(0.002, capture_interval * 0.1)
+    local due = state.next_capture or now
+    if now + capture_slack < due then return end
+    local intervals = math.floor((now + capture_slack - due) / capture_interval) + 1
+    state.next_capture = due + intervals * capture_interval
+    metrics.missed_intervals = metrics.missed_intervals + intervals - 1
+    if not is_valid(state.source) or not is_valid(state.capture_camera) or not is_valid(state.render_texture) then
+        print("camera or RenderTexture became invalid, stopping")
+        destroy_all()
+        return
+    end
+    if state.capture_backend == "async_buffer" and signal.readback_pending and signal.readback_pending() then
+        metrics.skipped_pending = metrics.skipped_pending + 1
+        if state.game_window then state.game_window.pending = state.game_window.pending + 1 end
+        return
+    end
+    if now >= (state.next_sync or 0) then
+        sync_camera()
+        state.next_sync = now + 0.5
+    end
+    if following then
+        local src, dst = state.source_transform, state.transform
+        dst.position = options.position or src.position
+        if options.rotation then dst.eulerAngles = options.rotation else dst.rotation = src.rotation end
+    else
+        update_fly()
+    end
+    local render_started = get_time()
+    state.render()
+    local render_done = get_time()
+    local render_ms = (render_done - render_started) * 1000
+    metrics.render_ms_total = metrics.render_ms_total + render_ms
+    metrics.render_ms_max = math.max(metrics.render_ms_max, render_ms)
+    metrics.rendered_frames = metrics.rendered_frames + 1
+    state.frame_index = state.frame_index + 1
+    if state.capture_backend == "buffer" then
+        capture_buffer_frame()
+    elseif state.capture_backend == "async_buffer" then
+        signal.request_render_texture_readback(state.render_texture)
+    elseif type(publish_texture_frame) == "function" then
+        if not publish_texture_frame() then error("Signal texture encoder is no longer active") end
+    end
+    local submit_done = get_time()
+    if state.game_window then
+        local elapsed = math.max(0, submit_done - now)
+        state.game_window.work = state.game_window.work + elapsed
+        state.game_window.renders = state.game_window.renders + 1
+        local budget = math.max(0.010, 0.65 / (metrics.baseline_game_fps or 60))
+        if elapsed > budget then state.game_window.slow_frames = state.game_window.slow_frames + 1 end
+    end
+    local submit_ms = (submit_done - render_done) * 1000
+    metrics.submit_ms_total = metrics.submit_ms_total + submit_ms
+    metrics.submit_ms_max = math.max(metrics.submit_ms_max, submit_ms)
 end
 
 local function tick()
     if not state.running then return end
-    local ok, err = pcall(capture_frame)
+    local ok, err = pcall(legacy_timing and capture_legacy_frame or capture_frame)
     if not ok then
         print("capture error", err)
         destroy_all()
@@ -392,22 +585,30 @@ end
 if not following then register_input() end
 state.last_move = get_time()
 state.running = true
-local interval = 1 / math.max(1, config.fps)
+metrics.running = true
+if not legacy_timing then report_game_budget() end
 local queued = false
 local function run_frame()
     queued = false
     tick()
 end
-state.task_id = every(interval, function()
+local interval = legacy_timing and 1 / math.max(1, config.fps) or 0
+local scheduled, task_or_error = pcall(every, interval, function()
     if queued or not state.running then return end
     if is_main_thread() then tick() return end
     queued = true
     local ok, err = pcall(main_thread, run_frame)
     if not ok then
         queued = false
-        print("Signal dispatch failed", err)
+        state.running, metrics.running = false, false
         cancel(state.task_id)
+        print("Signal dispatch failed; stop the camera on the Unity main thread", err)
     end
 end)
+if not scheduled then
+    destroy_all()
+    error(task_or_error)
+end
+state.task_id = task_or_error
 print("Signal started", config.width, config.height, config.fps, state.capture_backend)
 return destroy_all

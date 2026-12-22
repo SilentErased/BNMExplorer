@@ -59,10 +59,11 @@ with sync_playwright() as playwright:
         page.wait_for_function("ws.ready&&ws.active==='main.lua'")
         page.evaluate("ws.buf['main.lua'].text=Array(3000).fill('print(1)').join('\\n');ws_render_editor()")
         assert page.locator('#ws-large-note').is_visible()
-        assert page.evaluate("ws.large&&document.getElementById('lua-hl').childElementCount===0&&getComputedStyle(document.getElementById('lua-editor')).color!=='rgba(0, 0, 0, 0)'")
+        page.wait_for_function("ws.large&&document.querySelector('#lua-hl .c-nm')?.textContent==='1'")
+        assert page.locator('#lua-hl .code_line').count()<100
         page.locator('#lua-editor').fill('print(42)')
         assert not page.locator('#ws-large-note').is_visible()
-        assert page.evaluate("!ws.large&&document.getElementById('lua-hl').textContent.includes('42')&&ws.buf['main.lua'].text==='print(42)'")
+        page.wait_for_function("!ws.large&&document.getElementById('lua-hl').textContent.includes('42')&&ws.buf['main.lua'].text==='print(42)'")
         page.evaluate("ws.buf['main.lua'].text='x'.repeat(180000);ws_render_editor()")
         assert page.locator('#ws-large-note').is_visible()
         assert page.evaluate("document.getElementById('lua-editor').value.length===180000")

@@ -12,20 +12,19 @@
 <title>LuaBNM · BNMExplorer</title>
 
 <link rel="stylesheet" href="assets/docs.css">
-<style>header{position:relative;z-index:6}#search_results{overflow-wrap:anywhere;overscroll-behavior:contain}@media(max-width:569px){#search_results{top:100%}}</style>
 <script defer src="assets/docs.js"></script></head>
 <body>
 <a class="skip" href="#root">Skip to content</a>
-<header><a href="#home" class="brand"><svg id="logo" role="img" aria-label="Unity" viewBox="0 0 32 32" width="30" height="30" fill="currentColor"><path d="M15 0v7l-4 2.4 5 3 5-3L17 7V0l13 7.5-14 8-14-8zM1 9l14 8v15L2 24.5l6-3.4 3.5 2v-5.8l-5-3v4.8L1 22zm30 0v13l-5.5-2.9v-4.8l-5 3v5.8l3.5-2 6 3.4L17 32V17z"/></svg>LuaBNM</a>
-<div class="query"><input id="search" type="search" aria-label="Search LuaBNM" placeholder="Find a function…" autocomplete="off"><div id="search_results" hidden></div></div>
+<div class="header_bar"><header><a href="#home" class="brand"><svg id="logo" role="img" aria-label="Unity" viewBox="0 0 32 32" width="30" height="30" fill="currentColor"><path d="M15 0v7l-4 2.4 5 3 5-3L17 7V0l13 7.5-14 8-14-8zM1 9l14 8v15L2 24.5l6-3.4 3.5 2v-5.8l-5-3v4.8L1 22zm30 0v13l-5.5-2.9v-4.8l-5 3v5.8l3.5-2 6 3.4L17 32V17z"/></svg>LuaBNM</a>
+<div class="query" role="search"><span class="symbol" aria-hidden="true">search</span><input id="search" type="search" aria-label="Search LuaBNM" aria-controls="search_results" placeholder="Search reference" autocomplete="off"><kbd aria-hidden="true">/</kbd><div id="search_results" aria-label="Search results" hidden></div><span id="search_status" class="visually_hidden" role="status"></span></div>
 <div id="remote"><a id="stars" href="https://github.com/SilentErased/BNMExplorer">★ GitHub</a><a id="release" href="https://github.com/SilentErased/BNMExplorer/releases">Releases</a><a id="license" href="https://github.com/SilentErased/BNMExplorer/blob/main/LICENSE">License</a></div>
-<button id="theme_btn" aria-label="Change theme"><svg id="theme_icon" viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" fill="none" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/></svg></button></header>
-<nav id="tabs"><button id="menu_btn" aria-controls="side" aria-expanded="false" aria-label="Topics">☰</button><a href="#home">Overview</a><a href="#guide/start">Guide</a><a href="#ref/print">Reference</a><a href="#examples/ex_freecam">Examples</a><a class="llms" href="llms.txt">llms.txt ↗</a></nav>
-<div class="layout"><aside id="side">@nav</aside>
+<button id="theme_btn" type="button" aria-label="Toggle dark theme" aria-pressed="false"><span id="theme_icon" class="symbol" aria-hidden="true">dark_mode</span></button></header>
+<nav id="tabs" aria-label="Documentation sections"><button type="button" id="menu_btn" aria-controls="side" aria-expanded="false" aria-label="Topics"><span class="symbol" aria-hidden="true">menu</span></button><a href="#home">Overview</a><a href="#guide/start">Guide</a><a href="#ref/print">Reference</a><a href="#examples/ex_freecam">Examples</a><a class="llms" href="llms.txt">llms.txt <span class="symbol" aria-hidden="true">arrow_forward</span></a></nav></div>
+<div class="layout"><aside class="topics"><nav id="side" aria-label="Topics">@nav</nav></aside>
 <main id="root" tabindex="-1">
-<article id="home"><small>BNMExplorer &nbsp; / &nbsp; Android &nbsp; / &nbsp; IL2CPP</small>
-<h1>Inspect a running scene</h1>
-<p>LuaBNM runs inside your Unity game. Use the Lua tab in BNMExplorer to read objects, call methods and watch changes each frame.</p>
+<article id="home"><div class="hero"><small>BNMExplorer &nbsp; / &nbsp; Android &nbsp; / &nbsp; IL2CPP</small>
+<h1>LuaBNM documentation</h1>
+<p>LuaBNM runs inside your Unity game. Use the Lua tab in BNMExplorer to read objects, call methods and watch changes each frame.</p><div class="hero_actions"><a href="#guide/start">Quick start <span class="symbol" aria-hidden="true">arrow_forward</span></a><a href="#ref/print">API reference</a></div></div>
 <h2>Connect to the game</h2>
 <ol><li>Load the ARM64 library in your <a href="https://github.com/SilentErased/BNMExplorer#installation">Android debug build</a>.</li><li>On the device, open <code>127.0.0.1:4192</code> in a browser. Keep the device on a private network.</li><li>Open <strong>Lua</strong> and run this query to print the active camera and its field of view.</li></ol>
 @sample
@@ -33,4 +32,4 @@
 <p class="star"><a href="llms.txt">llms.txt</a> · <a href="https://github.com/SilentErased/BNMExplorer">★ Star BNMExplorer</a></p>
 </article>
 @pages
-</main></div></body></html>
+</main><aside id="page_outline" aria-label="On this page" hidden><div class="outline_inner"><p>On this page</p><nav id="outline_links" aria-label="Page outline"></nav></div></aside></div></body></html>

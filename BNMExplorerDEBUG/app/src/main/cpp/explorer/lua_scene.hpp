@@ -41,28 +41,27 @@ static Array<Il2CppObject*>* find_objects_array(Il2CppClass* klass, char* err, s
     }
     struct attempt {
         const char* name;
-        int argc;
+        const char* second_type;
+        int32_t sort_mode;
     };
     static const attempt attempts[] = {
-        {"FindObjectsOfType", 1},
-        {"FindObjectsByType", 1},
-        {"FindObjectsByType", 2},
-        {"FindObjectsOfType", 2}
+        {"FindObjectsOfType", nullptr, 0},
+        {"FindObjectsByType", "UnityEngine.FindObjectsSortMode", 1},
+        {"FindObjectsOfType", "System.Boolean", 0}
     };
     for (const auto& a : attempts) {
-        const auto& cand = find_candidates(uo, a.name, a.argc);
-        for (auto* mi : cand) {
-            if (type_full_name(bnm_method_parameter_type(mi, 0)) != "System.Type") continue;
-            value_slot extra;
-            memset(extra.bytes, 0, sizeof(extra.bytes));
-            void* args[2] = {type_obj, extra.bytes};
-            char call_err[256];
-            void* ret = invoke_raw(mi, nullptr, args, call_err, sizeof(call_err));
-            if (call_err[0] != '\0') {
-                snprintf(err, err_size, "%s", call_err);
-                return nullptr;
-            }
-            return (Array<Il2CppObject*>*)ret;
+        const auto& candidates = find_candidates(uo, a.name, a.second_type ? 2 : 1);
+        for (auto* method : candidates) {
+            if (!(method->flags & 0x10) || method->is_generic || !method->methodPointer ||
+                type_full_name(bnm_method_parameter_type(method, 0)) != "System.Type") continue;
+            if (a.second_type && type_full_name(bnm_method_parameter_type(method, 1)) != a.second_type) continue;
+            int32_t sort_mode = a.sort_mode;
+            bool include_inactive = false;
+            void* second_arg = a.sort_mode ? static_cast<void*>(&sort_mode) : static_cast<void*>(&include_inactive);
+            void* args[] = {type_obj, second_arg};
+            auto* result = static_cast<Array<Il2CppObject*>*>(invoke_raw(method, nullptr, args, err, err_size));
+            if (!result && !err[0]) snprintf(err, err_size, "FindObjects returned no array");
+            return result;
         }
     }
     snprintf(err, err_size, "FindObjectsOfType not found");
@@ -78,10 +77,11 @@ struct lua_scene_gc_handle_guard {
 };
 
 struct lua_scene_cache_objects {
-    std::vector<Il2CppGCHandle> handles;
+    Il2CppGCHandle array_handle{};
+    size_t object_count = 0;
 
     ~lua_scene_cache_objects() {
-        for (Il2CppGCHandle handle : handles) free_handle(handle);
+        free_handle(array_handle);
     }
 };
 
@@ -93,30 +93,21 @@ struct lua_scene_cache_entry {
 static std::mutex g_lua_scene_cache_mutex;
 static std::unordered_map<Il2CppClass*, lua_scene_cache_entry> g_lua_scene_cache;
 static constexpr size_t g_lua_scene_cache_limit = 64;
+static constexpr size_t g_lua_scene_object_limit = 65536;
 static constexpr std::chrono::milliseconds g_lua_scene_cache_ttl{2000};
 
-static bool lua_scene_cache_read(Il2CppClass* klass, std::shared_ptr<const lua_scene_cache_objects>& objects) {
+static std::shared_ptr<const lua_scene_cache_objects> lua_scene_cache_read(Il2CppClass* klass) {
     std::lock_guard<std::mutex> lock(g_lua_scene_cache_mutex);
-    auto it = g_lua_scene_cache.find(klass);
-    if (it == g_lua_scene_cache.end()) return false;
-    if (std::chrono::steady_clock::now() - it->second.updated >= g_lua_scene_cache_ttl) {
-        g_lua_scene_cache.erase(it);
-        return false;
+    const auto now = std::chrono::steady_clock::now();
+    for (auto it = g_lua_scene_cache.begin(); it != g_lua_scene_cache.end();) {
+        if (now - it->second.updated >= g_lua_scene_cache_ttl) it = g_lua_scene_cache.erase(it);
+        else ++it;
     }
-    objects = it->second.objects;
-    return static_cast<bool>(objects);
+    auto it = g_lua_scene_cache.find(klass);
+    return it != g_lua_scene_cache.end() ? it->second.objects : nullptr;
 }
 
-static std::shared_ptr<const lua_scene_cache_objects> lua_scene_cache_write(Il2CppClass* klass, const std::vector<Il2CppObject*>& objects) {
-    if (objects.size() > 65536) return nullptr;
-    auto stored = std::make_shared<lua_scene_cache_objects>();
-    stored->handles.reserve(objects.size());
-    for (Il2CppObject* object : objects) {
-        if (!object) continue;
-        Il2CppGCHandle handle = new_handle(object);
-        if (!handle) return nullptr;
-        stored->handles.push_back(handle);
-    }
+static void lua_scene_cache_write(Il2CppClass* klass, std::shared_ptr<const lua_scene_cache_objects> stored) {
     std::lock_guard<std::mutex> lock(g_lua_scene_cache_mutex);
     if (g_lua_scene_cache.size() >= g_lua_scene_cache_limit && g_lua_scene_cache.find(klass) == g_lua_scene_cache.end()) {
         auto oldest = g_lua_scene_cache.begin();
@@ -124,8 +115,7 @@ static std::shared_ptr<const lua_scene_cache_objects> lua_scene_cache_write(Il2C
             if (it->second.updated < oldest->second.updated) oldest = it;
         g_lua_scene_cache.erase(oldest);
     }
-    g_lua_scene_cache[klass] = {stored, std::chrono::steady_clock::now()};
-    return stored;
+    g_lua_scene_cache[klass] = {std::move(stored), std::chrono::steady_clock::now()};
 }
 
 static size_t lua_scene_cache_clear() {
@@ -141,46 +131,45 @@ static int l_scene_invalidate_cache(lua_State* L) {
 }
 
 static int push_objects_of_class(lua_State* L, Il2CppClass* klass) {
-    std::shared_ptr<const lua_scene_cache_objects> objects;
-    if (!lua_scene_cache_read(klass, objects)) {
-        std::vector<Il2CppObject*> fresh_objects;
-        lua_scene_gc_handle_guard array_root;
-        char err[256];
-        auto* arr = find_objects_array(klass, err, sizeof(err));
-        if (err[0] != '\0') return luaL_error(L, "%s", err);
-        if (arr) {
-            array_root.handle = new_handle(reinterpret_cast<Il2CppObject*>(arr));
-            if (!array_root.handle) return luaL_error(L, "FindObjects array could not be rooted with an IL2CPP GC handle");
-            if (!is_readable_bytes(arr, sizeof(Array<Il2CppObject*>)))
-                return luaL_error(L, "FindObjects returned an unreadable array");
-            size_t capacity = static_cast<size_t>(arr->capacity);
-            if (capacity > 65536) return luaL_error(L, "FindObjects result exceeds the 65536 object cache limit");
-            fresh_objects.reserve(capacity);
-            constexpr size_t chunk_items = 256;
-            for (size_t offset = 0; offset < capacity; offset += chunk_items) {
-                size_t count = std::min(chunk_items, capacity - offset);
-                if (!is_readable_bytes(&arr->m_Items[offset], count * sizeof(Il2CppObject*)))
-                    return luaL_error(L, "FindObjects returned an unreadable array buffer");
-                for (size_t i = 0; i < count; ++i) {
-                    Il2CppObject* obj = arr->m_Items[offset + i];
-                    if (obj) fresh_objects.push_back(obj);
-                }
-            }
-        }
-        objects = lua_scene_cache_write(klass, fresh_objects);
-        if (!objects) return luaL_error(L, "FindObjects results could not be rooted with IL2CPP GC handles");
-    }
+    if (!class_metadata_readable(klass)) return luaL_error(L, "scene query class metadata is invalid");
     auto& il2cpp_methods = BNM::Internal::il2cppMethods;
-    if (!il2cpp_methods.il2cpp_gchandle_get_target) return luaL_error(L, "IL2CPP GC handle target API is unavailable");
-    lua_newtable(L);
-    int n = 0;
-    for (Il2CppGCHandle handle : objects->handles) {
-        Il2CppObject* object = il2cpp_methods.il2cpp_gchandle_get_target(handle);
-        if (!object) continue;
-        push_object(L, object);
-        if (!lua_isnil(L, -1)) lua_rawseti(L, -2, ++n);
-        else lua_pop(L, 1);
+    if (!il2cpp_methods.il2cpp_gchandle_get_target || !il2cpp_methods.il2cpp_gchandle_new ||
+        !il2cpp_methods.il2cpp_gchandle_free) return luaL_error(L, "IL2CPP GC handle API is unavailable");
+    auto objects = lua_scene_cache_read(klass);
+    const bool is_fresh = !objects;
+    if (is_fresh) {
+        char err[256]{};
+        auto* arr = find_objects_array(klass, err, sizeof(err));
+        if (!arr) return luaL_error(L, "%s", err);
+        auto fresh = std::make_shared<lua_scene_cache_objects>();
+        fresh->array_handle = new_handle(reinterpret_cast<Il2CppObject*>(arr));
+        if (!fresh->array_handle) return luaL_error(L, "FindObjects array could not be rooted with an IL2CPP GC handle");
+        decltype(arr->capacity) capacity{};
+        if (!safe_copy_bytes(&arr->capacity, &capacity, sizeof(capacity)))
+            return luaL_error(L, "FindObjects returned an unreadable array");
+        if (capacity > g_lua_scene_object_limit)
+            return luaL_error(L, "FindObjects result exceeds the %d object limit", static_cast<int>(g_lua_scene_object_limit));
+        fresh->object_count = static_cast<size_t>(capacity);
+        objects = fresh;
     }
+    auto* arr = reinterpret_cast<Array<Il2CppObject*>*>(il2cpp_methods.il2cpp_gchandle_get_target(objects->array_handle));
+    if (!arr) return luaL_error(L, "FindObjects cached array is unavailable");
+    lua_createtable(L, static_cast<int>(objects->object_count), 0);
+    int n = 0;
+    constexpr size_t chunk_items = 256;
+    Il2CppObject* chunk[chunk_items];
+    for (size_t offset = 0; offset < objects->object_count; offset += chunk_items) {
+        size_t count = std::min(chunk_items, objects->object_count - offset);
+        if (!safe_copy_bytes(&arr->m_Items[offset], chunk, count * sizeof(chunk[0])))
+            return luaL_error(L, "FindObjects returned an unreadable array buffer");
+        for (size_t i = 0; i < count; ++i) {
+            if (!chunk[i]) continue;
+            push_object(L, chunk[i]);
+            if (!lua_isnil(L, -1)) lua_rawseti(L, -2, ++n);
+            else lua_pop(L, 1);
+        }
+    }
+    if (is_fresh) lua_scene_cache_write(klass, std::move(objects));
     return 1;
 }
 
@@ -269,12 +258,13 @@ static int l_scene_find_assets(lua_State* L) {
     auto* resources = find_class_cached("UnityEngine.Resources", "");
     if (!type || !resources) return luaL_error(L, "class unavailable, use a qualified type name");
     for (auto* method : find_candidates(resources, "FindObjectsOfTypeAll", 1)) {
-        if (method->is_generic || type_full_name(bnm_method_parameter_type(method, 0)) != "System.Type") continue;
+        if (!(method->flags & 0x10) || method->is_generic || !method->methodPointer ||
+            type_full_name(bnm_method_parameter_type(method, 0)) != "System.Type") continue;
         void* args[] = {(void*)Class(type).GetMonoType()};
         if (!args[0]) return luaL_error(L, "managed type unavailable");
         char error[256]{};
         auto* result = (Il2CppObject*)invoke_raw(method, nullptr, args, error, sizeof(error));
-        if (!result || error[0]) return luaL_error(L, "FindObjectsOfTypeAll failed: %s", error);
+        if (!result || error[0]) return luaL_error(L, "FindObjectsOfTypeAll failed: %s", error[0] ? error : "no array returned");
         push_object(L, result);
         return 1;
     }
@@ -285,14 +275,18 @@ static int l_scene_find_object(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
     Il2CppClass* go = find_class_cached("UnityEngine.GameObject", "");
     if (!go) return luaL_error(L, "UnityEngine.GameObject not found");
-    const auto& cand = find_candidates(go, "Find", 1);
-    if (cand.empty()) return luaL_error(L, "GameObject.Find not found");
-    void* args[1] = {CreateMonoString(name)};
-    char err[384];
-    void* ret = invoke_raw(cand.front(), nullptr, args, err, sizeof(err));
-    if (err[0] != '\0') return luaL_error(L, "%s", err);
-    push_object(L, (Il2CppObject*)ret);
-    return 1;
+    for (auto* method : find_candidates(go, "Find", 1)) {
+        if (!(method->flags & 0x10) || method->is_generic || !method->methodPointer ||
+            type_full_name(bnm_method_parameter_type(method, 0)) != "System.String") continue;
+        void* args[] = {CreateMonoString(name)};
+        if (!args[0]) return luaL_error(L, "could not allocate the GameObject name");
+        char err[384]{};
+        void* ret = invoke_raw(method, nullptr, args, err, sizeof(err));
+        if (err[0]) return luaL_error(L, "%s", err);
+        push_object(L, static_cast<Il2CppObject*>(ret));
+        return 1;
+    }
+    return luaL_error(L, "GameObject.Find(System.String) not found");
 }
 
 static int l_scene_index(lua_State* L) {

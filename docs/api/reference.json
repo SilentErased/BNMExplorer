@@ -129,8 +129,8 @@
           "id": "crashes",
           "t": "Crash rules",
           "sig": "read before writing",
-          "d": "LuaBNM calls native code directly. A bad call kills the game and you have to relaunch. These rules prevent most crashes.\n\n- Unity calls run on the main thread. Install {{set_tick_hook}} once at the top of {{main.lua}}.\n- Check every reference before use with {{is_valid}}. Destroyed objects stay in Lua as dead references.\n- Never call {{find_objects_of_type}} or {{scene.get_objects}} every frame. Cache the result and refresh it at most every 2 seconds.\n- Skip inactive objects before reading their components.\n- Wrap the body of every periodic callback in {{pcall}} and stop the task on the first error.\n- Cache {{find_class}} and {{get_method}} results in locals. Do not resolve names inside loops.\n- Read vectors once per frame into locals. Every {{t.position}} read builds a new table.\n- Do not call {{http.request}} in a frame callback. Use the async versions.\n- While developing, turn on {{dev.debug_pcall(true)}} and test risky calls inside {{dev.guard}}.\n- Never write to a field or call a method you found by walking a class dump without checking the type with {{ref:list_members()}} first.",
-          "code": "local function safe_every(seconds, fn)\n  local failed = false\n  return every(seconds, function()\n    if failed then return end\n    local ok, err = pcall(fn)\n    if not ok then\n      failed = true\n      print(\"task stopped: \" .. tostring(err))\n    end\n  end)\nend\n\nlocal cache = {}\nlocal cache_time = 0\n\nsafe_every(0.5, function()\n  if get_time() - cache_time > 2 then\n    cache = find_objects_of_type(\"UnityEngine.Rigidbody\")\n    cache_time = get_time()\n  end\n  for _, body in ipairs(cache) do\n    if is_valid(body) then\n      local velocity = body.velocity\n    end\n  end\nend)"
+          "d": "LuaBNM calls native code directly. A bad call kills the game and you have to relaunch. These practices reduce common errors but cannot contain native faults.\n\n- Unity calls run on the main thread. Install {{set_tick_hook}} once at the top of {{main.lua}}.\n- Check every reference before use with {{is_valid}}. Destroyed objects stay in Lua as dead references.\n- Never call {{find_objects_of_type}} or {{scene.get_objects}} every frame. Cache the result and refresh it at most every 2 seconds.\n- Skip inactive objects before reading their components.\n- Wrap the body of every periodic callback in {{pcall}} and stop the task on the first error.\n- Cache {{find_class}} and {{get_method}} results in locals. Do not resolve names inside loops.\n- Read vectors once per frame into locals. Every {{t.position}} read builds a new table.\n- Do not call {{http.request}} in a frame callback. Use the async versions.\n- For ordinary Lua errors use {{dev.debug_pcall(true)}} and {{dev.guard}}. Neither contains a native crash.\n- Never write to a field or call a method you found by walking a class dump without checking the type with {{ref:list_members()}} first.",
+          "code": "local function safe_every(seconds, fn)\n  local id\n  id = every(seconds, function()\n    local ok, err = pcall(fn)\n    if not ok then\n      cancel(id)\n      print(\"task stopped: \" .. tostring(err))\n    end\n  end)\n  return id\nend\n\nlocal cache = {}\nlocal cache_time = 0\n\nsafe_every(0.5, function()\n  if get_time() - cache_time > 2 then\n    cache = find_objects_of_type(\"UnityEngine.Rigidbody\")\n    cache_time = get_time()\n  end\n  for _, body in ipairs(cache) do\n    if is_valid(body) then\n      local velocity = body.velocity\n    end\n  end\nend)"
         },
         {
           "id": "conversion",
@@ -647,7 +647,7 @@
           "t": "on_update / every / after",
           "sig": "on_update(fn) -> id\nevery(seconds, fn) -> id\nafter(seconds, fn) -> id",
           "d": "All timed callbacks share one task list and every task has a numeric id.\n\n- {{on_update}} runs on every pump with zero interval.\n- {{every}} repeats every N seconds. Negative values clamp to 0.\n- {{after}} runs once after N seconds.\n\nThe background worker pumps due tasks about every 8 ms. After {{set_tick_hook}} succeeds, tasks pump on the Unity main thread, throttled to once per 4 ms. A callback that runs longer than 1 second raises {{script timeout}}.",
-          "code": "local count = 0\n\nlocal id = every(1, function()\n  count = count + 1\n  print(\"tick\", count)\n  if count >= 5 then cancel(id) end\nend)\n\nafter(10, function()\n  print(\"ten seconds passed\")\nend)\n\non_update(function()\n  local dt = time.deltaTime\nend)",
+          "code": "local count = 0\n\nlocal id\nid = every(1, function()\n  count = count + 1\n  print(\"tick\", count)\n  if count >= 5 then cancel(id) end\nend)\n\nafter(10, function()\n  print(\"ten seconds passed\")\nend)\n\non_update(function()\n  local dt = time.deltaTime\nend)",
           "errors": "Check the callback, task id and main thread pump."
         },
         {
@@ -1180,7 +1180,7 @@
           "t": "audio.play / audio.stop",
           "sig": "audio.play(clip, [options]) -> handle | nil, error\naudio.stop(handle) -> boolean, error",
           "d": "Plays a clip on a new AudioSource. The handle is {{{clip, src, go}}}.",
-          "code": "on_game_start(function()\n  local clip = audio.load(\"Custom_Sounds/test.wav\")\n  local handle = audio.play(clip, { volume = 1, loop = false, spatial_blend = 0 })\n  after(5, function() audio.stop(handle) end)\nend)",
+          "code": "on_game_start(function()\n  local clip, load_error = audio.load(\"Custom_Sounds/test.wav\")\n  if not clip then print(\"load failed\", load_error) return end\n  local handle, play_error = audio.play(clip, { volume = 1, loop = false, spatial_blend = 0 })\n  if not handle then print(\"play failed\", play_error) return end\n  after(5, function()\n    local stopped, stop_error = audio.stop(handle)\n    if not stopped then print(\"stop failed\", stop_error) end\n  end)\nend)",
           "rows": [
             [
               "volume",
@@ -1238,7 +1238,7 @@
           "id": "dev_flags",
           "t": "dev.debug_pcall / main_tasks / guard_calls",
           "sig": "dev.debug_pcall([on]) -> boolean\ndev.main_tasks([on]) -> boolean\ndev.guard_calls([on]) -> boolean",
-          "d": "Each one gets or sets a flag. {{debug_pcall}} logs every {{pcall}} failure. {{main_tasks}} runs scheduler tasks on the main thread. {{guard_calls}} (on by default) wraps IL2CPP method calls in a signal checkpoint, so a segfault inside a call becomes the Lua error {{native crash (signal) inside 'Name'; the call was aborted}} instead of killing the game. It costs time, so turn it off in hot paths after testing.",
+          "d": "Each one gets or sets a flag. {{debug_pcall}} logs protected-call failures. {{main_tasks}} schedules tasks on the Unity main thread when the dispatcher is available. {{guard_calls}} is a compatibility flag (off by default); changing it does not install native crash recovery.",
           "code": "dev.debug_pcall(true)\ndev.main_tasks(true)\nprint(dev.guard_calls())",
           "errors": "Check runtime state and argument types."
         },
@@ -1246,8 +1246,8 @@
           "id": "dev_guard",
           "t": "dev.guard",
           "sig": "dev.guard(fn, ...) -> ok, result_or_error",
-          "d": "Runs {{fn}} in a crash sandbox one level deep. A native segfault inside becomes {{ok = false}} with a text error. After a caught fault the process is alive but may be unstable, so restart the game before you trust it again.",
-          "code": "local ok, result = dev.guard(function()\n  return risky_ref:SomeNativeCall()\nend)\nif not ok then print(\"survived\", result) end",
+          "d": "Runs {{fn}} in a protected Lua coroutine without allowing yields. Ordinary Lua errors return {{false}} and an error. This does not catch native faults and does not make an invalid IL2CPP call safe. Execution stops on the caller’s deadline.",
+          "code": "local ok, result = dev.guard(function()\n  error(\"fixture error\")\nend)\nif not ok then print(\"Lua error\", result) end",
           "errors": "Check runtime state and argument types."
         },
         {
@@ -1410,8 +1410,8 @@
         {
           "id": "native_camera",
           "t": "Follow a camera",
-          "sig": "signal.select_camera(camera_or_id) -> camera\nsignal.selected_camera() -> camera or nil\nsignal.start_camera([width,height,fps,bitrate]) -> boolean\nsignal.set_view_rotation(yaw,pitch) -> boolean\nsignal.set_view_transform(x,y,z,yaw,pitch) -> boolean\nsignal.reset_view() -> boolean\nsignal.request_render_texture_readback(texture) -> boolean",
-          "d": "Use the main thread. Select a live camera before starting capture. View controls require an active capture. The camera helper uses the same RenderTexture path as freecamera_h265.lua. A separate camera renders the scene again. Start at 640×360 and 24 or 30 fps. GPU readback needs the matching render texture encoder. Check camera_status after an encoder error.",
+          "sig": "signal.select_camera(camera_or_id) -> camera\nsignal.selected_camera() -> camera or nil\nsignal.start_camera([width,height,fps,bitrate,settings]) -> boolean\nsignal.camera_status() -> table\nsignal.set_view_rotation(yaw,pitch) -> boolean\nsignal.set_view_transform(x,y,z,yaw,pitch) -> boolean\nsignal.reset_view() -> boolean\nsignal.request_render_texture_readback(texture) -> boolean",
+          "d": "Use the Unity main thread and select a live camera before starting capture. Signal follows the selected camera by rendering a separate camera to a RenderTexture. View controls require an active capture.\n\nThe default uses the v6.0 interval scheduler and, on OpenGL ES, v6.0-style texture sampling. The requested FPS is a target, not a measured game or stream frame rate. There is no adaptive startup wait or automatic bandwidth downshift by default. Start at 640×360 and 24 or 30 FPS.\n\nPass {{settings = {protect_game = true}}} to opt in to adaptive capture, or {{settings = {protect_game = false}}} for fixed-deadline profiling. These modes keep the newer pacing and texture publication path. Set {{lightweight_camera = true}} to disable HDR, MSAA, and extra depth textures on the capture camera only. Visual output may differ.",
           "code": "assert(is_main_thread())\nlocal camera = find_class(\"UnityEngine.Camera\").main\nassert(camera and is_valid(camera), \"No main camera\")\nsignal.set_codec(\"h265\")\nsignal.select_camera(camera)\nsignal.start_camera(640,360,24,2000000)",
           "errors": "Check the main thread, selected camera and camera_status()."
         },

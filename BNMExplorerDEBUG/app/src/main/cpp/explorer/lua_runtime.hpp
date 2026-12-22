@@ -14,6 +14,7 @@
 #include <mutex>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 #include <string>
@@ -471,7 +472,7 @@ static void rt_pump_main_locked(lua_State* L) {
 
 static void rt_run_task(lua_State* L, int id) {
     lua_task* t = rt_find_task(id);
-    if (!L || !t || t->dead) return;
+    if (!L || !t || t->dead || t->paused) return;
     if (t->game_start && !rt_frame_count_ready()) {
         t->next_time = rt_now() + 0.25;
         return;
@@ -644,6 +645,7 @@ static int add_task(lua_State* L, double delay, double interval, bool repeating,
 
 static int l_every(lua_State* L) {
     double seconds = luaL_checknumber(L, 1);
+    if (!std::isfinite(seconds)) return luaL_argerror(L, 1, "finite delay expected");
     luaL_checktype(L, 2, LUA_TFUNCTION);
     lua_settop(L, 2);
     lua_remove(L, 1);
@@ -653,6 +655,7 @@ static int l_every(lua_State* L) {
 
 static int l_after(lua_State* L) {
     double seconds = luaL_checknumber(L, 1);
+    if (!std::isfinite(seconds)) return luaL_argerror(L, 1, "finite delay expected");
     luaL_checktype(L, 2, LUA_TFUNCTION);
     lua_settop(L, 2);
     lua_remove(L, 1);

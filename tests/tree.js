@@ -16,9 +16,9 @@ const esc=x=>x.replace(/&/g,'&amp;');
 let scene_load_generation=0,selected_go_addr='',open_scene_nodes=new Set();
 const all=Array.from({length:10000},(_,i)=>({addr:String(i+1),name:"GameObject "+i,parent:i<100?"0":String(1+i%100),active:true}));
 const roots=all.slice(0,100).map(row=>({...row,expand:true}));
-const api=new Function('document','esc','open_scene_nodes','selected_go_addr',
+const api=new Function('document','esc','open_scene_nodes','selected_go_addr','render_scene_reference',
  s.slice(s.indexOf('const scene_pages='),s.indexOf("let insp_sig="))+';return {merge_branch,filter_scene,paint_scene,scene_pages}')(
- document,esc,open_scene_nodes,selected_go_addr);
+ document,esc,open_scene_nodes,selected_go_addr,()=>{});
 let times=[];
 for(let i=0;i<11;++i){
  api.scene_pages.clear();

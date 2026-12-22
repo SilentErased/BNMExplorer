@@ -323,11 +323,6 @@ static void luabnm_openlibs(lua_State* L) {
     lua_setfield(L,LUA_REGISTRYINDEX,"bnm.scene.cleanup");
 }
 
-static int rt_open_libraries(lua_State* L) {
-    luaL_openlibs(L);
-    return 0;
-}
-
 static int rt_register_luabnm(lua_State* L) {
     luabnm_openlibs(L);
     return 0;
@@ -338,8 +333,7 @@ static lua_State* rt_ensure_state() {
     lua_State* L = luaL_newstate();
     if (!L) return nullptr;
     try {
-        int err = lua_cpcall(L, rt_open_libraries, nullptr);
-        if (!err) err = lua_cpcall(L, rt_register_luabnm, nullptr);
+        int err = lua_cpcall(L, rt_register_luabnm, nullptr);
         if (!err) {
             lua_sethook(L, rt_deadline_hook, LUA_MASKCOUNT, 10000);
             g_rt.deadline = rt_now() + exec_timeout_seconds;
@@ -376,6 +370,11 @@ static void scene_cleanup(lua_State* L) {
     auto previous = g_rt.deadline;
     g_rt.deadline = rt_now() + 0.25;
     lua_getfield(L,LUA_REGISTRYINDEX,"bnm.scene.cleanup");
+    if (!lua_isfunction(L,-1)) {
+        lua_pop(L,1);
+        g_rt.deadline=previous;
+        return;
+    }
     if (rt_pcall(L,0,0,0)) {
         const char* message=lua_tostring(L,-1);
         rt_append_output(message?message:"Scene cleanup failed");
@@ -428,6 +427,7 @@ static std::string execute_lua_chunk_impl(const std::string& code, const std::st
             if (restart) {
                 stage = "restart_runtime";
                 scene_cleanup(L);
+                lua_scene_cache_clear();
                 web_shutdown();
                 signal_clear_input_callbacks(L);
                 for (auto& t : g_rt.tasks) t.dead = true;
@@ -547,6 +547,8 @@ static void stop_lua_bnm() {
     scene_cleanup_main();
     std::lock_guard<std::recursive_mutex> lk(g_rt.mtx);
     if (g_rt.state) {
+        il2cpp_thread_scope thread_scope;
+        if (BNM::CurrentIl2CppThread()) lua_scene_cache_clear();
         web_shutdown();
         signal_clear_input_callbacks(g_rt.state);
         for (auto& t : g_rt.tasks)
@@ -576,6 +578,7 @@ static bool reset_lua_bnm(std::string& error) noexcept {
             error = "IL2CPP thread attachment is unavailable";
             return false;
         }
+        lua_scene_cache_clear();
         g_rt.state_generation.fetch_add(1, std::memory_order_acq_rel);
         lua_hooks_deactivate_all();
         g_rt.tasks.clear();

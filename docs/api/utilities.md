@@ -25,7 +25,7 @@ dev.main_tasks([on]) -> boolean
 dev.guard_calls([on]) -> boolean
 ~~~
 
-Each one gets or sets a flag. `debug_pcall` logs every `pcall` failure. `main_tasks` runs scheduler tasks on the main thread. `guard_calls` (on by default) wraps IL2CPP method calls in a signal checkpoint, so a segfault inside a call becomes the Lua error `native crash (signal) inside 'Name'; the call was aborted` instead of killing the game. It costs time, so turn it off in hot paths after testing.
+Each one gets or sets a flag. `debug_pcall` logs protected-call failures. `main_tasks` schedules tasks on the Unity main thread when the dispatcher is available. `guard_calls` is a compatibility flag (off by default); changing it does not install native crash recovery.
 
 **On failure** Check runtime state and argument types.
 
@@ -43,7 +43,7 @@ print(dev.guard_calls())
 dev.guard(fn, ...) -> ok, result_or_error
 ~~~
 
-Runs `fn` in a crash sandbox one level deep. A native segfault inside becomes `ok = false` with a text error. After a caught fault the process is alive but may be unstable, so restart the game before you trust it again.
+Runs `fn` in a protected Lua coroutine without allowing yields. Ordinary Lua errors return `false` and an error. This does not catch native faults and does not make an invalid IL2CPP call safe. Execution stops on the caller’s deadline.
 
 **On failure** Check runtime state and argument types.
 
@@ -51,9 +51,9 @@ Runs `fn` in a crash sandbox one level deep. A native segfault inside becomes `o
 
 ~~~lua
 local ok, result = dev.guard(function()
-  return risky_ref:SomeNativeCall()
+  error("fixture error")
 end)
-if not ok then print("survived", result) end
+if not ok then print("Lua error", result) end
 ~~~
 
 ## dev.self_test / log_path / log_clear

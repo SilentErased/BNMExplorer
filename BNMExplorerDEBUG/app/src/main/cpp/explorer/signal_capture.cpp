@@ -9,6 +9,8 @@
 */
 
 #include "signal_capture.hpp"
+#include "signal_cadence.hpp"
+#include "signal_texture_gate.hpp"
 
 #include <android/log.h>
 #include <android/native_window.h>
@@ -23,6 +25,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cctype>
@@ -102,6 +105,21 @@ namespace signal_capture {
             GLfloat clear_color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         };
 
+        struct game_capture_timing {
+            double game_fps = -1;
+            double baseline_fps = -1;
+            double capture_fps = -1;
+            std::string state;
+        };
+
+        static std::mutex g_game_timing_mutex;
+        static game_capture_timing g_game_timing;
+
+        static void clear_game_capture_timing() {
+            std::lock_guard<std::mutex> lock(g_game_timing_mutex);
+            g_game_timing = {};
+        }
+
         struct video_record {
             encoded_packet packet;
         };
@@ -145,7 +163,13 @@ namespace signal_capture {
         static int g_active_height = 720;
         static int g_active_fps = 60;
         static int g_active_bitrate = 8000000;
+        static std::mutex g_session_mutex;
         static std::mutex g_render_mutex;
+        static signal_timing::texture_frame_gate g_texture_frame_gate;
+        static std::atomic<uint64_t> g_texture_frames_published{0};
+        static std::atomic<uint64_t> g_texture_frames_coalesced{0};
+        static std::atomic<uint64_t> g_texture_frames_submitted{0};
+        static std::atomic<uint64_t> g_texture_idle_swaps{0};
         static EGLDisplay g_egl_display = EGL_NO_DISPLAY;
         static EGLContext g_game_context = EGL_NO_CONTEXT;
         static EGLSurface g_game_draw_surface = EGL_NO_SURFACE;
@@ -168,7 +192,8 @@ namespace signal_capture {
         static egl_presentation_time_fn g_presentation_time = nullptr;
         static egl_swap_buffers_fn g_original_swap_buffers = nullptr;
         static thread_local bool g_inside_capture = false;
-        static std::chrono::steady_clock::time_point g_last_capture_time{};
+        static signal_timing::frame_cadence g_capture_cadence;
+        static signal_timing::minimum_frame_interval g_legacy_capture_interval;
         static std::chrono::steady_clock::time_point g_last_gl_init_attempt{};
 
         static void set_error(const std::string& value) {
@@ -937,11 +962,22 @@ namespace signal_capture {
 
         static void capture_frame(EGLDisplay display, EGLSurface game_surface) {
             if (!g_capture_enabled.load(std::memory_order_acquire) || g_media_state.load(std::memory_order_acquire) != 2) return;
+            using frame_gate = signal_timing::texture_frame_gate;
+            if (!frame_gate::may_capture(g_texture_frame_gate.snapshot())) {
+                g_texture_idle_swaps.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
             std::lock_guard<std::mutex> render_lock(g_render_mutex);
             if (!g_capture_enabled.load(std::memory_order_acquire)) return;
+            const auto available_frame = g_texture_frame_gate.snapshot();
+            if (!frame_gate::may_capture(available_frame)) {
+                g_texture_idle_swaps.fetch_add(1, std::memory_order_relaxed);
+                return;
+            }
             const auto now = std::chrono::steady_clock::now();
-            const auto frame_interval = std::chrono::microseconds(1000000 / std::max(1, g_active_fps));
-            if (g_last_capture_time.time_since_epoch().count() != 0 && now - g_last_capture_time < frame_interval) return;
+            const bool frame_gated = frame_gate::gated(available_frame);
+            if (frame_gated ? !g_capture_cadence.due(now, g_active_fps)
+                            : !g_legacy_capture_interval.due(now, g_active_fps)) return;
             EGLContext game_context = eglGetCurrentContext();
             EGLSurface game_draw = eglGetCurrentSurface(EGL_DRAW);
             EGLSurface game_read = eglGetCurrentSurface(EGL_READ);
@@ -954,6 +990,7 @@ namespace signal_capture {
             if (external_source && (!external_texture || !glIsTexture(external_texture))) {
                 set_error("The selected Unity Camera RenderTexture is no longer available; camera capture was stopped to avoid sampling a stale GL texture");
                 g_capture_enabled.store(false, std::memory_order_release);
+                g_texture_frame_gate.reset(false);
                 g_external_source.store(false, std::memory_order_release);
                 g_external_texture.store(0, std::memory_order_release);
                 g_external_width.store(0, std::memory_order_release);
@@ -1028,12 +1065,19 @@ namespace signal_capture {
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
             if (g_presentation_time) g_presentation_time(display, g_encoder_surface, monotonic_time_ns());
             g_inside_capture = true;
-            if (g_original_swap_buffers) g_original_swap_buffers(display, g_encoder_surface);
+            const bool submitted = g_original_swap_buffers && g_original_swap_buffers(display, g_encoder_surface) == EGL_TRUE;
             g_inside_capture = false;
             eglMakeCurrent(display, game_draw, game_read, game_context);
             if (fence) glDeleteSync(fence);
             restore_gl_state(state);
-            g_last_capture_time = now;
+            if (frame_gated) {
+                g_capture_cadence.advance(now, g_active_fps);
+                if (!submitted) return;
+                g_texture_frame_gate.consumed(available_frame);
+                g_texture_frames_submitted.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                g_legacy_capture_interval.advance(now);
+            }
             g_frame_counter.fetch_add(1, std::memory_order_relaxed);
         }
 
@@ -1071,7 +1115,12 @@ namespace signal_capture {
         });
     }
 
-    static bool start_internal(int width, int height, int fps, int bitrate, uint32_t texture, int source_width, int source_height, bool external_source, bool buffer_input, std::string& error) {
+    static bool start_internal(int width, int height, int fps, int bitrate, uint32_t texture, int source_width, int source_height, bool external_source, bool buffer_input, bool fresh_frames, std::string& error) {
+        if (external_source && (!texture || source_width <= 0 || source_height <= 0)) {
+            error = "The Unity Camera returned an invalid GLES texture handle or dimensions";
+            return false;
+        }
+        std::lock_guard<std::mutex> session_lock(g_session_mutex);
         width = std::max(320, std::min(1920, width));
         height = std::max(180, std::min(1080, height));
         width &= ~1;
@@ -1095,20 +1144,17 @@ namespace signal_capture {
                 return false;
             }
         }
-        if (external_source) {
-            if (!texture || source_width <= 0 || source_height <= 0) {
-                error = "The Unity Camera returned an invalid GLES texture handle or dimensions";
-                return false;
-            }
-            g_external_texture.store(static_cast<GLuint>(texture), std::memory_order_release);
-            g_external_width.store(source_width, std::memory_order_release);
-            g_external_height.store(source_height, std::memory_order_release);
-            g_external_source.store(true, std::memory_order_release);
-        } else {
-            g_external_source.store(false, std::memory_order_release);
-            g_external_texture.store(0, std::memory_order_release);
-            g_external_width.store(0, std::memory_order_release);
-            g_external_height.store(0, std::memory_order_release);
+        g_capture_enabled.store(false, std::memory_order_release);
+        clear_game_capture_timing();
+        {
+            std::lock_guard<std::mutex> render_lock(g_render_mutex);
+            g_capture_cadence.reset();
+            g_legacy_capture_interval.reset();
+            g_texture_frame_gate.reset(external_source && fresh_frames);
+            g_external_texture.store(external_source ? static_cast<GLuint>(texture) : 0, std::memory_order_release);
+            g_external_width.store(external_source ? source_width : 0, std::memory_order_release);
+            g_external_height.store(external_source ? source_height : 0, std::memory_order_release);
+            g_external_source.store(external_source, std::memory_order_release);
         }
         g_buffer_input_mode.store(buffer_input, std::memory_order_release);
         if (!buffer_input) install_hook();
@@ -1117,6 +1163,8 @@ namespace signal_capture {
             std::thread(codec_init_worker).detach();
         }
         if (g_media_state.load(std::memory_order_acquire) == 3) {
+            std::lock_guard<std::mutex> render_lock(g_render_mutex);
+            g_texture_frame_gate.reset(false);
             g_external_source.store(false, std::memory_order_release);
             g_external_texture.store(0, std::memory_order_release);
             g_external_width.store(0, std::memory_order_release);
@@ -1140,15 +1188,38 @@ namespace signal_capture {
     }
 
     bool start(int width, int height, int fps, int bitrate, std::string& error) {
-        return start_internal(width, height, fps, bitrate, 0, 0, 0, false, false, error);
+        return start_internal(width, height, fps, bitrate, 0, 0, 0, false, false, false, error);
     }
 
-    bool start_texture(uint32_t texture, int source_width, int source_height, int width, int height, int fps, int bitrate, std::string& error) {
-    return start_internal(width, height, fps, bitrate, texture, source_width, source_height, true, false, error);
+bool start_texture(uint32_t texture, int source_width, int source_height, int width, int height, int fps, int bitrate, std::string& error, bool fresh_frames) {
+    return start_internal(width, height, fps, bitrate, texture, source_width, source_height, true, false, fresh_frames, error);
+}
+
+bool publish_render_texture_frame() {
+    if (!g_capture_enabled.load(std::memory_order_acquire) || g_media_state.load(std::memory_order_acquire) != 2) return false;
+    using result = signal_timing::texture_frame_gate::publish_result;
+    const auto published = g_texture_frame_gate.publish();
+    if (published == result::inactive) return false;
+    g_texture_frames_published.fetch_add(1, std::memory_order_relaxed);
+    if (published == result::coalesced) g_texture_frames_coalesced.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+bool report_game_capture_timing(double game_fps, double baseline_fps, double capture_fps, std::string_view state) {
+    auto valid_fps = [](double value) { return value == -1 || (std::isfinite(value) && value >= 0 && value <= 1000); };
+    if (!valid_fps(game_fps) || !valid_fps(baseline_fps) || !valid_fps(capture_fps) || capture_fps < 0 ||
+        state.empty() || state.size() > 32 ||
+        !std::all_of(state.begin(), state.end(), [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+        })) return false;
+    std::lock_guard<std::mutex> lock(g_game_timing_mutex);
+    if (!g_capture_enabled.load(std::memory_order_acquire)) return false;
+    g_game_timing = {game_fps, baseline_fps, capture_fps, std::string(state)};
+    return true;
 }
 
 bool start_buffer(int width, int height, int fps, int bitrate, std::string& error) {
-    return start_internal(width, height, fps, bitrate, 0, width, height, false, true, error);
+    return start_internal(width, height, fps, bitrate, 0, width, height, false, true, false, error);
 }
 
 bool submit_rgba(const uint8_t* data, size_t size, int width, int height, bool flip_vertical) {
@@ -1228,9 +1299,14 @@ bool hook_installed() {
 }
 
 void stop() {
+    std::lock_guard<std::mutex> session_lock(g_session_mutex);
     g_capture_enabled.store(false, std::memory_order_release);
+    clear_game_capture_timing();
     {
         std::lock_guard<std::mutex> render_lock(g_render_mutex);
+        g_capture_cadence.reset();
+        g_legacy_capture_interval.reset();
+        g_texture_frame_gate.reset(false);
         g_external_source.store(false, std::memory_order_release);
         g_external_texture.store(0, std::memory_order_release);
         g_external_width.store(0, std::memory_order_release);
@@ -1304,6 +1380,8 @@ std::string status_json() {
         fps = g_active_fps;
         bitrate = g_active_bitrate;
     }
+    const auto frame_gate = g_texture_frame_gate.snapshot();
+    const bool frame_gated = g_capture_enabled.load() && signal_timing::texture_frame_gate::gated(frame_gate);
     output << "{\"enabled\":" << (g_capture_enabled.load() ? "true" : "false")
            << ",\"hook_installed\":" << (g_hook_installed.load() ? "true" : "false")
            << ",\"encoder_ready\":" << (g_media_state.load() == 2 ? "true" : "false")
@@ -1320,11 +1398,33 @@ std::string status_json() {
            << ",\"source_width\":" << (g_external_source.load() ? g_external_width.load() : 0)
            << ",\"source_height\":" << (g_external_source.load() ? g_external_height.load() : 0)
            << ",\"captured_frames\":" << g_frame_counter.load()
+           << ",\"texture_frame_gated\":" << (frame_gated ? "true" : "false")
+           << ",\"texture_frame_pending\":" << (frame_gated && signal_timing::texture_frame_gate::pending(frame_gate) ? "true" : "false")
+           << ",\"texture_frames_published\":" << g_texture_frames_published.load()
+           << ",\"texture_frames_coalesced\":" << g_texture_frames_coalesced.load()
+           << ",\"texture_frames_submitted\":" << g_texture_frames_submitted.load()
+           << ",\"texture_idle_swaps\":" << g_texture_idle_swaps.load()
            << ",\"queued_frames\":";
     {
         std::lock_guard<std::mutex> lock(g_video_mutex);
         output << g_video_queue.size();
     }
+    game_capture_timing timing;
+    {
+        std::lock_guard<std::mutex> lock(g_game_timing_mutex);
+        if (g_capture_enabled.load(std::memory_order_acquire)) timing = g_game_timing;
+    }
+    const auto write_rate = [&](const char* name, double value) {
+        output << ",\"" << name << "\":";
+        if (value >= 0) output << value;
+        else output << "null";
+    };
+    write_rate("game_update_fps", timing.game_fps);
+    write_rate("baseline_game_fps", timing.baseline_fps);
+    write_rate("effective_capture_fps", timing.capture_fps);
+    output << ",\"game_protection_state\":";
+    if (timing.state.empty()) output << "null";
+    else output << '\"' << timing.state << '\"';
     output << ",\"queued_input_frames\":";
     {
         std::lock_guard<std::mutex> lock(g_input_mutex);

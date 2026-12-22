@@ -48,7 +48,7 @@ namespace BNM_APP_NAMESPACE {
             lua_pushinteger(L, hit.size);
             lua_setfield(L, -2, "size");
         }
-        lua_pushnumber(L, (double)hit.address);
+        lua_push_uint64_exact(L, hit.address);
         lua_setfield(L, -2, "address");
     }
 
@@ -111,7 +111,11 @@ namespace BNM_APP_NAMESPACE {
     }
 
     static void lua_reflect_collect(Il2CppClass* k, int what, const std::string& filter, bool inherited, std::vector<reflect_hit>& out) {
-        for (Il2CppClass* cur = k; cur && class_metadata_readable(cur);) {
+        Il2CppClass* cur = k;
+        std::vector<Il2CppClass*> seen;
+        for (; class_metadata_readable(cur) && seen.size() < 128;) {
+            if (std::find(seen.begin(), seen.end(), cur) != seen.end()) break;
+            seen.push_back(cur);
             char class_name[512];
             if (!safe_copy_cstring(cur->name, class_name, sizeof(class_name))) break;
             Class cls(cur);
@@ -301,7 +305,8 @@ namespace BNM_APP_NAMESPACE {
         lua_reflect_collect(k, reflect_all & ~reflect_class, "", false, hits);
         std::string out = "// " + std::string(reflect_class_asm(k)) + "\n";
         out += std::string(reflect_class_kind(k)) + " " + reflect_full_name(k);
-        if (k->parent && std::string(reflect_class_kind(k)) == "class") out += " : " + reflect_full_name(k->parent);
+        if (class_metadata_readable(k->parent) && std::string(reflect_class_kind(k)) == "class")
+            out += " : " + reflect_full_name(k->parent);
         out += "\n{\n";
         const char* sections[] = {"field", "property", "method"};
         for (const char* section : sections) {

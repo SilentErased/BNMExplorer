@@ -65,9 +65,14 @@ parent | reference | GameObject to attach the source to
 
 ~~~lua
 on_game_start(function()
-  local clip = audio.load("Custom_Sounds/test.wav")
-  local handle = audio.play(clip, { volume = 1, loop = false, spatial_blend = 0 })
-  after(5, function() audio.stop(handle) end)
+  local clip, load_error = audio.load("Custom_Sounds/test.wav")
+  if not clip then print("load failed", load_error) return end
+  local handle, play_error = audio.play(clip, { volume = 1, loop = false, spatial_blend = 0 })
+  if not handle then print("play failed", play_error) return end
+  after(5, function()
+    local stopped, stop_error = audio.stop(handle)
+    if not stopped then print("stop failed", stop_error) end
+  end)
 end)
 ~~~
 

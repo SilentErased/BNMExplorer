@@ -16,7 +16,9 @@ docs=root/'docs'
 base='https://silenterased.github.io/BNMExplorer/'
 data=json.loads((docs/'api/reference.json').read_text(encoding='utf8'))
 def save(path,text):
-    path.write_bytes(text.encode('utf8'))
+    content = text.encode('utf8')
+    if not path.is_file() or path.read_bytes() != content:
+        path.write_bytes(content)
 def inline(text):
     return re.sub(r'{{(.*?)}}',r'<code>\1</code>',esc(text))
 def sample(code):

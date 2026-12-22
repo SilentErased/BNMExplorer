@@ -30,10 +30,6 @@ option(Plugin.ImportTableReplace "Enable import table replace " OFF)
 
 option(Plugin.Android.BionicLinkerUtil "Enable android bionic linker util" OFF)
 
-option(BUILD_EXAMPLE "Build example" OFF)
-
-option(BUILD_TEST "Build test" OFF)
-
 # private
 option(Obfuscation "Enable llvm obfuscation" OFF)
 
@@ -343,16 +339,6 @@ endif ()
 
 if (SYSTEM.Linux)
   target_link_libraries(dobby dl)
-endif ()
-
-# ---
-
-if (BUILD_EXAMPLE AND (NOT BUILDING_KERNEL))
-  add_subdirectory(examples)
-endif ()
-
-if (BUILD_TEST AND (NOT BUILDING_KERNEL))
-  add_subdirectory(tests)
 endif ()
 
 # ---
