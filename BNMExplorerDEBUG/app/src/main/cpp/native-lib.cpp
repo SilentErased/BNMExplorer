@@ -48,6 +48,10 @@
 #include "Include/httplib.h"
 #include "explorer/lua_docs.hpp"
 #include "explorer/explorer_html.hpp"
+#include "explorer/rewind_assets.hpp"
+#include "explorer/rewind_input.hpp"
+#include "explorer/rewind_android_input.hpp"
+
 #include "explorer/probe_match.hpp"
 #include "explorer/luabnm.hpp"
 #include "explorer/workspace_api.hpp"
@@ -559,10 +563,12 @@ namespace BNM_APP_NAMESPACE {
         bool first = true;
         for (auto& img : Image::GetImages()) {
             auto* d = img.GetInfo();
-            if (!img.IsValid() || !d || !is_valid_pointer(d) || !d->name || !is_valid_pointer(d->name)) continue;
+            if (!d || !is_readable_bytes(d, sizeof(Il2CppImage))) continue;
+            const auto image_name = reflect_safe_string(d->name);
+            if (image_name.empty()) continue;
             if (!first) j << ",";
             first = false;
-            j << "\"" << js_esc(d->name) << "\"";
+            j << "\"" << js_esc(image_name) << "\"";
         }
         j << "]";
         return j.str();
@@ -578,15 +584,13 @@ namespace BNM_APP_NAMESPACE {
         for (auto& cls : img.GetClasses(false)) {
             try {
                 auto* r = cls.GetClass();
-                if (!cls.IsValid() || !r || !is_valid_pointer(r) || !r->name || !is_valid_pointer(r->name)) continue;
+                if (!class_metadata_readable(r)) continue;
+                const auto name = reflect_safe_string(r->name);
+                if (name.empty()) continue;
                 if (!first) j << ",";
                 first = false;
-                std::string t = "class";
-                if (r->enumtype) t = "enum";
-                else if (bnm_class_is_value_type(r)) t = "struct";
-                else if (r->flags & 0x20) t = "interface";
-                std::string ns = (r->namespaze && is_valid_pointer(r->namespaze)) ? r->namespaze : "";
-                j << "{\"name\":\"" << js_esc(r->name) << "\",\"ns\":\"" << js_esc(ns) << "\",\"t\":\"" << t << "\"}";
+                j << "{\"name\":\"" << js_esc(name) << "\",\"ns\":\"" << js_esc(reflect_ns(r))
+                  << "\",\"t\":\"" << reflect_class_kind(r) << "\"}";
             } catch(...) {}
         }
         j << "]";
@@ -837,7 +841,7 @@ namespace BNM_APP_NAMESPACE {
             std::ostringstream j;
             j << "{\"name\":\"" << js_esc(cn) << "\",\"ns\":\"" << js_esc(actual_ns) << "\",\"asm\":\"" << js_esc(actual_assembly) << "\",";
             j << "\"type\":\"" << reflect_class_kind(r) << "\",\"static\":" << ((r->flags & 0x180) == 0x180 ? "true" : "false") << ",\"values\":" << (values ? "true" : "false") << ",";
-            j << (r->parent && is_valid_pointer(r->parent) && is_valid_pointer(r->parent->name) ? "\"parent\":\"" + js_esc(r->parent->name) + "\"," : "\"parent\":null,");
+            j << (class_metadata_readable(r->parent) ? "\"parent\":\"" + js_esc(reflect_safe_string(r->parent->name)) + "\"," : "\"parent\":null,");
 
             j << "\"fields\":[";
             bool first = true;
@@ -847,9 +851,9 @@ namespace BNM_APP_NAMESPACE {
                     if (!f.IsValid() || !field_metadata_readable(fi)) continue;
                     if (!first) j << ",";
                     first = false;
-                    std::string fn = fi->name;
-                    std::string ft = (fi->type && is_valid_pointer(fi->type)) ? type_name(fi->type) : "?";
-                    bool is_s = fi->type && is_valid_pointer(fi->type) && (fi->type->attrs & 0x10);
+                    const auto fn = reflect_safe_string(fi->name);
+                    std::string ft = (type_metadata_readable(fi->type)) ? type_name(fi->type) : "?";
+                    bool is_s = type_metadata_readable(fi->type) && (fi->type->attrs & 0x10);
                     auto val = values && is_s ? snapshot_field(r,fi,nullptr) : nlohmann::json(nullptr);
                     if (is_s) backing[fn] = val;
                     j << "{\"name\":\"" << js_esc(fn) << "\",\"type\":\"" << js_esc(ft) << "\",\"s\":" << (is_s ? "true" : "false") << ",\"off\":" << fi->offset << ",\"offset\":" << reflect_field_hit(r, fi).offset << ",\"size\":" << lua_type_storage_size(fi->type) << ",\"static\":" << (is_s ? "true" : "false") << ",\"val\":" << val.dump(-1,' ',false,nlohmann::json::error_handler_t::replace) << "}";
@@ -861,14 +865,14 @@ namespace BNM_APP_NAMESPACE {
             for (auto& m : cls.GetMethods(false)) {
                 try {
                     auto* mi = m.GetInfo();
-                    if (!m.IsValid() || !mi || !is_valid_pointer(mi) || !mi->name || !is_valid_pointer(mi->name)) continue;
+                    if (!m.IsValid() || !method_metadata_readable(mi)) continue;
                     if (!first) j << ",";
                     first = false;
                     char ab[32] = {};
                     if (mi->methodPointer) snprintf(ab, sizeof(ab), "%llX", (unsigned long long)(uintptr_t)mi->methodPointer);
-                    std::string ret_t = (mi->return_type && is_valid_pointer(mi->return_type)) ? type_name(mi->return_type) : "?";
+                    std::string ret_t = (type_metadata_readable(mi->return_type)) ? type_name(mi->return_type) : "?";
                     bool is_s = (mi->flags & 0x10) != 0;
-                    j << "{\"name\":\"" << js_esc(mi->name) << "\",\"ret\":\"" << js_esc(ret_t) << "\",\"s\":" << (is_s ? "true" : "false") << ",\"static\":" << (is_s ? "true" : "false") << ",\"addr\":\"" << ab << "\",\"params\":[";
+                    j << "{\"name\":\"" << js_esc(reflect_safe_string(mi->name)) << "\",\"ret\":\"" << js_esc(ret_t) << "\",\"s\":" << (is_s ? "true" : "false") << ",\"static\":" << (is_s ? "true" : "false") << ",\"addr\":\"" << ab << "\",\"params\":[";
                     int pcount = (int)mi->parameters_count;
                     for (int i = 0; i < pcount; i++) {
                         if (i > 0) j << ",";
@@ -888,14 +892,28 @@ namespace BNM_APP_NAMESPACE {
                     if (!p.IsValid() || !reflect_property_readable(pi)) continue;
                     if (!first) j << ",";
                     first = false;
-                    std::string pn = pi->name;
-                    std::string pt = (pi->get && is_valid_pointer(pi->get) && pi->get->return_type && is_valid_pointer(pi->get->return_type)) ? type_name(pi->get->return_type) : "?";
+                    const auto pn = reflect_safe_string(pi->name);
+                    std::string pt = (method_metadata_readable(pi->get) && type_metadata_readable(pi->get->return_type)) ? type_name(pi->get->return_type) : "?";
                     auto* accessor = pi->get ? pi->get : pi->set;
                     bool shared = accessor && method_metadata_readable(accessor) && (accessor->flags & 0x10);
                     auto it = backing.find("<"+pn+">k__BackingField");
                     bool backed = shared && it != backing.end();
                     j << "{\"name\":\"" << js_esc(pn) << "\",\"type\":\"" << js_esc(pt) << "\",\"g\":" << (pi->get ? "true" : "false") << ",\"s\":" << (pi->set ? "true" : "false") << ",\"static\":" << (shared ? "true" : "false") << ",\"val\":" << (backed ? it->second.dump(-1,' ',false,nlohmann::json::error_handler_t::replace) : "null") << ",\"backed\":" << (backed ? "true" : "false") << "}";
                 } catch(...) {}
+            }
+            j << "],\"events\":[";
+            first = true;
+            const auto* events = reinterpret_cast<const EventInfo*>(r->events);
+            if (events && is_readable_bytes(events, sizeof(EventInfo) * r->event_count)) {
+                for (size_t i = 0; i < r->event_count; ++i) {
+                    EventInfo event{};
+                    if (!safe_copy_bytes(events + i, &event, sizeof(event))) break;
+                    const auto name = reflect_safe_string(event.name);
+                    if (name.empty()) continue;
+                    if (!first) j << ",";
+                    first = false;
+                    j << "{\"name\":\"" << js_esc(name) << "\"}";
+                }
             }
             j << "]}";
             return j.str();
@@ -2884,6 +2902,86 @@ namespace BNM_APP_NAMESPACE {
             LOGI("Web: serving passive UI");
             res.set_header("Cache-Control", "no-store");
             res.set_content(get_explorer_html(0), "text/html");
+        });
+
+        const auto rewind_lan = [](const httplib::Request& req) {
+            return rewind_lan_host(req.remote_addr, req.local_addr, req.local_port, req.get_header_value("Host"), req.get_header_value("Origin"));
+        };
+        const auto rewind_access = [rewind_lan](const httplib::Request& req) {
+            return rewind_input_local(req.remote_addr, req.get_header_value("Host"), req.get_header_value("Origin"))
+                || (rewind_lan(req) && rewind_paired(req.remote_addr, req.get_header_value("Cookie")));
+        };
+        svr.Post("/rewind/pair", [rewind_lan](const httplib::Request& req, httplib::Response& res) {
+            res.set_header("Cache-Control", "no-store");
+            res.status = 403;
+            if (!rewind_enabled() || req.get_header_value("X-BNM-Rewind-Input") != "pair") return;
+            if (rewind_input_local(req.remote_addr, req.get_header_value("Host"), req.get_header_value("Origin"))) {
+                auto code = rewind_pair_code();
+                if (code.empty()) return;
+                res.status = 200;
+                res.set_content(code, "text/plain");
+            } else if (rewind_lan(req)) {
+                auto cookie = rewind_pair_browser(req.remote_addr, req.body);
+                if (cookie.empty()) return;
+                res.set_header("Set-Cookie", cookie + "; Path=/rewind; Max-Age=900; HttpOnly; SameSite=Strict");
+                res.status = 204;
+            }
+        });
+        svr.Get("/rewind/status",[rewind_access](const httplib::Request& req, httplib::Response& res) {
+            res.set_header("Cache-Control", "no-store");
+            nlohmann::json result = {{"enabled", rewind_enabled()}, {"auto_input", false}, {"auto_reason","loopback_required"}};
+            if (rewind_enabled() && rewind_access(req) &&
+                req.get_header_value("X-BNM-Rewind-Input") == "status") {
+                if (!rewind_input_current()) {
+                    const std::string auto_state = rewind_auto_input_request();
+                    result["auto_pending"] = auto_state == "preparing";
+                    result["auto_state"] = auto_state;
+                    result["auto_reason"] = rewind_auto_input_reason();
+                }
+                if (auto pair = rewind_input_current()) {
+                    result["auto_input"] = true;
+                    result["generation"] = pair->generation;
+                    result["unity"] = pair->version;
+                    result["auto_reason"] = "registered";
+                }
+            }
+            res.set_content(result.dump(), "application/json");
+        });
+        svr.Get(R"(/rewind/input/(binary|metadata))",[rewind_access](const httplib::Request& req, httplib::Response& res) {
+            res.set_header("Cache-Control", "no-store");
+            res.set_header("X-Content-Type-Options", "nosniff");
+            if (!rewind_enabled() || !rewind_access(req)) {
+                res.status = 403;
+                return;
+            }
+            const auto pair = rewind_input_current();
+            if (!pair || req.get_header_value("X-BNM-Rewind-Input") != pair->generation) {
+                res.status = 409;
+                return;
+            }
+            const auto file = req.matches[1].str() == "binary" ? pair->binary : pair->metadata;
+            res.set_content_provider(file->size, "application/octet-stream", [file](size_t offset, size_t length, httplib::DataSink& sink) {
+                std::array<char, 65536> buffer{};
+                if (offset > file->size || length > file->size - offset) return false;
+                while (length) {
+                    const auto count = std::min(length, buffer.size());
+                    if (!file->read(offset, buffer.data(), count) || !sink.write(buffer.data(), count)) return false;
+                    offset += count;
+                    length -= count;
+                }
+                return true;
+            });
+        });
+        svr.Get(R"(/rewind/(.+))",[](const httplib::Request& req, httplib::Response& res) {
+            auto asset = rewind_get_asset(req.path);
+            if (!asset.data) { res.status = 404; return; }
+            res.set_header("Cache-Control", "no-store");
+            res.set_header("X-Content-Type-Options", "nosniff");
+            if (asset.gzip) res.set_header("Content-Encoding", "gzip");
+            res.set_content_provider(asset.size, asset.type, [asset](size_t offset, size_t length, httplib::DataSink& sink) {
+                if (offset > asset.size || length > asset.size - offset) return false;
+                return sink.write(asset.data + offset, length);
+            });
         });
 
         svr.Get("/llms.txt",[](const httplib::Request&, httplib::Response& res) {

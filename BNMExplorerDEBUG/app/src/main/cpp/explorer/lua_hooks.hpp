@@ -104,7 +104,10 @@ struct lua_hook_vec_ret {
     float v[4];
 };
 
-static lua_hook_entry g_lua_hooks[lua_hook_slot_count];
+static auto& lua_hook_entries() {
+    static auto entries = std::make_unique<std::array<lua_hook_entry, lua_hook_slot_count>>();
+    return *entries;
+}
 static std::mutex g_lua_hook_install_mutex;
 static int g_lua_hook_null_marker = 0;
 static thread_local lua_hook_entry* g_lua_hook_current = nullptr;
@@ -427,7 +430,7 @@ static void hook_failure(lua_hook_entry& entry) noexcept {
 
 static lua_hook_result lua_hook_dispatch(int slot, const lua_hook_regs& regs, uintptr_t caller) {
     lua_hook_result result{};
-    lua_hook_entry& entry = g_lua_hooks[slot];
+    lua_hook_entry& entry = lua_hook_entries()[slot];
     try {
         if (!entry.installed.load(std::memory_order_acquire) || !entry.active.load(std::memory_order_acquire)) return result;
         if (g_lua_hook_depth != 0) { ++entry.skipped; return result; }
@@ -544,7 +547,7 @@ static R lua_hook_call_original(void* original, const lua_hook_regs& r) {
 template<int Slot>
 static uint64_t lua_hook_word(LUA_HOOK_PARAMS) {
     lua_hook_regs regs = LUA_HOOK_REGS;
-    lua_hook_entry& entry = g_lua_hooks[Slot];
+    lua_hook_entry& entry = lua_hook_entries()[Slot];
     void* original = lua_hook_original_pointer(entry);
     if (!original) return 0;
     lua_hook_result result = lua_hook_dispatch(Slot, regs, (uintptr_t)__builtin_return_address(0));
@@ -560,7 +563,7 @@ static uint64_t lua_hook_word(LUA_HOOK_PARAMS) {
 template<int Slot>
 static float lua_hook_float(LUA_HOOK_PARAMS) {
     lua_hook_regs regs = LUA_HOOK_REGS;
-    lua_hook_entry& entry = g_lua_hooks[Slot];
+    lua_hook_entry& entry = lua_hook_entries()[Slot];
     void* original = lua_hook_original_pointer(entry);
     if (!original) return 0.0f;
     lua_hook_result result = lua_hook_dispatch(Slot, regs, (uintptr_t)__builtin_return_address(0));
@@ -571,7 +574,7 @@ static float lua_hook_float(LUA_HOOK_PARAMS) {
 template<int Slot>
 static double lua_hook_double(LUA_HOOK_PARAMS) {
     lua_hook_regs regs = LUA_HOOK_REGS;
-    lua_hook_entry& entry = g_lua_hooks[Slot];
+    lua_hook_entry& entry = lua_hook_entries()[Slot];
     void* original = lua_hook_original_pointer(entry);
     if (!original) return 0.0;
     lua_hook_result result = lua_hook_dispatch(Slot, regs, (uintptr_t)__builtin_return_address(0));
@@ -582,7 +585,7 @@ static double lua_hook_double(LUA_HOOK_PARAMS) {
 template<int Slot>
 static lua_hook_vec_ret lua_hook_vec(LUA_HOOK_PARAMS) {
     lua_hook_regs regs = LUA_HOOK_REGS;
-    lua_hook_entry& entry = g_lua_hooks[Slot];
+    lua_hook_entry& entry = lua_hook_entries()[Slot];
     lua_hook_vec_ret out{};
     void* original = lua_hook_original_pointer(entry);
     if (!original) return out;
@@ -783,7 +786,7 @@ static MethodInfo* lua_hook_pick_method(lua_State* L, Il2CppClass* klass, const 
 
 static int lua_hook_allocate_slot(void* address, value_kind return_kind, bool& reuse) {
     for (int i = 0; i < lua_hook_slot_count; ++i) {
-        if (g_lua_hooks[i].installed.load(std::memory_order_acquire) && g_lua_hooks[i].address == address) {
+        if (lua_hook_entries()[i].installed.load(std::memory_order_acquire) && lua_hook_entries()[i].address == address) {
             reuse = true;
             return i;
         }
@@ -792,11 +795,11 @@ static int lua_hook_allocate_slot(void* address, value_kind return_kind, bool& r
     const bool needs_float_slot = return_kind == value_kind::float32 || return_kind == value_kind::float64 || kind_is_vector(return_kind);
     if (needs_float_slot) {
         for (int i = 0; i < lua_hook_float_slot_count; ++i)
-            if (!g_lua_hooks[i].installed.load(std::memory_order_acquire)) return i;
+            if (!lua_hook_entries()[i].installed.load(std::memory_order_acquire)) return i;
         return -1;
     }
     for (int i = lua_hook_slot_count - 1; i >= 0; --i)
-        if (!g_lua_hooks[i].installed.load(std::memory_order_acquire)) return i;
+        if (!lua_hook_entries()[i].installed.load(std::memory_order_acquire)) return i;
     return -1;
 }
 
@@ -895,7 +898,7 @@ static int l_hook_method(lua_State* L) {
             if (slot < 0) {
                 install_error = "hook slot limit reached";
             } else {
-                lua_hook_entry& entry = g_lua_hooks[slot];
+                lua_hook_entry& entry = lua_hook_entries()[slot];
                 if (reuse && entry.method_info != method) {
                     install_error = "hook_method: native address is shared by different MethodInfo records; shared bodies are not safe to alias";
                 } else if (reuse && (entry.return_kind != return_kind || entry.signature != prepared.signature)) {
@@ -972,7 +975,7 @@ static int l_hook_method(lua_State* L) {
 }
 
 static lua_hook_entry* lua_hook_by_id(int id) {
-    return id >= 1 && id <= lua_hook_slot_count && g_lua_hooks[id - 1].installed.load(std::memory_order_acquire) ? &g_lua_hooks[id - 1] : nullptr;
+    return id >= 1 && id <= lua_hook_slot_count && lua_hook_entries()[id - 1].installed.load(std::memory_order_acquire) ? &lua_hook_entries()[id - 1] : nullptr;
 }
 
 static void lua_hook_deactivate(lua_hook_entry& entry) {
@@ -983,7 +986,7 @@ static void lua_hook_deactivate(lua_hook_entry& entry) {
 
 static int lua_hooks_deactivate_all() {
     int disabled = 0;
-    for (auto& entry : g_lua_hooks) {
+    for (auto& entry : lua_hook_entries()) {
         if (!entry.installed.load(std::memory_order_acquire) || !entry.active.load()) continue;
         lua_hook_deactivate(entry);
         ++disabled;
@@ -1016,7 +1019,7 @@ static int l_hook_list(lua_State* L) {
     lua_newtable(L);
     int row = 0;
     for (int i = 0; i < lua_hook_slot_count; ++i) {
-        lua_hook_entry& entry = g_lua_hooks[i];
+        lua_hook_entry& entry = lua_hook_entries()[i];
         if (!entry.installed.load(std::memory_order_acquire)) continue;
         lua_newtable(L);
         lua_pushinteger(L, i + 1);
@@ -1072,9 +1075,9 @@ static const char* lua_hook_kind_label(value_kind k) {
 
 static lua_hook_entry* lua_hook_check_entry(lua_State* L) {
     int id = (int)luaL_checkinteger(L, 1);
-    if (id < 1 || id > lua_hook_slot_count || !g_lua_hooks[id - 1].installed.load(std::memory_order_acquire))
+    if (id < 1 || id > lua_hook_slot_count || !lua_hook_entries()[id - 1].installed.load(std::memory_order_acquire))
         return nullptr;
-    return &g_lua_hooks[id - 1];
+    return &lua_hook_entries()[id - 1];
 }
 
 static int l_set_hook_callback(lua_State* L) {
@@ -1100,7 +1103,7 @@ static int l_get_hook(lua_State* L) {
         return 1;
     }
     lua_newtable(L);
-    lua_pushinteger(L, (lua_Integer)(entry - g_lua_hooks) + 1);
+    lua_pushinteger(L, (lua_Integer)(entry - lua_hook_entries().data()) + 1);
     lua_setfield(L, -2, "id");
     lua_pushstring(L, entry->label.c_str());
     lua_setfield(L, -2, "name");

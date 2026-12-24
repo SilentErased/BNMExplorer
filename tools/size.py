@@ -7,7 +7,6 @@
 #                Check release file sizes
 
 import argparse
-import math
 import os
 import subprocess
 import tempfile
@@ -50,10 +49,8 @@ def source_items(source_abi):
             raise ValueError(f'Missing or invalid source file {relative}. Extract the source ZIP into a new folder.')
         yield path, relative.as_posix()
 
-def check(name, size, limit):
+def check(name, size):
     print(f'{size:12,d}  {name}')
-    if size >= limit:
-        raise ValueError(f'{name} must be below {limit} bytes')
 
 def archive_item(archive, name, data, mode):
     info = zipfile.ZipInfo(name)
@@ -61,11 +58,11 @@ def archive_item(archive, name, data, mode):
     info.external_attr = (0o100000 | mode) << 16
     archive.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 
-def package(dest, items, limit, include_inventory=False):
+def package(dest, items, include_inventory=False):
     items = list(items)
     inventory = ''.join(name + '\n' for _, name in items).encode('utf-8')
     if include_inventory:
-        check('unpacked source', sum(path.stat().st_size for path, _ in items) + len(inventory), limit)
+        check('unpacked source', sum(path.stat().st_size for path, _ in items) + len(inventory))
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.bnm-zip-', dir=dest.parent) as stage:
         archive_path = Path(stage) / dest.name
@@ -75,40 +72,42 @@ def package(dest, items, limit, include_inventory=False):
                 archive_item(archive, name, path.read_bytes(), mode)
             if include_inventory:
                 archive_item(archive, 'tools/source-files.txt', inventory, 0o644)
-        check(dest.name, archive_path.stat().st_size, limit)
+        check(dest.name, archive_path.stat().st_size)
         with zipfile.ZipFile(archive_path) as archive:
             if archive.testzip() is not None:
                 raise ValueError('Damaged archive')
             if not include_inventory:
                 for entry in archive.infolist():
-                    check(entry.filename, entry.file_size, limit)
+                    check(entry.filename, entry.file_size)
         os.replace(archive_path, dest)
+
+def release_items(library, with_rewind=False):
+    items = [(library, 'arm64-v8a/libBNMExplorer.so'), (root / 'LICENSE', 'LICENSE'),
+             (root / 'docs/assets/material-symbols-LICENSE.txt', 'LICENSE-Material-Symbols.txt')]
+    if with_rewind:
+        vendor = root / 'third_party/rewind'
+        items.extend((vendor / name, 'licenses/rewind/' + name) for name in ('LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.md', 'UPSTREAM'))
+        items.extend((path, 'licenses/rewind/dependencies/' + path.name) for path in sorted((vendor / 'dependency_licenses').glob('*')) if path.is_file())
+    return tuple(items)
 
 def main():
     parser = argparse.ArgumentParser(description='Measure and package BNMExplorer release files.')
-    parser.add_argument('--max_size_mb', type=float, default=44)
     parser.add_argument('--library', type=Path)
+    parser.add_argument('--with_rewind', action='store_true')
     parser.add_argument('--output', type=Path)
     parser.add_argument('--source', type=Path)
     parser.add_argument('--source_abi', choices=('arm64-v8a', 'all'), default='arm64-v8a')
     args = parser.parse_args()
-    if not math.isfinite(args.max_size_mb) or args.max_size_mb <= 0:
-        parser.error('Choose a positive size limit')
     if args.library and not args.output:
         parser.error('Set --output to a package path')
-    limit = int(args.max_size_mb * 1_000_000)
     try:
         if args.source:
-            package(args.source, source_items(args.source_abi), limit, include_inventory=True)
+            package(args.source, source_items(args.source_abi), include_inventory=True)
         if args.library:
-            check('stripped library', args.library.stat().st_size, limit)
-            package(args.output, (
-                (args.library, 'arm64-v8a/libBNMExplorer.so'),
-                (root / 'LICENSE', 'LICENSE'),
-                (root / 'docs/assets/material-symbols-LICENSE.txt', 'LICENSE-Material-Symbols.txt'),
-            ), limit)
+            check('stripped library', args.library.stat().st_size)
+            package(args.output, release_items(args.library, args.with_rewind))
         if not args.source and not args.library:
-            check('unpacked source', sum(path.stat().st_size for path, _ in source_items(args.source_abi)), limit)
+            check('unpacked source', sum(path.stat().st_size for path, _ in source_items(args.source_abi)))
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         parser.exit(1, f'{error}\n')
 

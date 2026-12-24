@@ -11,3 +11,9 @@ __pycache__/
 *.pyc
 *.iml
 local.properties
+/third_party/rewind/**/bin/
+/third_party/rewind/**/obj/
+/BNMExplorer-Rewind-*.zip
+/BNMExplorer-*-arm64-v8a-Rewind.zip
+/tests/rewind_checks/bin/
+/tests/rewind_checks/obj/

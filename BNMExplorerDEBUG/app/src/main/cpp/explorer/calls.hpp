@@ -1,13 +1,3 @@
-/*
-█▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
-█▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
-▀▀▀  ▀   ▀ ▀   ▀ ▀▀▀▀ ▀  ▀ █▀▀  ▀  ▀▀  ▀     ▀▀▀ ▀
-                           ▀
-
-                     ./calls.hpp
-             Record watched method calls
-*/
-
 #pragma once
 #include <atomic>
 #include <chrono>
@@ -45,13 +35,15 @@ struct call_entry {
     std::string assembly, owner, replay_error;
     bool returns_void=false;
     nlohmann::json schema=nlohmann::json::array();
-    std::string target;
+    const MethodInfo* method = nullptr;
+    std::atomic<uint64_t> generation{1};
     bool is_static = false;
     std::atomic<bool> dead{false};
     int param_count = 0;
     value_kind kinds[16];
     Il2CppClass* expected[17]{};
     std::atomic<unsigned> failures{0};
+    std::atomic<int64_t> ignore_until{0};
     std::atomic<bool> ignored{false};
     std::atomic<uint64_t> count{0};
     std::atomic<uint64_t> dropped{0}, recorded{0}, muted{0};
@@ -59,15 +51,47 @@ struct call_entry {
     std::atomic<int> window_recorded{0};
 };
 
-static const int call_stack_depth = 3;
+static const int call_stack_depth = 1;
 
-// Shared between the bounded log and temporary poll batches. Never root a scene
-// object for the lifetime of the log, and never reconstruct it from a text address.
+
 struct recorded_ref {
     Il2CppGCHandle handle{};
     Il2CppClass* actual=nullptr;
     unsigned slot=0;
-    ~recorded_ref(){free_handle(handle);}
+    static inline std::mutex release_mutex;
+    static inline std::vector<Il2CppGCHandle> pending;
+    static inline bool scheduled = false;
+
+    static bool drain() {
+        if (!mt_on_main_thread()) return false;
+        Il2CppGCHandle batch[128]{};
+        size_t count = 0;
+        bool done;
+        {
+            std::lock_guard lock(release_mutex);
+            while (!pending.empty() && count < 128) {
+                batch[count++] = pending.back();
+                pending.pop_back();
+            }
+            done = pending.empty();
+            scheduled = !done;
+        }
+        for (size_t i = 0; i < count; ++i) free_handle(batch[i]);
+        return done;
+    }
+
+    ~recorded_ref() noexcept {
+        if (!handle) return;
+        if (mt_on_main_thread()) {
+            free_handle(handle);
+            return;
+        }
+        try {
+            std::lock_guard lock(release_mutex);
+            pending.push_back(handle);
+            if (!scheduled) scheduled = mt_post(drain, true);
+        } catch (...) {}
+    }
 };
 struct call_record {
     uint64_t seq;
@@ -77,7 +101,7 @@ struct call_record {
     uint64_t self;
     uint64_t stack[call_stack_depth];
     std::string args;
-    // End positions in the display text preserve boundaries even for commas inside strings.
+
     uint16_t ends[16]{};
     uint16_t incomplete=0;
     std::vector<std::pair<int,std::string>> full_strings;
@@ -109,6 +133,8 @@ static std::shared_mutex g_call_mtx;
 static std::deque<call_record> g_call_log;
 static std::mutex g_call_log_mtx;
 static uint64_t g_call_seq = 0;
+static uint64_t g_call_clear_generation = 0;
+static uint64_t g_call_cleared_through = 0;
 static std::atomic<bool> g_call_paused{false};
 static std::atomic<int> g_call_rate_limit{100};
 static std::atomic<size_t> g_call_max_log{5000};
@@ -148,6 +174,7 @@ static int l_recorded_object(lua_State* L){
 }
 
 static void calls_remember(call_record& row,const call_entry* entry,unsigned slot,uintptr_t address){
+    if(slot >= 17 || !mt_on_main_thread()) return;
     auto expected=entry->expected[slot];
     auto& api=BNM::Internal::il2cppMethods;
     if(!expected || !address_plausible(address) || !api.il2cpp_gchandle_new_weakref ||
@@ -203,8 +230,10 @@ static bool calls_safe_read(uintptr_t addr, void* out, size_t n) {
         }
         return false;
     }
-    ssize_t r = read(pipe_holder.fds[0], out, n);
-    return r == (ssize_t)n;
+    ssize_t r;
+    do { r = read(pipe_holder.fds[0], out, n); } while (r < 0 && errno == EINTR);
+    if (r != (ssize_t)n) pipe_holder.failed = true;
+    return !pipe_holder.failed;
 }
 
 static bool calls_read_cstring(uintptr_t addr, std::string& out, size_t max_len) {
@@ -426,22 +455,6 @@ static std::string calls_format_args(const call_entry*, DobbyRegisterContext*, c
 }
 #endif
 
-static void calls_capture_stack(DobbyRegisterContext* ctx, uint64_t* out) {
-    for (int i = 0; i < call_stack_depth; i++) out[i] = 0;
-#if defined(__aarch64__)
-    out[0] = ctx->lr;
-    uint64_t fp = ctx->fp;
-    for (int i = 1; i < call_stack_depth && fp; i++) {
-        uint64_t frame[2] = {0, 0};
-        if ((fp & 7) || !calls_safe_read((uintptr_t)fp, frame, sizeof(frame))) break;
-        out[i] = frame[1];
-        fp = frame[0];
-    }
-#else
-    (void)ctx;
-#endif
-}
-
 static std::atomic<uint64_t> call_busy{0}, call_reentered{0};
 
 static std::atomic<int> calls_total_limit{800};
@@ -460,18 +473,30 @@ static bool calls_admit(int64_t now_ms, int limit) {
     return false;
 }
 
+static std::atomic<size_t> calls_capacity{64};
+static size_t calls_active = 0;
+
+static bool calls_full_locked() {
+    const auto limit = calls_capacity.load();
+    return limit && calls_active >= limit;
+}
+
 static bool calls_full() {
     std::shared_lock lock(g_call_mtx);
-    if (g_call_by_addr.size() < 64) return false;
-    for (auto& pair : g_call_by_addr)
-        if (pair.second->dead.load(std::memory_order_relaxed)) return false;
+    return calls_full_locked();
+}
+
+static bool calls_auto_ignore(call_entry& entry, int64_t now) {
+    const auto deadline = entry.ignore_until.load(std::memory_order_relaxed);
+    if (!deadline || now >= deadline) return false;
+    entry.ignored.store(true, std::memory_order_release);
     return true;
 }
 
 static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
     static thread_local bool in_callback = false;
     if (in_callback) { ++call_reentered; return; }
-    if (!ctx) return;
+    if (!ctx || !address) return;
     in_callback = true;
     struct callback_scope {
         bool& value;
@@ -481,7 +506,7 @@ static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
     auto index = ((uintptr_t)address >> 4) & 63;
     call_entry* entry = hot[index];
     try {
-        if (!entry || entry->address != address) {
+        if (!entry || entry->address != address || entry->dead.load(std::memory_order_acquire)) {
             std::shared_lock<std::shared_mutex> lock(g_call_mtx, std::try_to_lock);
             if (!lock.owns_lock()) { ++call_busy; return; }
             auto it = g_call_by_addr.find(address);
@@ -490,9 +515,12 @@ static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
             hot[index] = entry;
         }
         if (!entry || entry->dead.load(std::memory_order_acquire)) return;
+        const auto generation = entry->generation.load();
         entry->count.fetch_add(1, std::memory_order_relaxed);
+        if (entry->ignored.load(std::memory_order_relaxed)) { ++entry->muted; return; }
+        const int64_t now = calls_now_ms();
+        if (calls_auto_ignore(*entry, now)) { ++entry->muted; return; }
         if (g_call_paused.load(std::memory_order_relaxed) || entry->ignored.load(std::memory_order_relaxed)) { ++entry->muted; return; }
-        int64_t now = calls_now_ms();
         int64_t window = entry->window_start.load(std::memory_order_relaxed);
         if (now - window >= 1000) {
             entry->window_start.store(now, std::memory_order_relaxed);
@@ -531,9 +559,10 @@ static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
             entry->failures.store(0);
             std::unique_lock lock(g_call_log_mtx, std::try_to_lock);
             if (!lock.owns_lock()) { ++entry->dropped; return; }
-            if (entry->ignored.load()) { ++entry->muted; return; }
-            record.seq = ++g_call_seq;
+            if (entry->generation.load() != generation || entry->dead.load() || entry->ignored.load() || g_call_paused.load()) { ++entry->muted; return; }
+            record.seq = g_call_seq + 1;
             g_call_log.push_back(std::move(record));
+            ++g_call_seq;
             ++entry->recorded;
             size_t max_log = g_call_max_log.load(std::memory_order_relaxed);
             while (g_call_log.size() > max_log) g_call_log.pop_front();
@@ -549,51 +578,89 @@ static std::string calls_short_type(const std::string& full) {
     return dot == std::string::npos ? full : full.substr(dot + 1);
 }
 
-static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const std::string& target_label, int& out_id) {
+static std::mutex calls_control;
+static std::atomic<uint64_t> calls_stop_epoch{0}, calls_unsafe{0}, calls_installed{0};
+
+static bool calls_safe_prologue(const uint32_t (&words)[4]) {
+    const auto first = words[0];
+    const bool frame = (first & 0xffc003ffu) == 0xd10003ffu && (first & 0x003ffc00u);
+    const bool pair = (first & 0xffc003e0u) == 0xa98003e0u && (first & 0x00200000u);
+    if (!frame && !pair) return false;
+    for (auto op : words) {
+        if ((op & 0x1c000000u) == 0x14000000u ||
+            (op & 0x1f000000u) == 0x10000000u ||
+            (op & 0x3b000000u) == 0x18000000u ||
+            (op & 0x1e000000u) == 0) return false;
+    }
+    return true;
+}
+
+static bool calls_safe_entry(void* address, uint32_t (&words)[4]) {
+    const auto pc = reinterpret_cast<uintptr_t>(address);
+    if ((pc & 3) || (pc & 4095) > 4080 || mt_owns_hook_target(address)) return false;
+    static thread_local uintptr_t begin = 0, end = 0;
+    Dl_info info{};
+    if (!dladdr(address, &info) || !info.dli_fname || !info.dli_fbase ||
+        !std::string_view(info.dli_fname).ends_with("/libil2cpp.so") ||
+        ((pc < begin || pc >= end) && !arm64_get_executable_region(pc, begin, end)) ||
+        end - pc < sizeof(words)) return false;
+    return calls_safe_read(pc, words, sizeof(words)) && calls_safe_prologue(words);
+}
+
+static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, int& out_id, int64_t ignore_until = 0) {
     out_id = -1;
-    if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) return false;
-    if (mi->parameters_count > 16) return false;
+    if (!mt_pumping() || !BNM::CurrentIl2CppThread() || !method_metadata_readable(mi) ||
+        !mi->methodPointer || mi->is_generic || mi->is_inflated || (mi->flags & 0x2400) ||
+        !mi->name || mi->parameters_count > 16) return false;
     char method_name[512];
     if (!safe_copy_cstring(mi->name, method_name, sizeof(method_name))) return false;
     void* addr = (void*)mi->methodPointer;
-    static std::mutex install_mutex;
-    std::lock_guard install(install_mutex);
+    if (!method_name[0] || method_name[0] == '.') return false;
     {
         std::unique_lock lk(g_call_mtx);
+        if (calls_full_locked()) return false;
         auto existing = g_call_by_addr.find(addr);
         if (existing != g_call_by_addr.end()) {
             auto* prior = existing->second;
-            if (!prior->dead || prior->cls != cls_full || prior->name != method_name) return false;
+            if (!prior->dead || prior->method != mi || prior->cls != cls_full || prior->name != method_name) return false;
 
+            prior->generation.fetch_add(1);
+            prior->window_start.store(0);
             prior->count.store(0);
             prior->recorded.store(0);
             prior->muted.store(0);
             prior->dropped.store(0);
             prior->window_recorded.store(0);
+            prior->ignore_until.store(ignore_until);
             prior->ignored.store(false);
             prior->failures.store(0);
+            ++calls_active;
             prior->dead.store(false, std::memory_order_release);
             out_id = prior->id;
             return true;
         }
-        if (g_call_by_addr.size() >= 64) return false;
     }
-    std::string reason;
-    if (!lua_hook_target_patchable(addr, nullptr, reason)) return false;
+    uint32_t words[4]{};
+    if (!calls_safe_entry(addr, words)) {
+        ++calls_unsafe;
+        return false;
+    }
     auto entry = std::make_unique<call_entry>();
+    entry->ignore_until.store(ignore_until);
     entry->address = addr;
     entry->cls = cls_full;
     entry->name = method_name;
-    entry->target = target_label;
+    entry->method = mi;
     entry->is_static = (mi->flags & 0x10) != 0;
     auto* owner=method_owner_class(mi,0);
     if (!class_metadata_readable(owner)) return false;
     entry->owner=lua_class_full_name(owner);
+    if (!type_metadata_readable(mi->return_type)) return false;
     entry->returns_void=kind_from_type(mi->return_type)==value_kind::nothing;
     if(owner->image && is_readable_bytes(owner->image,sizeof(Il2CppImage)))
         entry->assembly=reflect_safe_string(owner->image->name);
-    if(entry->assembly.empty() || entry->owner=="?" || entry->name.starts_with(".") || mi->is_inflated)
-        entry->replay_error="Missing metadata, constructor or generic method.";
+    if(entry->assembly.empty() || entry->owner=="?")
+        entry->replay_error="Missing method metadata.";
     if(!entry->is_static && is_unity_object_class(owner)) entry->expected[0]=owner;
     else if(!entry->is_static) entry->replay_error="Unsupported receiver layout.";
 #ifndef __aarch64__
@@ -602,7 +669,8 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const
     entry->param_count = (int)mi->parameters_count;
     for (int i = 0; i < entry->param_count; i++) {
         const Il2CppType* parameter_type = bnm_method_parameter_type(mi, static_cast<uint32_t>(i));
-        entry->kinds[i] = !parameter_type || parameter_type->byref || parameter_type->type == IL2CPP_TYPE_BYREF
+        if (!type_metadata_readable(parameter_type)) return false;
+        entry->kinds[i] = parameter_type->byref || parameter_type->type == IL2CPP_TYPE_BYREF
             ? value_kind::unsupported : kind_from_type(parameter_type);
         if (entry->kinds[i] == value_kind::enumeration) entry->kinds[i] = enum_underlying_kind(parameter_type);
         const auto kind=entry->kinds[i];
@@ -638,22 +706,30 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, const
         entry->params += calls_short_type(full);
     }
     journal_scope marker("watch", cls_full + "." + method_name);
-    if (!marker.ok || !native_hook_target_reserve(addr)) return false;
+    uint32_t current[4]{};
+    if (!marker.ok || !calls_safe_read((uintptr_t)addr, current, sizeof(current)) ||
+        std::memcmp(words, current, sizeof(words)) || !native_hook_target_reserve(addr)) return false;
     call_entry* raw = entry.get();
     {
         std::unique_lock<std::shared_mutex> lk(g_call_mtx);
         raw->id = (int)g_call_entries.size();
         g_call_entries.push_back(std::move(entry));
         g_call_by_addr[addr] = raw;
+        ++calls_active;
     }
     int rc = DobbyInstrument(addr, calls_on_enter);
     if (rc != RT_SUCCESS) {
         std::unique_lock<std::shared_mutex> lk(g_call_mtx);
         native_hook_target_release(addr);
         g_call_by_addr.erase(addr);
+        --calls_active;
         raw->dead = true;
         return false;
     }
+    const auto installed = ++calls_installed;
+    if (installed == 1 || installed % 64 == 0)
+        __android_log_print(ANDROID_LOG_INFO, "BNMCalls", "installed=%llu skipped=%llu",
+            (unsigned long long)installed, (unsigned long long)calls_unsafe.load());
     out_id = raw->id;
     return true;
 }
@@ -672,14 +748,12 @@ static bool calls_name_skipped(const char* n) {
 }
 
 static bool calls_method_allowed(MethodInfo* mi) {
-    if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) return false;
+    if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic || mi->is_inflated) return false;
     char method_name[512];
     if (!safe_copy_cstring(mi->name, method_name, sizeof(method_name))) return false;
-    if (method_name[0] == '\0' || calls_name_skipped(method_name)) return false;
+    if (!method_name[0] || calls_name_skipped(method_name)) return false;
     if (mi->flags & 0x0400) return false;
     if (mi->parameters_count > 16) return false;
-    uint8_t probe[16];
-    if (!calls_safe_read((uintptr_t)mi->methodPointer, probe, sizeof(probe))) return false;
     return true;
 }
 
@@ -725,11 +799,28 @@ static Class calls_resolve_class(const std::string& asm_name, const std::string&
     return c;
 }
 
+static int calls_unwatch(int target_id);
+static void calls_target_add(int target_id, int entry_id);
+
+static int calls_new_target(const std::string& label) {
+    std::unique_lock lock(g_call_mtx);
+    const int id = g_call_next_target++;
+    g_call_targets.push_back({id, label, {}});
+    return id;
+}
+
+static void calls_finish_job(const char* error = nullptr) {
+    std::lock_guard lock(g_call_job.mtx);
+    g_call_job.running = false;
+    if (error) g_call_job.error = error;
+}
+
 static void calls_run_watch_job_impl(std::string asm_name, std::string ns, std::string cls_name) {
     il2cpp_thread_scope thread_scope;
+    if (!BNM::CurrentIl2CppThread()) return calls_finish_job("IL2CPP unavailable");
     if (calls_full()) {
         std::lock_guard lk(g_call_job.mtx);
-        g_call_job.error = "All 64 slots are active";
+        g_call_job.error = "Watch limit reached";
         g_call_job.running = false;
         return;
     }
@@ -759,46 +850,56 @@ static void calls_run_watch_job_impl(std::string asm_name, std::string ns, std::
         g_call_job.label = label;
         if (methods.empty()) g_call_job.error = "nothing to hook: class or assembly not found";
     }
-    call_target target;
-    target.label = label;
-    int hooked = 0;
-    int failed = 0;
-    for (size_t i = 0; i < methods.size(); i++) {
-        {
-            std::lock_guard<std::mutex> lk(g_call_job.mtx);
-            if (g_call_job.cancel) break;
+    if (methods.empty()) return calls_finish_job();
+    std::lock_guard control(calls_control);
+    {
+        std::lock_guard lock(g_call_job.mtx);
+        if (g_call_job.cancel) {
+            g_call_job.running = false;
+            return;
         }
-        if ((i & 15) == 0 && calls_full()) { failed += (int)(methods.size() - i); break; }
-        int id = -1;
+    }
+    const int tid = calls_new_target(label);
+    const bool queued = mt_post([methods=std::move(methods), tid, cursor=size_t{}, hooked=0]() mutable {
+        std::unique_lock gate(calls_control, std::try_to_lock);
+        if (!gate.owns_lock()) return false;
         try {
-            if (calls_hook_method(methods[i].first, methods[i].second, label, id)) {
-                hooked++;
-                target.entries.push_back(id);
-            } else {
-                failed++;
+            bool cancelled;
+            {
+                std::lock_guard lock(g_call_job.mtx);
+                cancelled = g_call_job.cancel;
             }
-        } catch (...) {
-            failed++;
-        }
-        if ((i & 31) == 0) {
-            std::lock_guard<std::mutex> lk(g_call_job.mtx);
-            g_call_job.done = (int)i + 1;
+            {
+                std::shared_lock lock(g_call_mtx);
+                if (std::none_of(g_call_targets.begin(), g_call_targets.end(), [tid](const auto& target) { return target.id == tid; })) cancelled = true;
+            }
+            if (!cancelled && cursor < methods.size() && !calls_full()) {
+                auto& item = methods[cursor++];
+                int id = -1;
+                if (calls_hook_method(item.first, item.second, id)) {
+                    calls_target_add(tid, id);
+                    ++hooked;
+                }
+            }
+            const bool done = cancelled || cursor == methods.size() || calls_full();
+            if (done && !hooked) calls_unwatch(tid);
+            std::lock_guard lock(g_call_job.mtx);
+            g_call_job.done = done && !cancelled ? (int)methods.size() : (int)cursor;
             g_call_job.hooked = hooked;
-            g_call_job.failed = failed;
+            g_call_job.failed = g_call_job.done - hooked;
+            g_call_job.running = !done;
+            return done;
+        } catch (...) {
+            calls_unwatch(tid);
+            calls_finish_job("Watch interrupted");
+            return true;
         }
+    }, false);
+    if (!queued) {
+        calls_unwatch(tid);
+        calls_finish_job("Unity queue unavailable");
     }
-    if (hooked > 0) {
-        std::unique_lock<std::shared_mutex> lk(g_call_mtx);
-        target.id = g_call_next_target++;
-        g_call_targets.push_back(std::move(target));
-    }
-    std::lock_guard<std::mutex> lk(g_call_job.mtx);
-    g_call_job.done = (int)methods.size();
-    g_call_job.hooked = hooked;
-    g_call_job.failed = failed;
-    g_call_job.running = false;
 }
-
 
 static void calls_run_watch_job(std::string asm_name, std::string ns, std::string cls_name) noexcept {
     try {
@@ -849,11 +950,11 @@ static bool calls_start_watch(const std::string& asm_name, const std::string& ns
     }
 }
 
-static int calls_unwatch(int target_id);
-static void calls_unwatch_forward(int target_id) { calls_unwatch(target_id); }
+
 
 struct scene_watch_state {
     std::atomic<bool> on{false};
+    std::atomic<int64_t> ignore_until{0};
     std::atomic<bool> auto_new{true};
     std::atomic<int> generation{0};
     std::atomic<int> classes{0}, matched{0}, excluded{0};
@@ -945,6 +1046,8 @@ struct calls_scene_cursor {
     }
 };
 
+static void calls_unhook_entry(call_entry* e);
+
 static void calls_target_add(int target_id, int entry_id) {
     std::unique_lock<std::shared_mutex> lk(g_call_mtx);
     for (auto& t : g_call_targets)
@@ -952,6 +1055,7 @@ static void calls_target_add(int target_id, int entry_id) {
             t.entries.push_back(entry_id);
             return;
         }
+    if (entry_id >= 0 && size_t(entry_id) < g_call_entries.size()) calls_unhook_entry(g_call_entries[entry_id].get());
 }
 
 static bool scene_class_match(const std::string& full, const std::string& filter) {
@@ -975,7 +1079,11 @@ static int scene_method_priority(MethodInfo* method) {
     return !strncmp(name,"get_",4) || !strncmp(name,"set_",4) ? 1 : 0;
 }
 
-static void calls_start_scene_watch(bool auto_new, std::string filter) {
+static void calls_start_scene_watch(bool auto_new, std::string filter, int seconds) {
+    const int64_t ignore_until = seconds ? calls_now_ms() + 1000LL * seconds : 0;
+    __android_log_print(ANDROID_LOG_INFO, "BNMCalls", "watch limit=%zu ignore=%d auto=%d",
+        calls_capacity.load(), seconds, int(auto_new));
+    g_scene_watch.ignore_until.store(ignore_until);
     g_scene_watch.matched.store(0);
     g_scene_watch.excluded.store(0);
     int gen = g_scene_watch.generation.fetch_add(1) + 1;
@@ -985,15 +1093,7 @@ static void calls_start_scene_watch(bool auto_new, std::string filter) {
     g_scene_watch.queued.store(0);
     g_scene_watch.hooked.store(0);
     g_scene_watch.failed.store(0);
-    int tid = 0;
-    {
-        std::unique_lock<std::shared_mutex> lk(g_call_mtx);
-        call_target target;
-        target.id = g_call_next_target++;
-        target.label = filter.empty() ? "scene components" : "scene: " + filter;
-        tid = target.id;
-        g_call_targets.push_back(std::move(target));
-    }
+    const int tid = calls_new_target(filter.empty() ? "scene components" : "scene: " + filter);
     g_scene_watch.target_id.store(tid);
     auto seen = std::make_shared<std::unordered_set<Il2CppClass*>>();
     using candidate = std::pair<MethodInfo*, std::string>;
@@ -1007,97 +1107,119 @@ static void calls_start_scene_watch(bool auto_new, std::string filter) {
     auto work = std::make_shared<scene_work>();
     auto last_scan = std::make_shared<int64_t>(-1);
     bool queued = mt_post([=]() -> bool {
+        std::unique_lock gate(calls_control, std::try_to_lock);
+        if (!gate.owns_lock()) return false;
         if (!g_scene_watch.on.load() || g_scene_watch.generation.load() != gen) return true;
-        int64_t now = calls_now_ms();
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(900);
-        auto& w = *work;
-        if (!w.scan.handle && w.cursor == w.fresh.size() && w.buckets.empty()) {
-            if (*last_scan >= 0 && (!auto_new || now - *last_scan < 1500)) return !auto_new;
-            *last_scan = now;
-            if (calls_full()) return !auto_new;
-            w.fresh.clear();
-            w.cursor = 0;
-        }
-        if (w.scan.handle || (w.fresh.empty() && w.buckets.empty())) {
-            if (!w.scan.advance(*seen, w.fresh, deadline)) return false;
-            g_scene_watch.classes.store((int)seen->size());
-        }
-        while (w.cursor < w.fresh.size()) {
-            if (std::chrono::steady_clock::now() >= deadline) {
-                g_scene_watch.queued.store(w.remaining);
-                return false;
+        if (g_call_paused.load()) return false;
+        try {
+            int64_t now = calls_now_ms();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(900);
+            auto& w = *work;
+            if (!w.scan.handle && w.cursor == w.fresh.size() && w.buckets.empty()) {
+                if (*last_scan >= 0 && (!auto_new || now - *last_scan < 1500)) return !auto_new;
+                *last_scan = now;
+                if (calls_full()) return !auto_new;
+                w.fresh.clear();
+                w.cursor = 0;
             }
-            Class cls(w.fresh[w.cursor++]);
-            std::vector<candidate> found;
-            calls_collect_class(cls, found, &filter);
-            if (found.empty()) continue;
-            ++g_scene_watch.matched;
-            std::deque<candidate> normal, accessors;
-            for (auto& f : found) {
-                int priority = scene_method_priority(f.first);
-                if (priority == 2) { ++g_scene_watch.excluded; continue; }
-                (priority ? accessors : normal).push_back(std::move(f));
+            if (w.scan.handle || (w.fresh.empty() && w.buckets.empty())) {
+                if (!w.scan.advance(*seen, w.fresh, deadline)) return false;
+                g_scene_watch.classes.store((int)seen->size());
             }
-            while (!accessors.empty()) {
-                normal.push_back(std::move(accessors.front()));
-                accessors.pop_front();
+            while (w.cursor < w.fresh.size()) {
+                if (std::chrono::steady_clock::now() >= deadline) {
+                    g_scene_watch.queued.store(w.remaining);
+                    return false;
+                }
+                auto* next_class = w.fresh[w.cursor++];
+                if (!class_metadata_readable(next_class)) continue;
+                Class cls(next_class);
+                std::vector<candidate> found;
+                calls_collect_class(cls, found, &filter);
+                if (found.empty()) continue;
+                ++g_scene_watch.matched;
+                std::deque<candidate> normal, accessors;
+                for (auto& f : found) {
+                    int priority = scene_method_priority(f.first);
+                    if (priority == 2) { ++g_scene_watch.excluded; continue; }
+                    (priority ? accessors : normal).push_back(std::move(f));
+                }
+                while (!accessors.empty()) {
+                    normal.push_back(std::move(accessors.front()));
+                    accessors.pop_front();
+                }
+                w.remaining += (int)normal.size();
+                if (!normal.empty()) w.buckets.push_back(std::move(normal));
             }
-            w.remaining += (int)normal.size();
-            if (!normal.empty()) w.buckets.push_back(std::move(normal));
-        }
-        while (!w.buckets.empty()) {
-            if (std::chrono::steady_clock::now() >= deadline) break;
-            auto& bucket = w.buckets.front();
-            if (calls_full()) {
-                w.remaining -= (int)bucket.size();
-                g_scene_watch.failed.fetch_add((int)bucket.size());
+            unsigned installs = 0;
+            while (!w.buckets.empty()) {
+                if (installs >= 2 || std::chrono::steady_clock::now() >= deadline) break;
+                auto& bucket = w.buckets.front();
+                if (g_scene_watch.generation.load() != gen) return true;
+                if (calls_full()) {
+                    w.remaining -= (int)bucket.size();
+                    g_scene_watch.failed.fetch_add((int)bucket.size());
+                    w.buckets.pop_front();
+                    continue;
+                }
+                auto item = std::move(bucket.front());
+                bucket.pop_front();
+                --w.remaining;
+                if (!bucket.empty()) w.buckets.push_back(std::move(bucket));
                 w.buckets.pop_front();
-                continue;
+                int id = -1;
+                ++installs;
+                bool ok = false;
+                try {
+                    ok = calls_hook_method(item.first, item.second, id, ignore_until);
+                } catch (...) {
+                    ok = false;
+                }
+                if (ok) {
+                    g_scene_watch.hooked.fetch_add(1);
+                    calls_target_add(tid, id);
+                } else {
+                    g_scene_watch.failed.fetch_add(1);
+                }
             }
-            auto item = std::move(bucket.front());
-            bucket.pop_front();
-            --w.remaining;
-            if (!bucket.empty()) w.buckets.push_back(std::move(bucket));
-            w.buckets.pop_front();
-            int id = -1;
-            bool ok = false;
-            try {
-                ok = calls_hook_method(item.first, item.second, "scene components", id);
-            } catch (...) {
-                ok = false;
+            g_scene_watch.queued.store(w.remaining);
+            if (w.buckets.empty()) {
+                *last_scan = calls_now_ms();
+                if (!auto_new) return true;
             }
-            if (ok) {
-                g_scene_watch.hooked.fetch_add(1);
-                calls_target_add(tid, id);
-            } else {
-                g_scene_watch.failed.fetch_add(1);
-            }
+            return false;
+        } catch (...) {
+            g_scene_watch.on.store(false);
+            g_scene_watch.target_id.store(0);
+            g_scene_watch.queued.store(0);
+            ++g_scene_watch.failed;
+            calls_capacity.store(64);
+            calls_unwatch(tid);
+            return true;
         }
-        g_scene_watch.queued.store(w.remaining);
-        if (w.buckets.empty()) {
-            *last_scan = calls_now_ms();
-            if (!auto_new) return true;
-        }
-        return false;
     }, false);
     if (!queued) {
+        calls_capacity.store(64);
         g_scene_watch.on.store(false);
         g_scene_watch.failed.store(1);
-        calls_unwatch_forward(tid);
+        calls_unwatch(tid);
         g_scene_watch.target_id.store(0);
     }
 }
 
 static void calls_stop_scene_watch() {
+    calls_capacity.store(64);
     g_scene_watch.on.store(false);
     g_scene_watch.generation.fetch_add(1);
     int tid = g_scene_watch.target_id.exchange(0);
-    if (tid > 0) calls_unwatch_forward(tid);
+    if (tid > 0) calls_unwatch(tid);
 }
 
 static void calls_unhook_entry(call_entry* e) {
     if (!e || e->dead) return;
+    e->generation.fetch_add(1);
     e->ignored.store(true);
+    --calls_active;
     e->dead = true;
 }
 
@@ -1120,24 +1242,50 @@ static int calls_unwatch(int target_id) {
     return removed;
 }
 
-static std::string calls_entry_name(const call_entry* e) {
-    return e->cls + "::" + e->name;
-}
-
 static void calls_reply(httplib::Response& res, const nlohmann::json& j, int status = 200) {
     res.status = status;
     res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
 }
 
+static nlohmann::json calls_capture_counts() {
+    uint64_t hits = 0, recorded = 0, muted = 0, dropped = 0;
+    size_t live = 0, ignored = 0;
+    for (const auto& entry : g_call_entries) {
+        if (entry->dead.load()) continue;
+        ++live;
+        if (entry->ignored.load()) ++ignored;
+        hits += entry->count.load();
+        recorded += entry->recorded.load();
+        muted += entry->muted.load();
+        dropped += entry->dropped.load();
+    }
+    return {{"hooked",live},{"ignored",ignored},{"hits",hits},{"recorded",recorded},
+        {"muted",muted},{"dropped",dropped},{"occupied",g_call_by_addr.size()}};
+}
+
+struct calls_log_snapshot {
+    uint64_t generation, cleared_through, latest, oldest;
+    size_t retained;
+};
+
+static calls_log_snapshot calls_log_capture() noexcept {
+    return {g_call_clear_generation,g_call_cleared_through,g_call_seq,
+        g_call_log.empty()?0:g_call_log.front().seq,g_call_log.size()};
+}
+
+static nlohmann::json calls_log_metadata(const calls_log_snapshot& snapshot) {
+    return {{"session",calls_session},{"generation",snapshot.generation},
+        {"cleared_through",snapshot.cleared_through},{"latest",snapshot.latest},
+        {"retained",snapshot.retained},{"oldest",snapshot.oldest}};
+}
+
 static void register_calls_routes(httplib::Server& svr) {
     svr.Get("/api/calls/status", [](const httplib::Request&, httplib::Response& res) {
         nlohmann::json j;
-        int live = 0;
         nlohmann::json targets = nlohmann::json::array();
         {
             std::shared_lock<std::shared_mutex> lk(g_call_mtx);
-            for (auto& e : g_call_entries)
-                if (!e->dead) live++;
+            j = calls_capture_counts();
             for (auto& t : g_call_targets) {
                 nlohmann::json item;
                 item["id"] = t.id;
@@ -1150,12 +1298,9 @@ static void register_calls_routes(httplib::Server& svr) {
         j["callback_errors"] = g_call_callback_errors.load();
         j["busy"] = call_busy.load();
         j["reentered"] = call_reentered.load();
-        {
-            std::shared_lock lock(g_call_mtx);
-            j["occupied"] = g_call_by_addr.size();
-        }
-        j["capacity"] = 64;
-        j["hooked"] = live;
+        j["capacity"] = calls_capacity.load();
+        j["unsafe_skipped"] = calls_unsafe.load();
+        j["installed"] = calls_installed.load();
         {
             nlohmann::json sc;
             sc["on"] = g_scene_watch.on.load();
@@ -1164,9 +1309,11 @@ static void register_calls_routes(httplib::Server& svr) {
             sc["matched"] = g_scene_watch.matched.load();
             sc["excluded"] = g_scene_watch.excluded.load();
             sc["queued"] = g_scene_watch.queued.load();
+            sc["ignore_left"] = g_scene_watch.on.load() ? std::max<int64_t>(0, (g_scene_watch.ignore_until.load() - calls_now_ms() + 999) / 1000) : 0;
             sc["hooked"] = g_scene_watch.hooked.load();
             sc["failed"] = g_scene_watch.failed.load();
             sc["main_thread"] = g_mt_ready.load();
+            std::lock_guard status_lock(g_mt_install_mtx);
             sc["main_thread_hook"] = g_mt_hooked_name;
             sc["main_thread_error"] = g_mt_error;
             j["scene"] = sc;
@@ -1176,10 +1323,13 @@ static void register_calls_routes(httplib::Server& svr) {
         j["limit"] = g_call_rate_limit.load();
         j["total_limit"] = calls_total_limit.load();
         j["max_log"] = g_call_max_log.load();
+        calls_log_snapshot snapshot{};
         {
             std::lock_guard<std::mutex> lk(g_call_log_mtx);
-            j["seq"] = g_call_seq;
+            snapshot = calls_log_capture();
         }
+        j.update(calls_log_metadata(snapshot));
+        j["seq"] = snapshot.latest;
         {
             std::lock_guard<std::mutex> lk(g_call_job.mtx);
             nlohmann::json job;
@@ -1201,9 +1351,11 @@ static void register_calls_routes(httplib::Server& svr) {
         uint64_t since = strtoull(req.get_param_value("since").c_str(), nullptr, 10);
         std::vector<call_record> batch;
         uint64_t last = 0;
+        calls_log_snapshot snapshot{};
         {
             std::lock_guard<std::mutex> lk(g_call_log_mtx);
-            last = g_call_seq;
+            snapshot = calls_log_capture();
+            last = snapshot.latest;
             if (last > since) {
                 auto from = std::upper_bound(g_call_log.begin(), g_call_log.end(), since,
                     [](uint64_t seq, const call_record& row){return seq < row.seq;});
@@ -1269,7 +1421,7 @@ static void register_calls_routes(httplib::Server& svr) {
                 items.push_back(std::move(item));
             }
         }
-        nlohmann::json j;
+        auto j = calls_log_metadata(snapshot);
         j["items"] = std::move(items);
         if (compact) j["methods"] = std::move(methods);
         j["seq"] = batch.empty() ? last : batch.back().seq;
@@ -1278,6 +1430,7 @@ static void register_calls_routes(httplib::Server& svr) {
     });
 
     svr.Post("/api/calls/watch_method", [](const httplib::Request& req, httplib::Response& res) {
+        const auto epoch = calls_stop_epoch.load();
         il2cpp_thread_scope thread_scope;
         if (!BNM::CurrentIl2CppThread()) {
             nlohmann::json unavailable;
@@ -1306,39 +1459,41 @@ static void register_calls_routes(httplib::Server& svr) {
             return;
         }
         std::string cls_full = symbol_class_name(cls.GetClass());
-        call_target target;
-        int found = 0;
+        std::vector<MethodInfo*> matches;
         for (auto& m : cls.GetMethods(false)) {
             MethodInfo* mi = m.GetInfo();
             if (!method_metadata_readable(mi) || !mi->methodPointer) continue;
             char method_name[512];
             if (!safe_copy_cstring(mi->name, method_name, sizeof(method_name))) continue;
             if (wanted ? (symbol_strip((uintptr_t)mi->methodPointer) != wanted) : name != method_name) continue;
-            found++;
-            int id = -1;
-            std::string method_label = cls_full + "::" + method_name;
-            if (calls_hook_method(mi, cls_full, method_label, id)) {
-                target.entries.push_back(id);
-                target.label = std::move(method_label);
-            }
+            matches.push_back(mi);
         }
-        if (!found) {
+        if (matches.empty()) {
             j["error"] = "method not found";
             calls_reply(res, j, 404);
             return;
         }
-        if (target.entries.empty()) {
-            j["error"] = "already watched or not hookable";
-            calls_reply(res, j, 409);
+        if (matches.size() != 1) {
+            calls_reply(res, {{"error","Choose an overload"}}, 409);
             return;
         }
-        {
-            std::unique_lock<std::shared_mutex> lk(g_call_mtx);
-            target.id = g_call_next_target++;
-            j["target"] = target.id;
-            j["m"] = target.entries.front();
-            g_call_targets.push_back(std::move(target));
+        const int tid = calls_new_target(cls_full + "::" + reflect_safe_string(matches.front()->name));
+        std::string result;
+        bool ok = mt_call_string([mi=matches.front(),cls_full,epoch,tid]() -> std::string {
+            std::unique_lock gate(calls_control, std::try_to_lock);
+            if (!gate.owns_lock() || epoch != calls_stop_epoch.load()) return {};
+            int id = -1;
+            if (!calls_hook_method(mi, cls_full, id)) return {};
+            calls_target_add(tid, id);
+            return std::to_string(id);
+        }, result, 5000);
+        if (!ok || result.empty()) {
+            calls_unwatch(tid);
+            calls_reply(res, {{"error",ok ? "Already watched or unsafe method" : "Unity queue unavailable"}},409);
+            return;
         }
+        j["target"] = tid;
+        j["m"] = std::stoi(result);
         j["ok"] = true;
         calls_reply(res, j);
     });
@@ -1442,6 +1597,7 @@ static void register_calls_routes(httplib::Server& svr) {
 
     svr.Post("/api/calls/scene", [](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body = nlohmann::json::parse(req.body, nullptr, false);
+        std::lock_guard control(calls_control);
         bool on = true;
         bool auto_new = true;
         if (body.is_object()) {
@@ -1449,11 +1605,22 @@ static void register_calls_routes(httplib::Server& svr) {
             if (body.contains("auto") && body["auto"].is_boolean()) auto_new = body["auto"].get<bool>();
         }
         if (on) {
+            const auto capacity = body.is_object() && body.contains("capacity") ? body["capacity"] : nlohmann::json(64);
+            if (!capacity.is_number_integer() || capacity < 0 || capacity > 9007199254740991ULL) {
+                calls_reply(res, {{"ok",false},{"error","Invalid watch limit"}}, 400);
+                return;
+            }
+            const auto seconds = body.is_object() && body.contains("ignore_seconds") ? body["ignore_seconds"] : nlohmann::json(0);
+            if (!seconds.is_number_integer() || seconds < 0 || seconds > 86400) {
+                calls_reply(res, {{"ok",false},{"error","Invalid ignore duration"}}, 400);
+                return;
+            }
             if (g_scene_watch.on.load()) calls_stop_scene_watch();
+            calls_capacity.store(capacity.get<size_t>());
             std::string filter;
             if (body.is_object() && body.contains("classes") && body["classes"].is_string())
                 filter = body["classes"].get<std::string>().substr(0,512);
-            calls_start_scene_watch(auto_new,filter);
+            calls_start_scene_watch(auto_new,filter,seconds.get<int>());
         } else {
             calls_stop_scene_watch();
         }
@@ -1475,10 +1642,17 @@ static void register_calls_routes(httplib::Server& svr) {
 
     svr.Post("/api/calls/unwatch", [](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body = nlohmann::json::parse(req.body, nullptr, false);
+        std::lock_guard control(calls_control);
         int target = 0;
         if (body.is_object() && body.contains("target") && body["target"].is_number_integer()) target = body["target"].get<int>();
         nlohmann::json j;
+        if (target == 0) {
+            ++calls_stop_epoch;
+            std::lock_guard lock(g_call_job.mtx);
+            g_call_job.cancel = true;
+        }
         if (target == 0 || target == g_scene_watch.target_id.load()) {
+            calls_capacity.store(64);
             g_scene_watch.on.store(false);
             g_scene_watch.generation.fetch_add(1);
             g_scene_watch.target_id.store(0);
@@ -1504,6 +1678,7 @@ static void register_calls_routes(httplib::Server& svr) {
                 if (!v.is_number_integer()) continue;
                 int id = v.get<int>();
                 if (id >= 0 && id < (int)g_call_entries.size() && !g_call_entries[id]->dead) {
+                    g_call_entries[id]->ignore_until.store(0);
                     g_call_entries[id]->ignored.store(ignored);
                     changed++;
                 }
@@ -1516,6 +1691,7 @@ static void register_calls_routes(httplib::Server& svr) {
                 if (e->dead) continue;
                 if (!name.empty() && e->name != name) continue;
                 if (!cls.empty() && e->cls != cls) continue;
+                e->ignore_until.store(0);
                 e->ignored.store(ignored);
                 changed++;
             }
@@ -1523,6 +1699,7 @@ static void register_calls_routes(httplib::Server& svr) {
         if (body.contains("all") && body["all"].is_boolean() && body["all"].get<bool>()) {
             for (auto& e : g_call_entries) {
                 if (e->dead) continue;
+                e->ignore_until.store(0);
                 e->ignored.store(ignored);
                 changed++;
             }
@@ -1549,9 +1726,13 @@ static void register_calls_routes(httplib::Server& svr) {
     });
 
     svr.Post("/api/calls/clear", [](const httplib::Request&, httplib::Response& res) {
+        calls_log_snapshot snapshot{};
         {
             std::lock_guard<std::mutex> lk(g_call_log_mtx);
             g_call_log.clear();
+            ++g_call_clear_generation;
+            g_call_cleared_through = g_call_seq;
+            snapshot = calls_log_capture();
             calls_throttled.store(0);
             call_busy.store(0);
             call_reentered.store(0);
@@ -1565,7 +1746,8 @@ static void register_calls_routes(httplib::Server& svr) {
                 e->muted.store(0);
             }
         }
-        nlohmann::json j;
+        auto j = calls_log_metadata(snapshot);
+        j["seq"] = snapshot.latest;
         j["ok"] = true;
         calls_reply(res, j);
     });

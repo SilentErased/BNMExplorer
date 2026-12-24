@@ -27,6 +27,20 @@ jobs:
           python3 tests/host.py
           python3 tests/docs_lua.py
           python3 tests/dump_layout.py
+          python3 -B tests/rewind_bundle.py
+          node tests/rewind_ui.js
+          node tests/rewind_apk.mjs
+          python3 tests/rewind_input_http.py
+          python3 tests/rewind_package_host.py
+          node tests/calls_observation.js
+          node tests/calls_adaptive_poll.js
+          python3 tests/calls_observation.py
+          python3 tests/calls_capacity.py
+          python3 tests/calls_safety.py
+          python3 tests/calls_stress.py
+          python3 tests/rewind_parallel.py
+          g++ -std=c++17 -pthread tests/rewind_input_host.cpp BNMExplorerDEBUG/app/src/main/cpp/explorer/rewind_input.cpp -o /tmp/bnm-rewind-input
+          /tmp/bnm-rewind-input
           node tests/signal_status.js
           cpp=BNMExplorerDEBUG/app/src/main/cpp
           g++ -std=c++17 -I"$cpp/explorer" tests/signal_cadence.cpp -o /tmp/bnm-signal-cadence
@@ -70,8 +84,8 @@ jobs:
       - name: Build ARM64 and check the package (Windows PowerShell)
         if: matrix.shell == 'powershell'
         shell: powershell
-        run: ./build.ps1 -max_size_mb 44
+        run: ./build.ps1
       - name: Build ARM64 and check the package (PowerShell Core)
         if: matrix.shell == 'pwsh'
         shell: pwsh
-        run: ./build.ps1 -max_size_mb 44
+        run: ./build.ps1

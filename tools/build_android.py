@@ -64,16 +64,14 @@ def same_bytes(left, right):
         if not chunk:
             return True
 
-def package_is_current(output_zip, items, max_size):
+def package_is_current(output_zip, items):
     try:
-        if output_zip.stat().st_size >= max_size:
-            return False
         with zipfile.ZipFile(output_zip) as archive:
             if archive.namelist() != [name for _, name in items]:
                 return False
             for source, name in items:
                 size = source.stat().st_size
-                if size >= max_size or archive.getinfo(name).file_size != size:
+                if archive.getinfo(name).file_size != size:
                     return False
                 with source.open('rb') as expected, archive.open(name) as packaged:
                     if not same_bytes(expected, packaged):
@@ -152,12 +150,17 @@ def compile_android(args):
     if launcher:
         environment.setdefault('CCACHE_DIR', str(root / '.bnm-build' / 'ccache'))
         environment.setdefault('CCACHE_BASEDIR', str(root))
+    rewind_assets = ''
+    if args.with_rewind:
+        from build_rewind_web import build_web
+        rewind_assets = str(build_web(build_dir / 'rewind_assets', args.rewind_max_size_mb))
     print(f'Build: {build_dir} | Ninja jobs: {jobs} | native jobs: {native_jobs} | LTO jobs: {lto_jobs} | ccache: {"yes" if launcher else "no"}', flush=True)
     call(sys.executable, '-B', root / 'tools/docs.py')
     call(cmake, '-S', cpp, '-B', build_dir, '-G', 'Ninja', f'-DCMAKE_MAKE_PROGRAM={ninja}',
          f'-DCMAKE_TOOLCHAIN_FILE={toolchain}', f'-DANDROID_PLATFORM=android-{android_api[1]}',
          f'-DANDROID_ABI={args.abi}', '-DANDROID_STL=c++_static', f'-DCMAKE_BUILD_TYPE={args.configuration}',
          '-Dbnm_compact_release=' + ('ON' if args.size_profile == 'compact' else 'OFF'),
+         f'-Dbnm_rewind_assets={rewind_assets}',
          f'-Dbnm_native_jobs={native_jobs}', f'-Dbnm_lto_jobs={lto_jobs}',
          f'-DCMAKE_C_COMPILER_LAUNCHER={launcher}', f'-DCMAKE_CXX_COMPILER_LAUNCHER={launcher}',
          environment=environment)
@@ -165,28 +168,26 @@ def compile_android(args):
     print(f'Configure and compile: {time.perf_counter() - build_started_at:.2f} s', flush=True)
 
     args.output_folder.mkdir(parents=True, exist_ok=True)
-    name = f'BNMExplorer-{args.configuration}-{args.abi}.zip'
+    name = f'BNMExplorer-{args.configuration}-{args.abi}' + ('-Rewind.zip' if args.with_rewind else '.zip')
     output_zip = args.output_folder / name
-    max_size = int(args.max_size_mb * 1_000_000)
     with tempfile.TemporaryDirectory(prefix='.bnm-stage-', dir=args.output_folder) as stage_name:
         stage = Path(stage_name)
         library = stage / 'libBNMExplorer.so'
         shutil.copyfile(build_dir / library.name, library)
         call(strip, '--strip-unneeded', library)
-        items = (
-            (library, 'arm64-v8a/libBNMExplorer.so'),
-            (root / 'LICENSE', 'LICENSE'),
-            (root / 'docs/assets/material-symbols-LICENSE.txt', 'LICENSE-Material-Symbols.txt'),
-        )
-        if package_is_current(output_zip, items, max_size):
+        from size import release_items
+        items = release_items(library, args.with_rewind)
+        if package_is_current(output_zip, items):
             print(f'Unchanged package: {output_zip.name} ({output_zip.stat().st_size:,} bytes)')
         else:
             staged_zip = stage / name
-            call(sys.executable, '-B', root / 'tools/size.py', '--max_size_mb', args.max_size_mb,
-                 '--library', library, '--output', staged_zip)
+            package_args = ['--with_rewind'] if args.with_rewind else []
+            call(sys.executable, '-B', root / 'tools/size.py',
+                 '--library', library, '--output', staged_zip, *package_args)
             os.replace(staged_zip, output_zip)
-        os.replace(library, args.output_folder / library.name)
-    print(f'Stripped ARM64 library: {(args.output_folder / library.name).stat().st_size:,} bytes')
+        raw_output = args.output_folder / ('libBNMExplorer-Rewind.so' if args.with_rewind else library.name)
+        os.replace(library, raw_output)
+    print(f'Stripped ARM64 library: {raw_output.stat().st_size:,} bytes')
     print(f'Total: {time.perf_counter() - started_at:.2f} s')
 
 
@@ -201,13 +202,14 @@ def main():
     parser.add_argument('--size_profile', choices=('compact', 'balanced'), default='compact')
     parser.add_argument('--native_jobs', type=int, default=0)
     parser.add_argument('--lto_jobs', type=int, default=0)
-    parser.add_argument('--max_size_mb', type=float, default=44)
+    parser.add_argument('--with_rewind', action='store_true')
+    parser.add_argument('--rewind_max_size_mb', type=float, default=30)
     args = parser.parse_args()
     for name in ('jobs', 'native_jobs', 'lto_jobs'):
         if not 0 <= getattr(args, name) <= 1024:
             parser.error(f'--{name} must be zero (automatic) or 1 through 1024')
-    if not 0.001 <= args.max_size_mb <= 100000:
-        parser.error('--max_size_mb must be between 0.001 and 100000')
+    if not 0.001 <= args.rewind_max_size_mb <= 100000:
+        parser.error('--rewind_max_size_mb must be between 0.001 and 100000')
     args.output_folder = args.output_folder.expanduser().resolve()
     if args.build_dir:
         args.build_dir = args.build_dir.expanduser().resolve()

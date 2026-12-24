@@ -250,9 +250,9 @@ async function exercise(){
       form.elements.icons.checked=false;
       form.onchange();
       check(getComputedStyle(form).fontSize==='16px'&&getComputedStyle(form).fontFamily.includes('Consolas'),'font and size');
-      check(!document.querySelector('#inspector_home svg').getBoundingClientRect().width,'icons off');
+      check(!document.querySelector('#inspector_home .dn_icon').getBoundingClientRect().width,'icons off');
       form.querySelector('button').click();
-      check(getComputedStyle(form).fontSize==='13px'&&[...document.querySelectorAll('#inspector_home svg,#inspector_home .bnm-symbol')].some(el=>el.getBoundingClientRect().width>0),'restore preferences');
+      check(getComputedStyle(form).fontSize==='13px'&&[...document.querySelectorAll('#inspector_home .dn_icon')].some(el=>el.getBoundingClientRect().width===16&&getComputedStyle(el).backgroundImage.includes('data:image/png')),'restore preferences');
     }
     if(id==='ctrl'){
       const names=['field','property','method'].map(k=>document.querySelector('#insp-list .k-'+k));
@@ -279,11 +279,18 @@ async function exercise(){
         schema:[{type:'System.Int32',editor:'int',size:4},{type:'System.String',editor:'string'}],
         a:'2, "one,two"',values:['2','"one,two"']};
       calls_items=[{...demo,th:42},{...demo,f:'HideMe',s:2,th:19}];
+      fixture_id('calls-latest').checked=true;
+      check(calls_visible().length===1&&calls_visible()[0].s===2,'last per method');
       fixture_id('calls-filter').value='thread 42';
       check(calls_visible().length===1,'thread filter uses existing metadata');
+      fixture_id('calls-latest').checked=false;
       fixture_id('calls-filter').value='SetLabel';
       calls_render();
       check(calls_visible().length===1,'filtered log view');
+      document.querySelector('#calls-log .cr-f').click();
+      const detail=fixture_id('calls-detail');
+      check(detail.open&&detail.textContent.includes('one,two')&&detail.textContent.includes('Thread 42'),'captured arguments');
+      detail.close();
       calls_time_origin=demo.t-5000;
       calls_render();
       check(document.querySelector('.calls-row .cr-t').textContent==='5.00','filtered call time uses the session origin');
@@ -318,7 +325,7 @@ async function exercise(){
       check(refused,'reject invalid arguments');
       const actions=document.querySelectorAll('#calls-log .call-actions button');
       actions[2].click();await pause();
-      const dlg=document.querySelector('dialog.call-editor');
+      const dlg=document.querySelector('dialog.call-editor[open]');
       check(dlg.open&&dlg.querySelectorAll('input').length===3,'receiver and argument editors');
       dlg.querySelector('button').click();await pause();
       check(!!dlg.querySelector('select'),'live instance picker');

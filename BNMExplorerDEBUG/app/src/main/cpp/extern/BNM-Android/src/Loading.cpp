@@ -93,6 +93,10 @@ static bool CheckHandle(void *handle) {
 #    define CURRENT_ARCH_SPLIT "riscv64"
 #endif
 
+#ifdef __ANDROID__
+extern "C" void bnm_rewind_note_application(JNIEnv*, jobject, jobject, jint) noexcept;
+#endif
+
 bool Loading::TryLoadByJNI(JNIEnv *env, jobject context) {
     bool result = false;
 #ifdef __ANDROID__
@@ -117,6 +121,7 @@ bool Loading::TryLoadByJNI(JNIEnv *env, jobject context) {
     auto applicationInfoClass = env->GetObjectClass(applicationInfo);
 
     auto flags = env->GetIntField(applicationInfo, env->GetFieldID(applicationInfoClass, BNM_OBFUSCATE_TMP("flags"), BNM_OBFUSCATE_TMP("I")));
+    bnm_rewind_note_application(env, context, applicationInfo, flags);
     bool isLibrariesExtracted = (flags & 0x10000000) == 0x10000000; // ApplicationInfo.FLAG_EXTRACT_NATIVE_LIBS
 
     auto jDir = (jstring) env->GetObjectField(applicationInfo, env->GetFieldID(applicationInfoClass, isLibrariesExtracted ? BNM_OBFUSCATE_TMP("nativeLibraryDir") : BNM_OBFUSCATE_TMP("sourceDir"), BNM_OBFUSCATE_TMP("Ljava/lang/String;")));

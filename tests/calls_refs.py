@@ -33,7 +33,10 @@ struct Api {
 } il2cppMethods;
 }}
 void free_handle(unsigned h){if(h)BNM::Internal::il2cppMethods.il2cpp_gchandle_free(h);}
-bool mt_on_main_thread(){return true;}
+static bool (*pump)()=nullptr;
+bool mt_post(bool (*fn)(),bool){assert(!pump);pump=fn;return true;}
+bool main_thread=true;
+bool mt_on_main_thread(){return main_thread;}
 bool unity_object_alive(Il2CppObject*){return alive;}
 bool address_plausible(uintptr_t p){return p!=0;}
 bool class_metadata_readable(Il2CppClass* p){return p!=nullptr;}
@@ -51,6 +54,12 @@ int main(){
  call_entry e{};
  e.expected[3]=&parent;
  auto& r=g_call_log.emplace_back(); r.seq=42;
+ main_thread=false;
+ calls_remember(r,&e,3,(uintptr_t)&instance);
+ assert(r.references.empty());
+ main_thread=true;
+ calls_remember(r,&e,17,(uintptr_t)&instance);
+ assert(r.references.empty());
  calls_remember(r,&e,3,(uintptr_t)&instance);
  auto test=[&](const char* session,int slot,bool ok){
     lua_pushcfunction(L,l_recorded_object);
@@ -66,6 +75,14 @@ int main(){
  instance.klass=&other;test(session,3,false);
  instance.klass=&child;target=nullptr;test(session,3,false);
  g_call_log.clear();assert(releases==1);test(session,3,false);
+ main_thread=false;
+ for(unsigned i=1;i<=257;i++){recorded_ref ref;ref.handle=i;}
+ assert(pump && releases==1);
+ assert(!pump() && releases==1);
+ main_thread=true;
+ assert(!pump() && releases==129);
+ assert(!pump() && releases==257);
+ assert(pump() && releases==258);
  lua_close(L);
 }
 '''

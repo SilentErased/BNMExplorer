@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishTrimmed>false</PublishTrimmed>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <WasmBuildNative>false</WasmBuildNative>
+    <WasmEnableThreads>false</WasmEnableThreads>
+    <WasmEnableWebCil>true</WasmEnableWebCil>
+    <WasmMainJSPath>wwwroot/worker.js</WasmMainJSPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Rewind.Core/Rewind.Core.csproj" />
+    <ProjectReference Include="../Rewind.Analysis/Rewind.Analysis.csproj" />
+    <ProjectReference Include="../Rewind.Output/Rewind.Output.csproj" />
+    <EmbeddedResource Include="../../signatures/*-android-arm64.sig" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

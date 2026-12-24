@@ -56,6 +56,7 @@ BNM Explorer is a browser-based runtime inspector for Unity IL2CPP apps on ARM64
 - **LuaBNM:** Write and run Lua scripts in the workspace.
 - **Signal:** Preview a Unity camera in the browser.
 - **Managed dumps:** Export `dump.cs` with method RVAs and file offsets where available. Field offsets describe the in-memory layout and are specific to the Unity build.
+- **Rewind integration:** Decompile assemblies.
 
 ## Installation
 

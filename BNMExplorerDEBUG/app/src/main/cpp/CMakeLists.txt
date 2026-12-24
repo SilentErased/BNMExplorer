@@ -13,6 +13,7 @@ project("BNMExplorer")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+option(bnm_precompile_headers "Precompile common BNM headers per Unity variant" ON)
 option(bnm_enable_thin_lto "Enable ThinLTO for Android release builds" ON)
 option(bnm_compact_release "Favor smaller Android release machine code" ON)
 option(bnm_enable_hidden_visibility "Hide internal symbols in Android release builds" ON)
@@ -125,6 +126,10 @@ set_source_files_properties(${LUA_SOURCES} PROPERTIES COMPILE_FLAGS "-fexception
 add_library(${CMAKE_PROJECT_NAME} SHARED
         unity_dispatch.cpp
         explorer/explorer_html.cpp
+        explorer/rewind_assets.cpp
+        explorer/rewind_input.cpp
+        explorer/rewind_package.cpp
+        explorer/rewind_android_input.cpp
         explorer/lua_docs.cpp
         explorer/lua_audio.cpp
         explorer/signal_capture.cpp
@@ -134,6 +139,21 @@ add_library(${CMAKE_PROJECT_NAME} SHARED
         ${LUA_SOURCES}
 )
 
+set(bnm_rewind_assets "" CACHE PATH "Embedded Rewind WebAssembly assets or empty to disable")
+if(bnm_rewind_assets)
+    if(NOT EXISTS "${bnm_rewind_assets}/rewind_manifest.hpp" OR NOT EXISTS "${bnm_rewind_assets}/rewind_payload.S")
+        message(FATAL_ERROR "Missing generated Rewind bundle")
+    endif()
+    enable_language(ASM)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE "${bnm_rewind_assets}/rewind_payload.S")
+    set_source_files_properties("${bnm_rewind_assets}/rewind_payload.S" PROPERTIES OBJECT_DEPENDS "${bnm_rewind_assets}/rewind_payload.bin")
+    set_source_files_properties(explorer/rewind_assets.cpp PROPERTIES COMPILE_DEFINITIONS BNM_REWIND_EMBEDDED INCLUDE_DIRECTORIES "${bnm_rewind_assets}")
+endif()
+
+if(ANDROID AND bnm_enable_hidden_visibility)
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
+            "$<$<CONFIG:Release>:LINKER:--exclude-libs,libc++_static.a:libc++abi.a:libunwind.a>")
+endif()
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/BNMExplorer.map")
 if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND bnm_enable_thin_lto)
     target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
@@ -174,6 +194,9 @@ function(add_bnm_variant variant unity_version unity_patch)
             BNM_TAG="BNMExplorer"
     )
     set_target_properties(${bnm_target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    if(bnm_precompile_headers)
+        target_precompile_headers(${bnm_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/extern/BNM-Android/src/private/Internals.hpp")
+    endif()
 
     add_library(${native_target} OBJECT native-lib.cpp)
     if(CMAKE_GENERATOR MATCHES "Ninja")

@@ -58,6 +58,7 @@ body{background:var(--bg);color:var(--fg);display:flex;flex-direction:column;hei
 ::-webkit-scrollbar-corner{background:var(--bg);}
 .tree-node{list-style:none;padding-left:12px;}
 .tree-nc{display:flex;align-items:center;padding:2px 6px;cursor:pointer;white-space:nowrap;user-select:none;border-radius:0;height:20px;}
+.tree-nc{background:transparent;color:inherit;}
 .tree-nc:hover{background:var(--bg3);}
 .tree-nc.active{background:var(--sel);color:#fff;}
 .tree-nc .nm{overflow:hidden;text-overflow:ellipsis;}
@@ -401,7 +402,6 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 .calls-row{font-size:13px;align-items:center;overflow:auto;line-height:1.5}
 .calls-row .cr-a{white-space:nowrap}
 .calls-row .cr-c,.calls-row .cr-f{cursor:pointer}
-.calls-row .cr-f:hover{text-decoration:line-through}
 .ws-stabs{display:flex}
 .ws-side{width:clamp(250px,25vw,390px)}
 .ws-stab{flex:1 0 auto;padding:0 8px}
@@ -693,7 +693,7 @@ body .btn-ic,body .ws-ibtn{width:auto!important}
 #scan-list{overflow:auto;min-height:120px;flex:1}
 .scan_row.btn{display:block;width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:9px;margin-bottom:4px}
 .scan_meta{font:12px var(--mono);color:var(--fg-dim);margin-top:5px}
-.scan_hint,.calls_coverage{color:var(--fg-dim);font-size:12px;line-height:1.45}
+.calls_coverage{color:var(--fg-dim);font-size:12px;line-height:1.45}
 .calls_coverage{padding:5px 12px;border-bottom:1px solid var(--brd)}
 #calls-feed[data-stale]{color:var(--org,#ff9a42)}
 #pnl-scanner input,#pnl-scanner select{background:var(--bg3);color:var(--fg);border:1px solid var(--brd);padding:6px;min-width:0;max-width:100%}
@@ -810,6 +810,23 @@ body{height:100vh!important;height:100dvh!important}
 #class_source,#class_source *{white-space:pre!important;font-family:Consolas,"Liberation Mono",monospace!important;line-height:1.65}
 #class_source{margin:0;flex:none;width:max-content;padding:8px}
 #class_source span{display:inline!important}
+#rewind-class-view{min-width:0;flex:none}
+#rewind-class-view .rewind-source-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+#rewind-class-view .rewind-source-code{font:13px/1.65 Consolas,"Liberation Mono",monospace;font-variant-ligatures:none;white-space:pre;overflow:auto;tab-size:4;padding:0;margin:0;max-height:70vh;background:var(--bg);overflow-anchor:none}
+#rewind-class-view .rewind-source-surface{display:block;position:relative;overflow:hidden}
+#rewind-class-view .rewind-source-row{display:block;position:absolute;white-space:pre;line-height:inherit;width:max-content}
+#rewind-class-view .rewind-source-tools input{flex:1;min-width:120px;max-width:320px}
+#rewind-class-view .rewind-source-code mark{color:inherit;background:#735824}
+#rewind-class-view .rewind-source-code mark.rewind-current-hit{color:#111;background:#f2c65c;outline:1px solid #f2c65c}
+#rewind-class-view .rewind-source-code a{font:inherit;color:var(--type);text-decoration:underline dotted;text-underline-offset:2px;cursor:pointer}
+#rewind-class-view .rewind-source-code a:hover,#rewind-class-view .rewind-source-code a:focus-visible{color:var(--fg);text-decoration-style:solid}
+#rewind-class-view .rewind-source-note{white-space:normal;overflow-wrap:anywhere;min-height:1em}
+#pnl-code .rewind-source-structure{margin:8px 0;padding:4px}
+#pnl-code .rewind-source-structure summary{cursor:pointer;color:var(--fg);padding:4px}
+#pnl-code .rewind-source-structure[open]{overflow:auto}
+#rewind-class-view .rewind-source-choices{display:flex;gap:5px;flex-wrap:wrap}
+#rewind-class-view .rewind-source-choices .btn{max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere}
+
 #pnl-code .mem-bar{flex:none;left:0;z-index:2}
 #inspect_nav{display:none;align-items:center;gap:2px;background:#111;flex:none;height:34px;padding:3px}
 .inspecting #inspect_nav{display:flex}
@@ -824,8 +841,14 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
 #pnl-calls .calls-row{display:grid;grid-template-columns:58px minmax(0,1fr) auto;overflow:hidden;align-items:center}
 .call_content{overflow:auto;white-space:nowrap;scrollbar-width:none}
 .call_content .cr-cb{margin-left:10px}
-#calls-log .cr-f:hover{text-decoration:none}
-#calls-log .cr-f{cursor:text;color:#ff8000}
+#calls-log .cr-f{cursor:pointer;color:#ff9c4a;font:inherit;font-weight:600;background:none;border:0;padding:0}
+#calls-log .cr-f:hover,#calls-log .cr-f:focus-visible{text-decoration:underline}
+#calls-log .cr-t{font-variant-numeric:tabular-nums}
+#calls-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;max-height:54vh;overflow:auto}
+#calls-detail header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+#calls-detail strong{color:var(--mth)}
+#calls-detail small{color:var(--fg-dim)}
+.calls_search label{white-space:nowrap}
 #calls-log .cr-c{color:#2df7b2}
 #calls-log .cr-t{color:#aaa}
 #calls-log .calls-row:nth-child(even){background:#191919}
@@ -838,13 +861,87 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
 .call-editor .btn{margin:4px 6px 4px 0}
 .call-editor label,.call-editor .inp,.call-editor textarea{display:block;width:100%;margin:7px 0}
 .call-editor textarea{font:13px var(--mono);color:var(--fg);background:var(--bg);padding:8px}
-@media(max-width:1050px){.call-actions button span{display:none}}
 @media(max-width:650px){#pnl-calls #calls-log .calls-row{grid-template-columns:44px minmax(0,1fr);grid-template-rows:20px 28px;padding:0 4px;gap:0}.call-actions{grid-column:1/3;justify-content:end}.call-actions .btn{font-size:11px;height:23px;min-height:0}}
 #calls-status{min-width:200px}
 #pnl-calls>div:not(#calls-log){flex-shrink:0}
 .call_heading{display:flex;gap:12px;padding:5px 10px;background:#2b2b2b;color:#ccc}
 #callsMethodsList .calls-m{opacity:1}
 #callsMethodsList .calls-m>span:first-of-type{overflow-wrap:anywhere;white-space:normal;min-width:160px}
+#pnl-calls .calls_toolbar{display:flex;flex-flow:row wrap;align-items:center;gap:6px 10px;padding:8px 12px;border-bottom:1px solid var(--brd);background:var(--bg2);font-variant-numeric:tabular-nums}
+.calls_toolbar label{display:inline-flex;align-items:center;gap:5px;color:var(--fg-dim)}
+.calls_toolbar input[type=number]{width:75px}
+.calls_options{flex:none;max-height:34vh;overflow:auto;background:var(--bg);border-bottom:1px solid var(--brd)}
+.calls_options summary,#rewind-sources summary{padding:7px 12px;cursor:pointer;color:var(--fg-dim)}
+.calls_options summary:hover,#rewind-sources summary:hover{color:var(--fg);background:var(--bg3)}
+.calls_toolbar .inp,.calls_toolbar .btn,#pnl-scanner .scan_controls>*{min-height:32px}
+#calls-filter{flex:1;min-width:130px;max-width:420px}
+#calls-status{flex:1;overflow:auto;font-size:12px;white-space:nowrap;min-width:120px;color:var(--fg-dim)}
+.calls_options:not([open])~.calls_search .calls_detail{display:none}
+#pnl-calls .call_heading{align-items:center;background:var(--bg3);padding:4px 12px}
+#calls-log .calls-row:nth-child(even){background:rgba(255,255,255,.025)}
+#calls-log .calls-row:hover{background:var(--bg3)}
+#pnl-scanner .scan_controls{gap:6px;padding:0 0 10px}
+#pnl-scanner #scan-value{flex:1;min-width:120px}
+#scan-list .scan_row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 14px;align-items:center;margin:0;padding:8px 12px;border:0;border-bottom:1px solid var(--brd);background:var(--bg);border-radius:0}
+#scan-list .scan_row:hover,#scan-list .scan_row:focus-visible{background:var(--bg3)}
+.scan_row strong{grid-row:1/3;grid-column:2;font-variant-numeric:tabular-nums;color:#89dbb6;max-width:32vw}
+.scan_row .scan_meta{margin:0;grid-column:1;font-size:11px}
+#scan-status,#scan-count{color:var(--fg-dim);font-size:12px;font-variant-numeric:tabular-nums}
+#rewind-panel{padding:14px;background:var(--bg2)}
+#rewind-panel p,#rewind-panel label,#rewind-panel .inp{margin:4px 0}
+#rewind-panel label,#rewind-panel p{font-size:12px;color:var(--fg-dim)}
+#rewind-panel #rewind-recovery-status{color:var(--fg);overflow-wrap:anywhere}
+#rewind-panel #rewind-auto-description{display:flex;align-items:center;gap:4px;font-size:12px}
+#rewind-panel [hidden]{display:none!important}
+#rewind-panel #rewind-sources{margin-top:10px;border-top:1px solid var(--brd)}
+#rewind-panel summary{padding-left:0}
+#rewind-panel #rewind-progress{accent-color:#77cc9c;margin-top:8px}
+#rewind-panel #rewind-pair-result{user-select:text}
+#rewind-panel #rewind-start,#rewind-panel #rewind-cancel{min-height:30px}
+#rewind-panel label:has(#rewind-reuse){display:inline-flex;width:auto;gap:4px}
+#ue_scope label,.ue_member>span{display:flex;align-items:center}
+#ue_scope label{gap:4px}
+#ue_scope label .bnm-symbol{margin-right:0}
+.ue_member>span .bnm-symbol,.mrow .bnm-symbol{flex:none}
+.ue_member>span .member_name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ue_info .ue_line:has([data-icon]){flex-wrap:wrap;height:auto;min-height:32px}
+#ue_info .ue_line:has([data-icon]) button{display:inline-flex;align-items:center}
+#ue_info #ue_scope{height:auto;min-height:32px;gap:5px;flex-wrap:wrap}
+#ue_info #ue_scope label:first-of-type{margin-left:4px}
+#pnl-calls :focus-visible,#pnl-scanner :focus-visible,#rewind-panel :focus-visible{outline:2px solid #eea64f;outline-offset:-2px}
+@media(max-width:740px){
+ #pnl-calls>.calls_toolbar:first-child{flex-wrap:wrap!important;gap:5px;padding:6px;max-height:24vh;overflow:auto}
+ #pnl-calls .calls_toolbar>*{margin:0;font-size:12px}
+ .calls_toolbar input[type=number]{width:58px}
+ #pnl-calls .calls_search{padding:6px;gap:4px}
+ #pnl-calls #calls-status{flex-basis:100%}
+ #pnl-scanner .scan_controls label,#pnl-scanner .scan_controls button{flex:1}
+ #pnl-scanner .scan_controls select{width:100%}
+ #rewind-panel{padding:10px}
+}
+.dn_namespace{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAArElEQVR4Xq2TsQ3DIBREM0JGyCgRW9DTMwtTUKZggCxB7xEoEFCSXAEyRxQS2ZZ+c/f0EPr4ctoXQrjmnB/vqW1at8/AgJ0EKaWnMaYKITAs6DkYsIOAIaUUC5CR/IvAez8ByFjA9x+AVY9sON1a+6sA7MjsS611jTFufAVk6Bp3vsA597mcDwFLDAELwXILWGOHSil3dH+tUUrJAmQkWD7lLrgtnvKhn+n4vABvBp7lZjvuiQAAAABJRU5ErkJggg==)!important}
+.dn_struct{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAOklEQVR4Xt2QMQoAMAgD/aPf851ZWzp2UdRBSSBLlBtO5gPgVPoBRC3TZYC+g+ihJPFtzp0F0JfIkwuvxKJS+ciC7wAAAABJRU5ErkJggg==)!important}
+.dn_enum{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAcElEQVR4Xt2SsQ2FMAxEmYMpWIwR2IaKMehYgAUYwP+Lk9vA0QUhnSU3iEiv8SUnn53mfQdA5+52Um4YNWnAi+vUl3loK1ijFjG4HvzsX8EatajBI9TCmbFDdaAzb8soZiAz6y3ozPmp5/ee/3kf5wAMkEMzv2Vm2AAAAABJRU5ErkJggg==)!important}
+.dn_interface{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAkElEQVR4Xu1SIQ6EMBDsT+6ewh/4wLkz/ADDOwiWIPsIFBaD5uyJgmgrC9OEzQICsRI2mXQ7O7PdtFU3CO/92zmnVwQGDZ6LEmttASA/mE1WtkGlFQF78KhD9Bl+/5DXXQRycGiAk3bmcxMNkXl9GyogZ6MS3/ZjmMyMlbhY30QXgJnAG4gnEN+B/BXk/+CJBc8mVhfGFRsSAAAAAElFTkSuQmCC)!important}
+.dn_event{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAhElEQVR4XtWRsQmAMBREM4K1U1i5leACggO4g42VY9hlARdwgN8kaWM+iFE/hkunB1eFdy/w1XdCRIVzjkL9s5DAWttvevJLV55d54YHCLbroRawMabKtEsYt0f4VhaAdtnwxgPt68BhT8GjSuXyVQYAGLiCgMErCDjXLmDYHs/F8N+yA5fjDEynEM+tAAAAAElFTkSuQmCC)!important}
+.dn_icon{display:none}.show_icons .dn_icon{display:inline-block;width:16px;height:16px;flex:none;vertical-align:-3px;margin-right:5px;background-position:center;background-size:16px 16px;background-repeat:no-repeat;pointer-events:none}
+.dn_assembly{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAS0lEQVR4Xs2SsQ0AIAgEmY39d1EbWu2+MBrhJcZPLnR3DbKamXUvW4GqnoCAKUPAlnHZMm6k/EhQS5v5UwBogWAxAbh+3XyBF8neAJVVQOLD61qtAAAAAElFTkSuQmCC)!important}
+.dn_component{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAhklEQVR4XrWTwQ2AIBAEqcMqLMkGLMGGLMMibMMPgadmH5coOeZMjJdsgMcOYY9LbeWcx1LKIWmfuHzzvs6nBBA2b8sgASQ2dyFapZ4ZAW4+L8wPtfkAgGUQCk/S2W52Adi+BsDd8QIygPP+s9Y6ue008w3AIUIZAEMMARKF+PmL/z1k8ZhfVF3/7pBb/jcAAAAASUVORK5CYII=)!important}
+.dn_clear{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAA8klEQVR4XtWSPQrCQBSEvYA3sLawEqzsQhorDxAri72BHkA9gI21iI1YaCGooASCEixU0EqQBMFCRSxEyE/5ZBa2CJqFmMrAsOyDGb6dlwQ+3/eV1/1G56VOnudFEg9wXbe2bTaom07SosoCBlOf89nlZJOmaaSqqhAPEATl625NvVyKh6zqFW7ez8Y0UDK0abeIMQbT9wAIl4d9pFExL0J44KHfCcP/DIDQhSCZlgoys5QA6DjD8KFAiYY1GQI5UCTwMbNMQ94BsGH8tgWUCyqcYR0A/wkjVvnTf+A4ThYXgSmRdI0YxguIqNgBkif8VQdvDTK14btKFbwAAAAASUVORK5CYII=)!important}
+.dn_copy{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAdElEQVR4XsXQsQqAMAwE0Itkab+ti/qd6pJvK6hDBAcVo8WSwbe005E7UlUQEa5yzooPQgjEeJFSQomI7C+jYBwmPOn69vg3cOKzsz3xbplXG1DX2eKqzpZ/g/8DGCV2C1+AiPgCYoyEC1WFfwPTsRKbfpU2HT8lXBi8cSwAAAAASUVORK5CYII=)!important}
+.dn_hidden{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABqklEQVR4Xo1TP0gCYRR/OhqBSwoVoUO1NER/hmhJlwi8SBuCa2nQxnBoNKkGlzDvmtqkJWqwKK0p1FobdKhACruW6ojwJHBx+Lr38PTozqMPHr/3/X7v/e7jfd8BrkajkVKDtWKtxS2pUdPx29BtYcHx5CC74GaY8vmOTam6/EH756sMNqexzsrg9XYzzI5Gehni290NGT6dpLG5YNVraxmMq1C4j284pctTEjyLKzC9e4CpoobP4XCUzQzsulzp6R9qC31Ts1rqRHP8iKmB7uuex8M9GPAtwPDqOqh7UCoPVCQIQlcTOwrFcJCO7hwdU48twvfEHB2/GA5B86cO1Wq1u4lK4PBo4jj5RCLBOI5jkiTRDVzz85gjRxpdrd4Er+jrpYICFfj9fpbNZhnyei2fz6NmNEFR10yocX8eEhNF0VBjwyQQCIDZcrvdhLIsm+q5XI6GqGiFyeQ+nGXOEbVGDIOmM1fQYCcajRLp9Xjb6HK5gOd5iEQimOs0QuKxV5sDTblUKjOlVkekPfJWmv4lCrFYDOLxLQgtBwlxj7ylpi3jL02R+o/2C+6+n1G51GsnAAAAAElFTkSuQmCC)!important}
+.dn_field{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAiklEQVR4Xt2QvQmFMBRGHcENfDvZuYBrvAkcQARLZxCcQiytba8WNynz+Io88meIXTBw4HKTc4oU+R0p5YeZRyGEApixeyT286aqdgKYrVCS2HSLWvcDYLZCXiAknnSBf6CoB3Ab0A90wBUTAz75BMxPpFCA9CfGRGb+ElHpBbDEpRFKEqMhV3w5PwVEQ/fo0vvtAAAAAElFTkSuQmCC)!important}
+.dn_external{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAsUlEQVR4Xt1TQQoDIQyMxZPPEo8+ovsDX+HZH3Qf4dF3eU0dyaGyhh5aKHRgYIi7k5hEw8z0CW6DvzWwEMYYAnrvjyHuisHpnDteA8y8ViAfnNClFIoxglPDGAmUK1xNUkoUQiCgtaaaWCl9OwqYiMGkxGAiiWAgQKlvcDEZOL43xlrrluiDABrZ14nsNhGNGuScM3vvwakRw5k2xmUX0HXcWc0ssLufpVGgvkiCP3hMT/2+erVJMsnOAAAAAElFTkSuQmCC)!important}
+.dn_code{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAbElEQVR4XrXRwQmAQAwEwNS2Lfi1nny1AMFO7OruG2PAPJQgJrqw3CsDy1Frbe29S7akcWScN6FhOV4DmFkAhDXgKsZIDNjBvY5ErQOkyU5w4ESm1H5N6RspSgVxAMBTvwfqE94cZLb/A5Qn7D20Z1DAjlimAAAAAElFTkSuQmCC)!important}
+.dn_scene{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7EAAAOxAGVKw4bAAABJElEQVR4XqWTvYqFMBCFJ3JR4itsu/gC1jbWFnLfYm0tbHwB0VZ3C4vb2gsi+Ci73YKFnaCWWSfIkA3p/ODAMZz8TUYmhIA7PI7jMK3AOOfAGKMgbmTKWmiiKCJdCAzv+w46etaCi77vpZC6ruH1eqGlRfQccQZEGIYYFNu2/ZZlid9SbdviuCo4s//mWKDQNM3bMAzSu64Lvu9LP88zTNOEVuDuKg8wYNs27gJpmoKK4zgQBIHQi0gkSfLzfD4hz3NAuq6TR0Y8z8PJaNkpYw1Q+P2tjq3rKsZxlP66v7EGBOf8XX2yOI6hKAr0WH1THxDG55LH1jEXkRpIvedHlmXNsixQVRVlTCeg7tL4PJVck7/0HBXRIOp/9CRD9vbfaMFN/gD5i/6KJpIaZQAAAABJRU5ErkJggg==)!important}
+.dn_database{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAATUlEQVR4XsWTQQoAIAgEe5v//0t12WtRUJcisxUS5uBlFlGDWwEoFrYCEWl0gdYvyUbBZCQ/4S9IMd9wFGip7gJ+hP9boA+JPGX+mXgqTLU4/zkl7TYAAAAASUVORK5CYII=)!important}
+.dn_method{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAxklEQVR4Xs2SrcoCQRiFvRRvwHuw6GXYbOa1WgSTiE3QZhAsBsEki1FEbCumDSIi8vGtYWbjkScMGFZmwLIDL4dz3uGZ30q5Rp7nVWNMbK0Vig8GGGN6f49M8/5W7doIFZ7ct2rdWnvabxJ1mzNNorXS8w3Fi5w+8woBbHfcWSlqTHWML8r+X67w5PSB6CuALQ9aiyIAOX0/4H59ajncfR4BTx4GcKsmhxSPuiwY4KrQAwi9RACeS/Q8IwD/M/7+kcK/crnrDc/jZxA4IG5tAAAAAElFTkSuQmCC)!important}
+.dn_prop{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAYdEVYdFNvZnR3YXJlAHBhaW50Lm5ldCA0LjAuMvvhp8YAAACtSURBVDhPpZDBDcQgDARTG38K4E8tVEGdfH23ltbZEBA6HdJExHjWJJeZ/cW9WSzUxxg2Ef3bANYglFIspeS01h4h7sVGRIBGiqDWGrKGhKABaNDJs9x793f3KM0BOl2u7nvUfgpgCGVwDMg5PwIUfN4rgOBAJ61AzxfvP8p6E538CljJeEd9gv13AA52Ms4JJMJ/dpRVIlwRsJMZsFsRwBusrn3CH5CIHp6x6wMQ8ZH6L0gAuQAAAABJRU5ErkJggg==)!important}
+.dn_refresh{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAABs0lEQVR4Xo1SPUhCURS+NDS8xTfVUiBtDoLg4mIoBNHgUA0tCro36NDSC3TIhpZslcAMCVp6RIM4VJKLiwkZCA2ZUpPBM8g3tLzOd3lHVLI88Hnv+Xmf3zn3CMuyxCQzTdOyEZ9UMyP+MVfiSjy2jSMiyU1FQIVOAj6ow29/9MXqwY24rr1FESOoEwkoGf00v1tpvRH37RU9SuRcxikmtjL3guIeckHiGSHgj0lqzqcVRfqyAdnj4qACh5MwSgBG+pccpEIyLOxfEtqGW97Zr+6v9egaVBTllOPyFTCgcObWEpsnEheVZ0z+jiD9Q70OX0pntYTUMIHhiJzJ4u1sBcU6P2Op9spkPFyj2ny3cHILGJJKELCQdxHHMSv0u+YyJDmI3qm9OD2rSgNGSp1mD2KEBDudbp9nxINXJYFDmeUYFXzhCOAHwyJwKoAcm53vsYJyyLsgLzuFB7SUxJAIqo0UYsjB7NrycAt5bd09WBrsQqHykiTXAHBHjOdk1+b5FbgfPVt6wkv8CdSg9rdVjtGylEu7K2LZNS/GDTHkUIPakUViG1qSVrPTxQ5I4I4YcuPEP2RdUETvmgYdAAAAAElFTkSuQmCC)!important}
+.dn_gamepad{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAm0lEQVR4XrWTPQqDYBBEPUKOYpHCMoWHsEiRiwRrtcoFzAlCilTiHRIQa4s0Eghs8/2Um1SL3TCCC9M+5u2yyXJCCC/nXJrwYwD9R2KMp9WAY1vo9JnUe38VkR0NyOq95peD9mOnpkQCLE1XmRIJsAAlDABKGACUSED5OBuAVrg/b6ZAL3F4D/QSrfL8nakzgsoYACpv/0z8O/8Au3wolvjnFWsAAAAASUVORK5CYII=)!important}
+.dn_ctrl{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7EAAAOxAGVKw4bAAABvElEQVR4Xn2SUWRbURzGv3PXhzUpeUj61o5NiFIdYda+RUQfkoxtfboaYdYR8pgoeR43QrLXMbaQsFn7Fpqnuglh9M6ElslleQl9q9tmLJox2beySG/P6Y+fv3v4/v9zzzkCCkajkZdll76gy5TAofv0tcfjOQURivASy2Gv1wvl83nMkslkEI/HHU3T4mxyJCThOZYvnU7nUalUQtEoIhgMggGcn19g59VLEDQajTOurcoa6I7jfEyn06jX6vB6F+Dm+dazq50kk8k3Gm6y1Wq1oOu6NEzw4X0VzWYT5Kmswf1qtYq1tYdQ4fP5MBgMMJlMHsga/KYYj8dQwSAIhBCXsgb9QqHALR5ARb//A+FwGOSb5jrAbRbd7/fDsixYXy3JFf+CUTSuzoi8E65wzbZtLZfLTQPr6xtIJhK4Oz+Pk+Nj7O3vIZvNIhKJNAE8EbeFy+UyeKUwDAMEqVQKsVgMgUDgE4AdPqSRUIUrlQpCodBPAG/pCr1DbfqZQWv2v/90u91JNBqd+u+b60P6GIRrU93M0e/D4XBVMnmTL+0IxDRNKOGURXrSbrevTXZNUyL+N2Ex6T35ZDV/Ad740yicKKkNAAAAAElFTkSuQmCC)!important}
+.dn_highlight,.dn_mouse{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAA4klEQVR4Xq2Ruw2DQBBEKcGluASLnALIHJDTgiNSN4DkIsjJiZyQuwCCC45PeOYFgzCytSD5pNFq4eYxu0TrMwzDA43jGCQ9i6wjY9M0gRrHcVAvkAnAjLGu65DnOZUeiA1QZExd1wV6Kr3emQBi82UMWZYBoF/GOZQAE5C2bZcEh3ZARUmSCHJ3zp0O/YW1qqoC8jQhSICtyrIM3vtX3/fnPQv9qqIoSOKmabqYAC6naaq9YPzQDLn+BGCmMjsAQPTagTmCYlKVAti8o9segNOiMGxSODOFzIjLmNazK8Vf9AaVl568s+QD7wAAAABJRU5ErkJggg==)!important}
+.dn_preview{background-image:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAACXBIWXMAAA7DAAAOwwHHb6hkAAAAyElEQVR4Xs2ROw7DIBBEOULO5N693XMWt4geKaVv4Z7KOQI3ICmgJXrNaqPYzkeKFKQRuzuehwXmZ6uUcq61NkT9dfhTiISnaZIwtUDeDVtrBUCtIS/Dfd+3lJIAqJlpyG6467q2LAtBLWZ4zxAaHfbe028KT0MQAIabGscR7fkCkI/W9dKu+cauA1seGQG4GCNDwqJhGFoIoc3zTK09fU/O5JxPkLhlfQo98yOPrLwCf4EBnZ2eE3a8x6eExMdQlRzzI8/8xboD/e3xb/xjZ3YAAAAASUVORK5CYII=)!important}
 </style>
 <style>@font-face{font-family:"Material Symbols Outlined";font-style:normal;font-weight:500;font-display:block;src:url(data:font/woff2;base64,d09GMgABAAAAABBUAA4AAAAAHrQAAA/6AAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHIg0BmA/U1RBVGwAgxgRCAqmSKADC24AATYCJANuBCAFhFoHIAwHGwsaRaQm9UCmapGQecHqj19//vnvBw/fnPgvl6QAnEsxWMiAUTEpQKX2JvTedI2cnpAsd6gz7yyZJFPQAZr+CwQ4EU3tsBCwk5JTJh/hZs1systuUs6VMzFkpeKB0lNOhfw7/fcqp2IhvIlc0KZtjM7EpCoxIX4kQBSL6R0NRB3oxYyIy9XUoeZUSV7hgfS+3iTZPUCzFr9UHcBeQA/V51L4vzXTZu6K6A/YRcii1Mnfyebt/k6I5ojneI+xyBJlhDwAti3rCk0oHBtXYXyFVD3GZp4BiyimPJ7A8OazqrUggCQ2C7R9B46dI/vw2svHZNGpyVeFMs8f3rtDfC51B9aJAVI+1raQXn84EEdoJlnxTbwSD8UlcURsEnF+8p2vXOcYG7CkJpLEcHCYEjFmtm2rAgOPsVA4DOgxDeKniKPwgM2lxwSDXfj0qZImiQ55cxRN3leAg4uGiYKGHgNG5IinYqTIA1po+wOCgYb4aJQxqaugq9ZXQIwYChuPcZ+RHXUbJJnQY4mj9fBwWAgrxonjEGgY28JC0qZInDw6imtDyug4riWVScz9EYrxMQECr2Aig6vob9U10Zlh46xhzh4M8LmLC4BIlblkQh8KF3Aihcp1sFDMmODYJQwS9NzB/hZ6XNkGaNFpzdjIixgYkE6X3MG3HU1KsIeeUiAhQenVThBkGajvHTIWU2a4Dj0QMGflKfMRbUx+8IVPXOcARTS2BuqQZIzPmL4quIZLTyDj0gsiBjgMQ1RAKk6QwnWPR9gqqMTaEhkcZgjoWMhGtlLKk3JkJG8WYRFVV8PCpE3GL0AAVcMs7eAcuNmMaiWKeEhgb98zFBp9TGqkGYABcFZ5GJBXrMiS9qKKESEui+qAKgTtwWymhMzpasA7JBfwzzjs6E6a4ng482xDZSX1j5MXfK1VG0GGpJtVKUYisAh8Dyeqihd+MJIBUzx0uRa/MeglMJJCCg2uFN3zGZZ08OTJg6zp/+vr/f+fQR9x9YoSjlzLNXilEAjigOVx2RXaAQ9NW7TIMsfG7eo2QAQcPWb8NBRAmDx4yAQkoSgBGQjSoyUAKONXTK0AAnKILI3cicwEyEWOjMzIkOhBIgwPAsUFf+96QB0QIQEZ6A1DYQxMhmlOZaeO09hp7uzLtsi2yfbNjs11yJ3KXXp2/rn9ovqLyy9uvLj94p472h3nLnBXuZvdPe4+96371fXypfLT8n9f73yz6sO0jxU/rvm47kfG8wAgA72hL4yAcTDVqezUcRo7zZGPw9iX2Pvv3fGOeIe8g96BdC59L30zfTHdNXUmdSq1O7U1eSzZPFkn0TwhxR7EGsZqxcrFKtlbAezl9hR7hN3C7m9H7KI2Dd8MbwnrobHBmdYS86k525yp/K2szu2djSKZUawogZ4HJoRWIiN0a7dI03cqvZkSCxEEID4MaoICBXGMQvWDb1ABvffQLUgH/4U1kDgZ9pkgbAl2SuJSfkYp84Fds+AQ2gcPalpKM0y/Wu/NMBRqWEyimh8KJElVg1K9acFgMiL6qChRyAxaVniXj3MCOhpWrBgrJodFIorCxpSppapFGNNYgaZJYSN4PgpXaBklxMIao1w2pX7duw0Vu3TRu2F3rf+yGygy5MiBA6NzrjFRo3Pnol4P78cJ6+rohFsEZzm9065bbNmduXf58tsw51aRjv2W3517J7jdW3Nu7/bWx9znCt3J3JvcXH4dhDnXmLHsRmc+dy6SiDCdcCZ8veZk1GEE0YWuoG+gDt04sqGEkCHh3RE/RJMQkjfvMEOa3InWDhrbBtHt2THHcdBKJk1UE3yPbUvEpDJEE5mWhYN0M+Y8maXBEGRER3Zg/7xYcVIx2zYZMqRIgQJLK8F86yEzhEP+HNSZHKZrBQhXH0Zar0yXZZkMfQHJfQEVtoQuk7xFZiXudCdpOTQ/mGGgzkM/oqq1KHF1RuuNtVRiWcqvZEAIZDDnQFhe80YmDG6AJNRlBTDcOIiAtUypBBf5Em0upsZlOMQlCUslNEaUCPIkZHBYQyGD6D2q0A0zhiRzYwG1qIHyceGVuWi0A2ghJNULBGezez4fba2tROlmxpDKsi00tqkGn2opMFG6WdEgDYGZl09esbA/yHFB+VZWvLmmKK2EaEWNuVPRj7wt+tAsVPmmyCsMh3REBCU5iUBJOigitXoKDFpaYyY2jwhSjYKuGcDQIDpSMtWfj4CzENAFpOelMKSzYd6mVD6vgQx0XwYa/oDg/oAOpqt4Y7yoqUiQawYpMDTdlGVbanGpiisrlSjfWlsd6jg1leClUYhGawguS0h4ikxtvdlODJPlK9GK11JD+Y4bHkn5pmut5WBRUgHRypp8iNp+vaU6XZkqK4pMZy1qzVYDpiZdVPONeAIal0paFvK0LXtQs/a2MrcWt8zfvBtIdFeLvE0xT2bJtzZkP3vufJIPrIfF96P3bEcmky8mhG2/pUcqbMGJpHKcmM0TCZzKJtMpRUq5BXMZl5pAd7g8SaQFxons0bF9kvyzPV/QNY7jHrPPY38y2Zi7bBvFrC4lWuaqCqngHpqXFyHT0TY1pSzBONTRILUZcWsshWqpx7t/l45VQU8xgLlYSqsMy+7CuuWmjdmcdk6jGV1pU8JcbB5rlgxC59OmJD/mIF5LjQmTBhlAhUIcLrdeuHQJqhPNOGqoC8D8Zp2MeRkqPZcTzLTyaDmO4zlivZSvlV74eCLR43IoG6p+KJGoMfInmC3Ntu38KSwkmAqzIpHDspuy5rm1NWbRnGa0SZahFbKQjwXCLEgYLkjFqjDXDSLp/dq5zufeX7Lf3B96+fqNYL1XXw3uNzP25udBjUhL7iEdMhMd/+7oZHYgHt4yu+wRi5QNOHK8KBIbwqJI/Dj+uUvq/TnqApF//3Um1G8fqYy/VxmPROLxSPt6E6b986/92ZhQ8LVQcMyYYPC1YFCq1iOTJnonTvJOateA6fVinuGeTolpWjq95XIAiIEJdry5bCOc7I209YMr42/v319v2+TdNG7UZu/mb/72/v3Lhvh38ZU94t/HSXxEk4+IVz7wsm3PlHbcHg4FB6un/ZI2cGxl9eqDb6gaFSWDpk8fVCLEoJLp00sGifWgPOPpo0efbl7wVP+Ho/W8V/78mTPVzpx5flS0jzOLt2jBt/42bcBg8/nnTZh2/CJRZ2Ru/Wn7YnD0G+/ChXGpSw08wz2LIW3wL798UK9xVb9WDQAWA3lriANvXoVrcO0aHCgCdn6Cj173bvt/wdp1a9c9892lNqqBHmRnNtZ2OMQHY25EIicAoG1Q9FGrESOCcYMTfYrWFbUadSLCtl37hnJgb2mFqWNRRq6PJbY4BvBciwWF4XD42bVrq6/1/uCFjr15gHMe4IEA/zC4/mfmJh+Cg1wNvTZVqynVYVZsUNBZo+WJOxjEkwHl3R/5HzmdfuDA/v2LaM3H+v8fOezqfvnoMY3OYDAYNPqjxy9B4n77NtUtPsGR6xifQHU7UWToaYhjONp3jmO4oachZL7CpJjkGlfKlVzHpBhkLkKd0TezGIK9mcOcMfj/xP8SiUTSyQJGuNDdJCEmLMmLCE+uqtj+b6OsBGEXyM3C2YjafIDEs5btpKbm1L0TBL0AvRd7+bKzSFQj2oK2HdLUvPJER/vvo3T6lR3a2tuvamhcZEENYB1HoQZAwhOsZzmZvjN9x3ISsAXrBesE64wItkO6XbpNuu0YwXDoXcPDB4eHdxl6Gj5CH5fEyR4TLU8HDM3AJ7qZuBHHCP/MHEyXtSf+XAydoKsAnWAOnQDZndnm2Z3ZugrZndlgwJicnJyU9DaNRCy87WkvmH/bK9n6Hwo4HvS7bigAKL1YcrEE3AsBARSVyWQdKIIgkMLQKttr1oXbCi8n+ZPUSCQ1UpK/8FIeWUwZ1yr/qFW+x6wLJwsvJfurqJFIagbJ/sLLuK2YMqFV1ouyNJLkvLAYY2oo3ddfW9vfN5ROjTEJ58nVk9jqSXJeQrQxNYTm56ej7ecfQqNGGyfw5GQGEhgoCAxEkMBAQWCgUz1AL3/PUdX34lfUNLr4vTispfpebMZ5U/nmzfQrvKnkjvvgy5BluI/+ENeaqz+0dlkWdfkXmdKSkroGGWt8joTFcU5c+THlUJ/8Y8p05u0gyw+X9eSIyCbOJu6I6CX8YwGwdXv83PYUUcaWDMedZhxTcw6kE7+xYWaaM83zhkKxt79H2nBEFMHcGhjs4eQcTAvcyh4M9ENsHfzsAgdBrhkyZJofwapCMVZlfviQaQilTC+HHBKu4YleZThj6/nqRvTCDTFeLomezffF4vUJ6tFrWRRXVMUzNBInV+tBOlHRK5uZVp+WTfcaM02KdhXVqNfuKigygXRiBefUkzR22o9LLEgnLDl3PxSwCixBQTNs1KgolCPmRXpVCiJ6zILty3SEVpFBJ3izTDvuKp7q+opz9XU9j4pq0Wrt/mETdpWaL/n6JkgnUENrQy7BpVhTgMLGl+BsNhtfgrMh8xA/4yIHYgmhTBtVZsu0hUT4Ak058+180Lt5nrLVAqQTUTZuylSlMIJnSVVe8z9INWd+TuzX2f9zYmb659Renb0/p6Z8K48UNes0HymuFB8uatFpOVII6YQKOV4/0MrOX2TrH2QVr08m1EIJz1LyVLmNOwHphM7mlujElEY+/8AS/gFqCK0y1MX1AI//YgNP+7MdvNbcOx+aS0JJtBnK3MRWe9tNiWTx2iLd2Ad5emkmHA4tYHfUox/TGWEkjOTW4TA33mzhtNzXOHV1jr7XxTXnIxK5z1DYy6/ixHA8LG9nz+S1vkOlGbYKV6Nr+ZkRk+Gcbqmr3lWRbhsqXePLGe3Myd6knynDWtpw4s+OCyd5q90/2bJR2ant3K507VH2aGvWKs33TzbvHndVe7prHGc4cmSZT+hiLdQ31HnkCARnXl10tigj6/LiFwWENBZ1FwEAgCAYWPkbtlbG72ubkvx1rPKRqIB3KfOaGn34X/z/5f9+9Zn6PGLuDxQ6QT8w1VNv/f/y/6P6TKF5r6ZQb/GIjRgS/VEGyWc3e/bqyWc5SwOMf4t89AyRTxZ6Ec/7qROPXMQI6YyEEIYnoaMLc7YGjieMDmAuYwj+pFsZYkUXnra13gtM5sTnBrs2LkxqF8XLaEG6mBitMJl/0SqVHOuupUe7MZ9tUe4kU6uKTyWsNIwWjCc7WmEuwdEqE5FkzMaZZPzGscoENg+IJBo9ZkrRYWSED1h9l9BDNwNYGKGuXXeAPvoxUybFB+iS8Euqwr6c9JCHkQ66QyWX47Cy0tESPRgZ4AYY28EInegYxkQZFswRH2BUS88QbViropj4m+oYRRJJKAnEkzDXTyKPMsrI6zI9pFLpA2U4OrkR5WSSn1zyQ6U2Cx16HKqULLB87HAiiUWShw4dfQyDVlJMMVm/QLgko50iqVRB0xrvwWQJWvEx9NNmK+dSy17ZS+L/ylPaRgAAAA==) format("woff2")}.bnm-symbol{display:none}.symbols-ready.show_icons .bnm-symbol{display:inline-block;margin-right:5px;pointer-events:none;font:500 17px/1 'Material Symbols Outlined'!important;font-feature-settings:'liga';vertical-align:middle}.symbols-ready.show_icons .bnm-symbol+svg.ui_icon{display:none!important}</style></head>
 <body>
@@ -862,8 +959,57 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
   <label class="dump-advanced-toggle" title="Collect live field snapshots and generate method pseudocode; requires the Unity main thread"><input type="checkbox" id="dump-advanced"> Advanced Dump</label>
   <button class="btn" onclick="download_dump()" title="Download dump.cs"> C# dump</button>
   <button class="btn" onclick="download_dummy_dlls()" title="Download DummyDll assemblies for dnSpyEx and ILSpy"> Dummy DLLs</button>
+  <button class="btn" id="rewind-launcher" onclick="open_rewind_dump()" title="Recover and view C# offline on your computer"> Rewind</button>
   </div></details>
 </div>
+<dialog id="rewind-panel" class="call-editor" oncancel="event.preventDefault();close_rewind_dump()" style="width:min(580px,94vw);max-height:88dvh;overflow:auto">
+  <div style="display:flex;align-items:center;gap:8px"><strong id="rewind-title" style="flex:1">Full Game Analysis</strong><button class="btn" onclick="close_rewind_dump()" title="Keep analysis running in this tab">Close</button></div>
+  <div style="display:flex;gap:8px;margin-bottom:8px" role="group" aria-label="Recovery input mode">
+    <button id="rewind-automatic" class="btn btn-grn" aria-pressed="true" onclick="rewind_set_input_mode('automatic')">Automatic</button>
+    <button id="rewind-manual" class="btn" aria-pressed="false" onclick="rewind_set_input_mode('manual')">Manual</button>
+  </div>
+  <div id="rewind-auto-description"><button type="button" class="btn" id="rewind-pair">Wi-Fi code</button> <output id="rewind-pair-result"></output></div>
+  <div id="rewind-manual-fields" style="display:none;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px">
+    <label>APK<input id="rewind-apk" type="file" class="inp" accept=".apk" onchange="rewind_input_changed('apk')"></label>
+    <label>ARM64 binary<input id="rewind-binary" type="file" class="inp" accept=".so" onchange="rewind_input_changed('pair')"></label>
+    <label>Metadata<input id="rewind-metadata" type="file" class="inp" accept=".dat" onchange="rewind_input_changed('pair')"></label>
+    <label>Unity version<input id="rewind-unity" class="inp" placeholder="Auto (APK) or exact version"></label>
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">
+    <label>Assemblies<input id="rewind-assembly" class="inp" value="*" placeholder="* or DLLs separated by commas" oninput="rewind_sync_scope()"></label>
+    <label>Type filter<input id="rewind-type-filter" class="inp" placeholder="All types"></label>
+    <label>Mode<select id="rewind-mode" class="inp"><option value="full">Full</option><option value="fast" selected>Fast</option><option value="turbo">Turbo · skip inline recovery</option></select></label>
+  </div>
+  <details id="rewind-picker" ontoggle="if(this.open)rewind_list_scope()">
+    <summary>Choose assemblies · <span id="rewind-scope-count">All</span></summary>
+    <div style="display:flex;gap:6px;align-items:center">
+      <input class="inp" id="rewind-scope-search" placeholder="Search DLLs" oninput="rewind_sync_scope()" style="flex:1;min-width:60px">
+      <button class="btn" onclick="rewind_set_scope('*')">All</button>
+      <button class="btn" onclick="rewind_set_scope('')">None</button>
+      <button class="btn" onclick="rewind_list_scope()">Reload</button>
+    </div>
+    <div id="rewind-scope-list" style="max-height:22vh;overflow:auto;display:grid;gap:2px"></div>
+  </details>
+  <div><button id="rewind-start" class="btn btn-grn" disabled onclick="start_rewind_recovery()">Recover ZIP</button><button id="rewind-cancel" class="btn" disabled onclick="cancel_rewind_recovery()">Cancel</button> <label>Workers <select class="inp" id="rewind-workers"><option value="0">Auto</option><option>1</option><option>2</option><option>4</option><option>6</option><option>8</option><option>12</option><option>16</option><option>24</option><option>32</option><option>48</option><option>64</option><option>96</option><option>128</option></select></label> <label><input id="rewind-reuse" type="checkbox" checked> Reuse cache</label></div>
+  <progress id="rewind-progress" max="100" value="0" style="width:100%;height:8px" aria-label="Current recovery phase progress"></progress>
+  <p id="rewind-progress-label">Not started</p>
+  <p id="rewind-methods" hidden></p>
+  <p id="rewind-recovery-status" role="status">Checking embedded engine…</p>
+  <p>Close keeps analysis running in this tab. Share a finished analysis with Save ZIP. Import cache ZIP only from a trusted source.</p>
+  <details id="rewind-sources"><summary>Recovered files</summary>
+    <p id="rewind-cache-status" role="status">Checking local cache…</p>
+    <div><button class="btn" id="rewind-cache-download" disabled onclick="rewind_download_cached()">Save ZIP</button><button class="btn" id="rewind-clear" onclick="rewind_clear_cache()">Clear local cache</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <label style="flex:1;min-width:180px">Import cache ZIP<input type="file" class="inp" id="rewind-import" accept=".zip" onchange="rewind_import_zip(this)"></label>
+      <label style="flex:1;min-width:180px">Output folder<input type="file" class="inp" webkitdirectory multiple onchange="rewind_load_files(this)"></label>
+      <label style="flex:1;min-width:180px">Files<input type="file" class="inp" accept=".cs,.tsv,.json" multiple onchange="rewind_load_files(this)"></label>
+    </div>
+    <input id="rewind-filter" class="inp" placeholder="Filter assembly / class / file path" oninput="rewind_filter_files()">
+    <select id="rewind-files" class="inp" size="5" aria-label="Recovered files" onchange="rewind_open_selected()"></select>
+    <p id="rewind-status" role="status">No files.</p>
+    <textarea id="rewind-preview" aria-label="Recovered source (read only)" readonly wrap="off" style="height:min(30vh,270px);resize:vertical" spellcheck="false"></textarea>
+  </details>
+</dialog>
 <div class="workspace">
   <div class="sidebar" id="app-sidebar">
     <div class="side-hdr">
@@ -874,7 +1020,8 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
     <div class="side-pane active" id="side-classes">
       <div class="side-tools">
         <input class="inp" id="tree-q" placeholder="Assembly-CSharp.dll/Photon/Player" oninput="tree_filter_input()">
-        <div class="hint">Filter by assembly / namespace / class. Each part is a partial match, one part matches any level.</div>
+        <button class="btn" onclick="open_rewind_dump()">Recovered sources · local</button>
+        <div class="hint">Assembly / namespace / type · first 3,000 matches</div>
       </div>
       <div class="tree-wrap" id="tree-root"></div>
     </div>
@@ -944,7 +1091,7 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
                 <button class="btn btn-live" id="btn-live-sync" onclick="toggle_live_sync()" title="Toggle live auto sync"><span class="pulse-dot off" id="live-dot"></span> Live</button>
                 <button class="btn btn-dump" id="btn-dump" onclick="open_dump()" title="Dump entire scene: GameObjects, components, fields"> Dump</button>
                 <button class="btn btn-freeze" id="btn-freeze" onclick="toggle_freeze()" title="Block Destroy and scene changes"> <span id="freeze-lbl">Freeze</span></button>
-                <button class="btn" onclick="load_scene(true)" title="Reload Scene">Refresh Cw</button>
+                <button class="btn" onclick="load_scene(true)" title="Reload Scene">Refresh</button>
               </div>
             </div>
             <input type="search" class="inp" id="sceneSearch" placeholder="Search loaded branches" oninput="schedule_scene_filter()">
@@ -956,17 +1103,17 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
   <div class="tree-wrap" id="scene-tree"></div>
 </section>
 <section class="ue insp">
-  <div class="ue_title"><span title="Windows">Inspector</span><button class="close_all" onclick="ue_close()">Close All</button><button class="minimize" onclick="this.parentElement.parentElement.classList.toggle('fold')">—</button></div>
+  <div class="ue_title"><span title="Windows">Inspector</span><button class="close_all" onclick="ue_close()">Close all</button><button class="minimize" onclick="this.parentElement.parentElement.classList.toggle('fold')">—</button></div>
   <div class="ue_chips" id="ue_chips"></div>
   <div id="scene-reference" role="status"></div>
   <div id="scene-insp" class="ue_scroll"></div>
   <div id="ue_info" hidden>
     <div class="ue_line" id="ue_type"></div>
-    <div class="ue_line"><button class="btn btn-sm" onclick="highlight_one(this,ue_active.go||ue_active.component.addr)">Highlight</button><button class="btn btn-sm" onclick="clear_highlight(this)">Clear highlight</button><button class="btn btn-sm" onclick="ue_copy_reference(false)">Copy address</button><button class="btn btn-sm" onclick="ue_copy_reference(true)">Copy Lua reference</button></div>
-    <div class="ue_line"><span class="label">Assembly:</span><span id="ue_asm"></span><i>(in memory)</i></div>
-    <div class="ue_line"><span class="label">Name:</span><input id="ue_name" readonly><button class="dark" onclick="inspect_go(selected_go_addr)" id="ue_go">Inspect GameObject</button><span class="label">Instance ID:</span><span id="ue_id"></span></div>
-    <div class="ue_line"><span class="label">Filter names:</span><input id="ue_filter" oninput="ue_render()"><button class="tint" onclick="ue_refresh()">Update displayed values</button><label><input id="ue_auto" type="checkbox">Auto-update</label></div>
-    <div class="ue_line" id="ue_scope"><span class="label">Scope:</span><button>All</button><button class="scope_on">Instance</button><button>Static</button><label class="prop"><input type="checkbox" checked>Property</label><label class="field"><input type="checkbox" checked>Field</label><label class="method"><input type="checkbox" checked>Method</label></div>
+    <div class="ue_line"><button class="btn btn-sm" data-icon="highlight" onclick="highlight_one(this,ue_active.go||ue_active.component.addr)">Highlight</button><button class="btn btn-sm" data-icon="clear" onclick="clear_highlight(this)">Clear</button><button class="btn btn-sm" data-icon="copy" onclick="ue_copy_reference(false)">Copy address</button><button class="btn btn-sm" data-icon="code" onclick="ue_copy_reference(true)">Copy Lua</button></div>
+    <div class="ue_line"><span class="label" data-icon="assembly">Assembly</span><span id="ue_asm"></span></div>
+    <div class="ue_line"><span class="label">Name:</span><input id="ue_name" readonly><button class="dark" data-icon="scene" onclick="inspect_go(selected_go_addr)" id="ue_go">GameObject</button><span class="label">Instance ID:</span><span id="ue_id"></span></div>
+    <div class="ue_line"><input placeholder="Filter members" aria-label="Filter members" id="ue_filter" oninput="ue_render()"><button class="tint" data-icon="refresh" onclick="ue_refresh()">Refresh</button><label><input id="ue_auto" type="checkbox">Auto-update</label></div>
+    <div class="ue_line" id="ue_scope"><button>All</button><button class="scope_on">Instance</button><button>Static</button><label class="prop" data-icon="prop"><input type="checkbox" checked>Property</label><label class="field" data-icon="field"><input type="checkbox" checked>Field</label><label class="method" data-icon="method"><input type="checkbox" checked>Method</label></div>
   </div>
   <div id="ue_members" class="ue_scroll" hidden></div>
 </section>
@@ -1041,43 +1188,55 @@ body.inspecting .main-area{flex:1;min-width:0;width:0!important}
     </div>
 
     <div class="panel" id="pnl-scanner" style="flex-direction:column;gap:10px;padding:12px;overflow:auto">
-      <div><strong>Scanner</strong><div class="scan_hint">Search numeric fields on active scripts. Byte patterns apply to a single field.</div></div>
+      
       <div class="scan_controls">
-        <label>Comparison <select id="scan-mode" onchange="scan_sync_controls()"><option value="exact">Exact value</option><option value="bytes">Byte signature</option><option value="any">All numbers</option><option value="changed">Changed</option><option value="same">Unchanged</option></select></label>
+        <label><select aria-label="Comparison" id="scan-mode" onchange="scan_sync_controls()"><option value="exact">Exact value</option><option value="bytes">Byte signature</option><option value="any">All numbers</option><option value="changed">Changed</option><option value="same">Unchanged</option></select></label>
         <input id="scan-value" aria-label="Value or bytes" placeholder="Numeric value" onkeydown="if(event.key==='Enter')scanRun(scanEl('first').disabled&& !scanEl('next').disabled)">
-        <button class="btn" id="scan-first" onclick="scanRun(false)">First scan</button>
-        <button class="btn" id="scan-next" disabled onclick="scanRun(true)">Next scan</button>
+        <button class="btn btn-grn" data-icon="scanner" id="scan-first" onclick="scanRun(false)">First scan</button>
+        <button class="btn" data-icon="refresh" id="scan-next" disabled onclick="scanRun(true)">Next scan</button>
         <button class="btn" id="scan-stop" disabled onclick="scanController?.abort()">Stop</button>
       </div>
-      <div id="scan-status" role="status">Search up to 8,192 active scripts. Next scan narrows the previous results.</div>
-      <div class="scan_results_bar"><input id="scan-filter" aria-label="Filter results" placeholder="Filter by class, field, type or value" oninput="scan_schedule_render()"> <span id="scan-count"></span></div>
+      <div id="scan-status" role="status">Ready</div>
+      <div class="scan_results_bar"><input id="scan-filter" aria-label="Filter results" placeholder="Filter results" oninput="scan_schedule_render()"> <span id="scan-count"></span></div>
       <div id="scan-list" tabindex="0" aria-label="Scanner results"></div>
-      <div class="scan_results_bar"><button class="btn" hidden id="scan-prev" onclick="scan_change_page(-1)">Previous results</button><button class="btn" hidden id="scan-more" onclick="scan_change_page(1)">Next results</button></div>
+      <div class="scan_results_bar"><button class="btn" hidden id="scan-prev" onclick="scan_change_page(-1)">Previous</button><button class="btn" hidden id="scan-more" onclick="scan_change_page(1)">Next</button></div>
     </div>
     <div class="panel" id="pnl-calls" style="padding:0;flex-direction:column;">
-      <div style="background:var(--bg3);padding:8px 12px;border-bottom:1px solid var(--brd);display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-        <span style="font-weight:600;text-transform:uppercase;font-size:12px;letter-spacing:.5px;">Calls</span>
-        <input class="inp" id="scene_classes" maxlength="512" placeholder="Scene classes (comma-separated)" title="Exact class names, with or without namespace. Blank includes all scripts. Scene watch skips constructors, Awake, OnEnable, OnDisable, OnDestroy and frame updates." style="width:235px">
-        <button class="btn btn-grn" id="calls-scene-btn" onclick="calls_toggle_scene()"> Watch scene</button>
-        <label style="display:flex;gap:4px;align-items:center;font-size:12px;" title="Hook components of objects that appear later"><input type="checkbox" id="calls-auto" checked> Include new scripts</label>
-        <input class="inp" id="calls-ns" placeholder="Namespace" style="width:110px;">
-        <input class="inp" id="calls-cls" placeholder="Class" style="width:130px;">
-        <button class="btn" onclick="calls_watch()"> Watch class</button>
-        <button class="btn btn-org" id="calls-pause-btn" onclick="calls_toggle_pause()"> Pause</button>
-        <button class="btn" id="calls-clear" onclick="calls_clear()"> Clear</button>
-        <button class="btn" onclick="calls_download()">Download logs</button>
-        <button class="btn" onclick="calls_show_methods()"> Manage methods</button>
-        <button class="btn btn-red" onclick="calls_unwatch(0)"> Stop all</button>
+      <div class="calls_toolbar">
+        <button class="btn btn-grn" id="calls-scene-btn" onclick="calls_toggle_scene()">Watch scene</button>
+        <label title="0 = unlimited">Limit <input class="inp" id="calls-capacity" type="number" min="0" step="1" value="64" aria-label="Method limit, zero for unlimited"><small>0 = ∞</small></label>
+        <label title="Calls during this interval stay ignored until restored. 0 disables it.">Ignore first <input class="inp" type="number" min="0" max="86400" step="1" id="calls-seconds" value="10" aria-label="Seconds to ignore"> s</label>
+        <button class="btn" id="calls-pause-btn" onclick="calls_toggle_pause()">Pause</button>
+        <button class="btn" id="calls-clear" onclick="calls_clear()">Clear</button>
+        <button class="btn" onclick="calls_show_methods()">Methods</button>
+        <button class="btn" onclick="calls_download()" title="Save visible calls as JSON">Export log</button>
+        <button class="btn btn-red" onclick="calls_unwatch(0)">Stop all</button>
       </div>
-      <div style="padding:4px 12px;border-bottom:1px solid var(--brd);display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;">
-        <span id="calls-status" style="color:var(--fg-dim);flex:1;">Nothing watched yet</span>
+      <details class="calls_options"><summary>Filters, limits &amp; diagnostics</summary>
+        <div class="calls_toolbar">
+          <input class="inp" id="scene_classes" maxlength="512" placeholder="Scene classes (comma-separated)" title="Exact class names, with or without namespace. Blank includes all scripts. Scene watch skips constructors, Awake, OnEnable, OnDisable, OnDestroy and frame updates." style="width:235px">
+          <label style="display:flex;gap:4px;align-items:center;font-size:12px;" title="Hook components of objects that appear later"><input type="checkbox" id="calls-auto" checked> Include new scripts</label>
+          <input class="inp" id="calls-ns" placeholder="Namespace" style="width:110px;">
+          <input class="inp" id="calls-cls" placeholder="Class" style="width:130px;">
+          <button class="btn" onclick="calls_watch()"> Watch class</button>
+        </div><div class="calls_toolbar">
+          <span>Rate/s per method</span><input class="inp" id="calls-limit" type="number" min="0" max="100000" required aria-label="Rate per method" value="100" onchange="calls_config()" style="width:70px;">
+          <span title="Total capture budget per second. Zero disables the combined limit.">Total/s</span><input class="inp" id="calls-total-limit" type="number" min="0" max="100000" required aria-label="Total rate" value="800" onchange="calls_config()" style="width:72px;">
+          <button class="btn" onclick="calls_download_diagnostics()">Diagnostics</button>
+        </div>
+        <div class="calls_coverage"><strong id="calls-feed" role="status">Connecting…</strong> <span id="calls-log-coverage"></span></div>
+      </details>
+      <div class="calls_toolbar calls_search">
         <input class="inp" id="calls-filter" placeholder="Filter calls, args or thread" oninput="calls_render()" style="width:150px;">
-        <span>Rate/s per method</span><input class="inp" id="calls-limit" type="number" min="0" max="100000" required aria-label="Rate per method" value="100" onchange="calls_config()" style="width:70px;">
-        <span title="Total capture budget per second. Zero disables the combined limit.">Total/s</span><input class="inp" id="calls-total-limit" type="number" min="0" max="100000" required aria-label="Total rate" value="800" onchange="calls_config()" style="width:72px;">
-        <label style="display:flex;gap:4px;align-items:center;"><input type="checkbox" id="calls-follow" onchange="calls_render()" checked> follow</label>
+        <label style="display:flex;gap:4px;align-items:center;"><input type="checkbox" id="calls-follow" onchange="calls_render()" checked> Follow</label>
+        <label title="Keep the newest matching call per method"><input type="checkbox" id="calls-latest" onchange="calls_render()"> Latest per method</label>
+        <span id="calls-status">Idle</span><span id="calls-status-state" role="status"></span>
       </div>
-      <div class="calls_coverage"><strong id="calls-feed" role="status">Waiting for connection</strong> · Only watched methods are shown. Scene watch excludes lifecycle callbacks and constructors; limits or capture errors can also omit calls. <span id="calls-status-state" role="status"></span></div>
       <div class="callers" id="calls-callers" style="display:none;"></div>
+      <dialog id="calls-detail" class="call-editor">
+        <header><strong></strong><button class="btn" onclick="this.closest('dialog').close()">Close</button></header>
+        <small></small><pre></pre>
+      </dialog>
       <div class="call_heading"><span>Time (s)</span><span style="flex:1">Class · Method (arguments)</span><button class="btn" onclick="calls_show_methods(true)">Ignored</button></div>
       <div id="calls-log" style="flex:1;overflow:auto;background:var(--bg);"></div>
     </div>
@@ -2016,7 +2175,7 @@ async function inspect_go(addr,refresh=false,component_addr='',field_name='',fro
     <button class="btn btn-grn" style="padding:4px 8px;" onclick="open_add_comp('${d.addr}')" title="Add Component"> Add</button>
     <button class="btn btn-red" style="padding:4px 8px;" onclick="delete_go('${d.addr}')" title="Delete GameObject">Delete</button>
   </div>`;
-  h+=`<div class="ue_line" style="padding:4px;gap:6px"><button class="btn btn-sm" onclick="highlight_one(this,'${d.addr}')">Highlight</button><button class="btn btn-sm" onclick="clear_highlight(this)">Clear highlight</button><button class="btn btn-sm" onclick="ue_copy_reference(false)">Copy address</button><button class="btn btn-sm" onclick="ue_copy_reference(true)">Copy Lua reference</button></div>`;
+  h+=`<div class="ue_line" style="padding:4px;gap:6px"><button class="btn btn-sm" onclick="highlight_one(this,'${d.addr}')">${inspector_icon('highlight')}Highlight</button><button class="btn btn-sm" onclick="clear_highlight(this)">${inspector_icon('clear')}Clear</button><button class="btn btn-sm" onclick="ue_copy_reference(false)">${inspector_icon('copy')}Copy address</button><button class="btn btn-sm" onclick="ue_copy_reference(true)">${inspector_icon('code')}Copy Lua</button></div>`;
   if(d.component_error)h+=`<div role="status" class="component_error">${esc(d.component_error)}. Select the object again to retry.</div>`;
   if(d.transform?.addr)
     h+=build_comp_ui("Transform",true,[
@@ -2246,8 +2405,8 @@ function build_script_comp_ui(sc,go_addr){
   let hdr_cls=is_builtin?'builtin-hdr':'script-hdr';
   let col=is_builtin?'var(--kw)':'var(--mth)';
   let h=`<div class="comp"><div class="comp-hdr ${hdr_cls}" onclick="toggle_comp('${uid}')">
-    ${ui_icon("component")}<input type="checkbox" ${sc.hasEnabled===false?'hidden':''} data-comp="${sc.addr}" ${sc.enabled?'checked':''} onchange="update_script_enabled('${sc.addr}',this.checked)" onclick="event.stopPropagation()" style="margin-right:4px;">
-    <div class="ico" style="color:${col}">${ic(is_builtin?'layers':'terminal')}</div>
+    ${inspector_icon("component")}<input type="checkbox" ${sc.hasEnabled===false?'hidden':''} data-comp="${sc.addr}" ${sc.enabled?'checked':''} onchange="update_script_enabled('${sc.addr}',this.checked)" onclick="event.stopPropagation()" style="margin-right:4px;">
+
     <span style="color:${col}">${esc(sc.name)}</span>
     ${sc.ns?`<span style="opacity:.6;font-size:12px;margin-left:4px;">${esc(sc.ns)}</span>`:''}
     <span style="opacity:.4;font-size:12px;margin-left:auto;margin-right:4px;">0x${sc.addr}</span>
@@ -2267,7 +2426,7 @@ function build_script_comp_ui(sc,go_addr){
 
 function build_comp_ui(title,is_trans,rows,target_addr,target_type,with_save,is_script){
   let uid=uid8();
-  let h=`<div class="comp"><div class="comp-hdr" onclick="toggle_comp('${uid}')"><div class="ico"></div><span>${esc(title)}</span></div><div class="comp-body open" id="${uid}">`;
+  let h=`<div class="comp"><div class="comp-hdr" onclick="toggle_comp('${uid}')">${inspector_icon("component")}<span>${esc(title)}</span></div><div class="comp-body open" id="${uid}">`;
   for(let r of rows){
     let da=`data-addr="${target_addr}" data-tt="${target_type}" data-pid="${r.id||r.name||r.lbl}" data-vt="${r.type}" data-ip="${r.isProp?'true':'false'}" data-static="${r.static?'true':'false'}"`;
     let dis=r.canWrite===false?'disabled':'';
@@ -2279,7 +2438,7 @@ function build_comp_ui(title,is_trans,rows,target_addr,target_type,with_save,is_
 function build_field_row(r,da,dis,with_save,show_loop){
   let label=r.name||r.lbl||r.id||'';
   let prefix=r.static?'<span style="color:var(--str);font-size:12px;font-weight:700;">[Static] </span>':'';
-  let h=`<div class="row"><div class="lbl ${r.isProp?'k-property':'k-field'}" title="${esc(label)}">${prefix}${esc(label)}</div><div class="val">`;
+  let h=`<div class="row"><div class="lbl ${r.isProp?'k-property':'k-field'}" title="${esc(label)}">${inspector_icon(r.isProp?"prop":"field")}${prefix}${esc(label)}</div><div class="val">`;
   let t=r.type||'';
   let row_id='frow-'+uid8();
 
@@ -2519,6 +2678,857 @@ async function remove_all_loops(){
   finally{loops_stopping_all=false;loops_set_stop_all();}
 }
 
+let rewind_files=[],rewind_input_mode='automatic',rewind_registered=null,rewind_auto_pending=false,rewind_auto_reason='',rewind_generation=0,rewind_run=0,rewind_available=false,rewind_busy=false,rewind_cache=null,rewind_cache_generation=0;
+let rewind_session=null,rewind_session_owner=null,rewind_session_ready=false,rewind_session_download=false;
+function rewind_el(name){return document.getElementById('rewind-'+name);}
+let rewind_scope_request=0,rewind_scope_worker=null;
+function rewind_set_scope(value){
+  if(rewind_busy)return;
+  rewind_el('assembly').value=value;
+  rewind_sync_scope();
+}
+function rewind_scope_names(){
+  return new Set(rewind_el('assembly').value.split(',').map(name=>name.trim().replace(/\.dll$/i,'').toLowerCase()).filter(Boolean));
+}
+function rewind_sync_scope(){
+  const list=rewind_el('scope-list');
+  if(!list)return;
+  const names=rewind_scope_names(),query=rewind_el('scope-search').value.toLowerCase();
+  rewind_el('scope-count').textContent=names.has('*')?'All':names.size+' selected';
+  for(const box of list.querySelectorAll('input')){
+    const name=box.value.toLowerCase();
+    box.checked=names.has('*')||names.has(name);
+    box.disabled=rewind_busy;
+    box.parentElement.hidden=!(name+'.dll').includes(query);
+  }
+}
+async function rewind_list_scope(){
+  const request=++rewind_scope_request,list=rewind_el('scope-list');
+  rewind_scope_worker?.terminate();rewind_scope_worker=null;
+  if(!list||!rewind_el('picker').open)return;
+  list.textContent='Reading assemblies…';
+  try{
+    let names;
+    if(rewind_input_mode==='automatic'){
+      const response=await fetch('/api/assemblies',{cache:'no-store'});
+      if(!response.ok)throw Error('Could not read loaded assemblies');
+      names=await response.json();
+    }else{
+      const apk=rewind_el('apk').files[0],metadata=rewind_el('metadata').files[0];
+      if(!apk&&!metadata)throw Error('Choose an APK or metadata file first');
+      names=await new Promise((resolve,reject)=>{
+        const worker=rewind_scope_worker=new Worker('/rewind/worker.js',{type:'module'});
+        worker.onerror=event=>reject(Error(event.message||'Cannot read metadata'));
+        worker.onmessage=({data})=>{
+          if(data.kind==='error')reject(Error(data.message));
+          if(data.kind==='assemblies')resolve(data.names);
+        };
+        worker.postMessage({command:'list_assemblies',apk,metadata});
+      });
+    }
+    if(request!==rewind_scope_request)return;
+    const entries=[...new Set(names.map(name=>name.replace(/\.dll$/i,'')))].sort((a,b)=>a.localeCompare(b));
+    if(!entries.length)throw Error('No assemblies available');
+    const fragment=document.createDocumentFragment();
+    for(const name of entries){
+      const label=document.createElement('label'),box=document.createElement('input');
+      box.type='checkbox';box.value=name;
+      box.onchange=()=>{
+        const chosen=rewind_scope_names();
+        if(chosen.delete('*'))for(const item of entries)chosen.add(item.toLowerCase());
+        const key=name.toLowerCase();
+        if(box.checked)chosen.add(key);else chosen.delete(key);
+        const display=new Map(entries.map(item=>[item.toLowerCase(),item]));
+        rewind_set_scope([...chosen].map(item=>display.get(item)||item).join(', '));
+      };
+      label.append(box,' '+name+'.dll');fragment.append(label);
+    }
+    list.replaceChildren(fragment);rewind_sync_scope();
+  }catch(error){if(request===rewind_scope_request)list.textContent=error.message;}
+  finally{if(request===rewind_scope_request){rewind_scope_worker?.terminate();rewind_scope_worker=null;}}
+}
+function rewind_set_input_mode(mode,refresh=true){
+  if(rewind_busy||!['automatic','manual'].includes(mode))return;
+  rewind_input_mode=mode;
+  const automatic=mode==='automatic';
+  rewind_el('manual-fields').style.display=automatic?'none':'grid';
+  rewind_el('auto-description').hidden=!automatic;
+  rewind_el('automatic').className=automatic?'btn btn-grn':'btn';
+  rewind_el('manual').className=automatic?'btn':'btn btn-grn';
+  rewind_el('automatic').setAttribute('aria-pressed',String(automatic));
+  rewind_el('manual').setAttribute('aria-pressed',String(!automatic));
+  if(!automatic){rewind_registered=null;rewind_auto_pending=false;}
+  if(refresh&&rewind_el('panel').open){rewind_check_engine();rewind_list_scope();}
+}
+const rewind_reason_text={
+  loopback_required:'Pair this browser with the device.',
+  application_context_not_registered:'Native application context was not registered.',
+  jni_local_frame_failed:'Android application information could not be read.',
+  application_info_unavailable:'Android application information unavailable.',
+  package_path_unavailable:'Installed application path unavailable.',
+  split_paths_unavailable:'Installed split paths unavailable.',
+  private_cache_unavailable:'Private application cache unavailable.',
+  application_registration_failed:'Native application registration failed.',
+  unity_version_unavailable:'Unity version unavailable from Game Info.',
+  standard_package_inputs_unavailable:'Standard binary or metadata is unavailable or invalid in the installed app.',
+  package_preparation_failed:'Preparing the original application files failed.',
+  worker_start_failed:'Native input worker could not start.'
+};
+function rewind_input_changed(kind){
+  if(kind==='apk'&&rewind_el('apk').files.length){rewind_el('binary').value='';rewind_el('metadata').value='';}
+  if(kind==='pair'&&(rewind_el('binary').files.length||rewind_el('metadata').files.length))rewind_el('apk').value='';
+  rewind_list_scope();
+}
+function rewind_progress(phase,done,total){
+  const progress=rewind_el('progress'),label=rewind_el('progress-label');
+  const name=String(phase||'Working');
+  const methods=rewind_el('methods');
+  if(methods&&phase==='recover_methods'&&Number.isSafeInteger(done)&&Number.isSafeInteger(total)){
+    methods.hidden=false;
+    methods.textContent='Methods processed · '+done.toLocaleString()+' / '+total.toLocaleString();
+  }
+  if(Number.isFinite(done)&&Number.isFinite(total)&&total>0&&done>=0&&done<=total){
+    const percent=done===total?100:Math.min(99.999,Math.max(done?0.001:0,Number((done/total*100).toFixed(done*100<total?3:1))));
+    progress.value=percent;
+    const launcher=rewind_el('launcher');if(launcher)launcher.textContent=rewind_busy?'Rewind · '+percent+'%':'Rewind';
+    label.textContent=name+' · '+percent+'% ('+done.toLocaleString()+' / '+total.toLocaleString()+')';
+  }else{
+    progress.removeAttribute('value');
+    const launcher=rewind_el('launcher');if(launcher)launcher.textContent=rewind_busy?'Rewind · Running':'Rewind';
+    label.textContent=name+' · measuring…';
+  }
+}
+async function rewind_check_engine(show_status=true){
+  if(rewind_busy)return;
+  const run=++rewind_run,status=rewind_el('recovery-status'),mode=rewind_input_mode;
+  const check=async()=>{
+    try{
+      const response=await fetch('/rewind/status',{cache:'no-store',...(mode==='automatic'?{headers:{'X-BNM-Rewind-Input':'status'}}:{})});
+      const result=await response.json();if(run!==rewind_run||rewind_busy||mode!==rewind_input_mode)return;
+      rewind_available=response.ok&&result.enabled===true;
+      rewind_registered=mode==='automatic'&&rewind_available&&result.auto_input===true&&typeof result.generation==='string'&&typeof result.unity==='string'?{generation:result.generation,unity:result.unity}:null;
+      rewind_auto_pending=mode==='automatic'&&rewind_available&&!rewind_registered&&result.auto_pending===true;
+      rewind_auto_reason=typeof result.auto_reason==='string'?result.auto_reason:'';
+    }catch(error){if(run!==rewind_run||rewind_busy||mode!==rewind_input_mode)return;rewind_available=false;rewind_registered=null;rewind_auto_pending=false;rewind_auto_reason='';}
+    rewind_el('start').disabled=!rewind_available||!rewind_session_ready;
+    if(!show_status)return;
+    if(!rewind_available)status.textContent='Engine unavailable. Build with -with_rewind.';
+    else if(mode==='manual')status.textContent='Manual input ready.';
+    else if(rewind_registered)status.textContent='Ready · Unity '+rewind_registered.unity+' · no files required.';
+    else if(rewind_auto_pending)status.textContent='Preparing files…';
+    else status.textContent='Automatic input unavailable. '+(rewind_reason_text[rewind_auto_reason]||'No package files.')+' Try Manual.';
+    if(rewind_auto_pending&&rewind_el('panel').open)setTimeout(()=>{if(run===rewind_run&&!rewind_busy&&mode===rewind_input_mode&&rewind_el('panel').open)check();},500);
+  };
+  await check();
+}
+function rewind_session_flag(active){
+  try{if(active)localStorage.setItem('bnm.rewind.active','1');else localStorage.removeItem('bnm.rewind.active');}catch{}
+}
+function rewind_lock_scope(locked){
+  for(const field of ['assembly','type-filter','unity','mode','workers','apk','binary','metadata','reuse','import','clear']){
+    const element=rewind_el(field);if(element)element.disabled=locked;
+  }
+  rewind_sync_scope();
+  const launcher=rewind_el('launcher');if(launcher&&!locked)launcher.textContent='Rewind';
+}
+function rewind_session_busy(){
+  if(!rewind_busy){
+    ++rewind_run;++rewind_cache_generation;
+    const methods=rewind_el('methods');if(methods)methods.hidden=true;
+  }
+  rewind_busy=true;rewind_session_flag(true);rewind_lock_scope(true);
+  rewind_el('start').disabled=true;rewind_el('cancel').disabled=false;
+  rewind_el('automatic').disabled=true;rewind_el('manual').disabled=true;
+}
+function rewind_finish_recovery(message,completed=false){
+  ++rewind_run;rewind_busy=false;rewind_session_flag(false);rewind_lock_scope(false);
+  rewind_el('start').disabled=!rewind_available||!rewind_session_ready;
+  rewind_el('cancel').disabled=true;
+  rewind_el('automatic').disabled=false;rewind_el('manual').disabled=false;
+  rewind_el('recovery-status').textContent=message;
+  if(!completed&&rewind_el('methods'))rewind_el('methods').hidden=true;
+  if(completed)rewind_progress('Completed',1,1);
+  else{rewind_el('progress').value=0;rewind_el('progress-label').textContent='Not running';}
+}
+function cancel_rewind_recovery(){
+  if(!rewind_busy||!rewind_session)return;
+  if(!confirm('Cancel recovery? Current analysis progress will be lost.'))return;
+  rewind_el('cancel').disabled=true;
+  rewind_el('recovery-status').textContent='Cancelling…';
+  rewind_session.postMessage({kind:'cancel'});
+}
+async function rewind_session_message({data}){
+  if(data.kind==='unsupported'){
+    if(rewind_session_owner&&rewind_session_owner.port===rewind_session){
+      rewind_session.close();rewind_session=null;rewind_session_owner=null;rewind_session_ready=false;
+      rewind_session_connect(true);
+    }else rewind_finish_recovery('Browser does not support background analysis workers.');
+    return;
+  }
+  if(data.kind==='idle'){
+    rewind_session_ready=true;
+    if(rewind_busy){rewind_session_download=false;rewind_finish_recovery('Previous session is unavailable. Restart recovery.');rewind_check_engine(false);}
+    else{rewind_session_flag(false);rewind_check_engine();}
+    return;
+  }
+  if(data.kind==='running'){
+    rewind_session_ready=true;rewind_available=true;
+    if(!rewind_busy){
+      const settings=data.settings||{};
+      rewind_set_input_mode(settings.input_mode||'automatic',false);
+      for(const [name,value] of [['assembly',settings.assembly],['type-filter',settings.type_filter],['mode',settings.mode],['unity',settings.unity],['workers',settings.workers]])if(value!==undefined&&rewind_el(name))rewind_el(name).value=String(value);
+    }
+    rewind_session_busy();
+    rewind_el('cancel').disabled=!!data.finishing;
+    if(data.progress)rewind_session_message({data:data.progress});
+    if(!data.persisted)rewind_el('cache-status').textContent=data.storage_checked?'Local session backup unavailable. Keep this browser open.':'Preparing local session backup…';
+    else rewind_el('cache-status').textContent='Active analysis saved locally.';
+    return;
+  }
+  if(data.kind==='progress'){
+    if(rewind_busy){rewind_el('recovery-status').textContent=data.message;rewind_progress(data.phase||data.message,data.done,data.total);}
+    return;
+  }
+  if(data.kind==='cancelled'||data.kind==='error'){
+    rewind_session_ready=true;
+    rewind_session_download=false;
+    if(data.kind==='error'&&String(data.message).includes('Reuse cache disabled'))rewind_el('reuse').checked=false;
+    rewind_finish_recovery(data.kind==='cancelled'?'Recovery cancelled.':'Recovery failed: '+data.message);
+    rewind_restore_cache();rewind_check_engine(false);
+    return;
+  }
+  if(data.kind==='completed'){
+    rewind_session_ready=true;
+    const record=data.record,download=rewind_session_download;
+    rewind_session_download=false;
+    rewind_finish_recovery(data.reused?'Exact input and recovery settings match saved result. No reanalysis needed.':'Recovery finished. See recovery-report.tsv for reconstruction gaps.',true);
+    if(!record||!(record.blob instanceof Blob))return;
+    if(download)rewind_download(record.blob);
+    const generation=++rewind_cache_generation;
+    rewind_cache=record;
+    rewind_el('cache-download').disabled=false;
+    rewind_el('cache-status').textContent=rewind_cache_text(record,data.saved?'Cached':'Session only; cache failed');
+    try{
+      const files=await rewind_cached_files(record.blob);
+      if(generation!==rewind_cache_generation||rewind_busy)return;
+      rewind_files=files;rewind_filter_files();void rewind_method_summary(files,generation);
+    }catch(error){if(generation===rewind_cache_generation)rewind_el('recovery-status').textContent='ZIP available; preview unavailable: '+error.message;}
+    if(data.saved)rewind_session?.postMessage({kind:'ack',key:record.key,created:record.created});
+    rewind_check_engine(false);
+  }
+}
+function rewind_session_connect(dedicated=false){
+  if(rewind_session)return;
+  try{
+    if(!dedicated&&typeof SharedWorker==='function'){
+      const owner=new SharedWorker('/rewind/session.js',{name:'bnm_rewind_session',type:'module',extendedLifetime:true});
+      rewind_session_owner=owner;
+      rewind_session=owner.port;
+      owner.onerror=()=>{
+        if(rewind_session_owner!==owner)return;
+        owner.port.close();rewind_session=null;rewind_session_owner=null;rewind_session_ready=false;
+        rewind_session_connect(true);
+      };
+      rewind_session.start();
+    }else{
+      const owner=new Worker('/rewind/session.js',{type:'module'});
+      rewind_session_owner=rewind_session=owner;
+      owner.onerror=event=>{
+        if(rewind_session_owner!==owner)return;
+        owner.terminate();rewind_session=null;rewind_session_owner=null;rewind_session_ready=false;
+        rewind_finish_recovery('Session worker failed: '+(event.message||'unknown error'));
+      };
+    }
+    rewind_session.onmessage=rewind_session_message;
+    rewind_session.postMessage({kind:'attach'});
+  }catch(error){
+    rewind_session=null;rewind_session_owner=null;rewind_session_ready=false;
+    if(!dedicated&&typeof SharedWorker==='function')rewind_session_connect(true);
+    else rewind_finish_recovery('Session unavailable: '+error.message);
+  }
+}
+function rewind_download(blob){
+  const url=URL.createObjectURL(blob),link=document.createElement('a');
+  link.href=url;link.download='BNMExplorer-Rewind.zip';document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function rewind_cache_request(action,record){
+  return new Promise((resolve,reject)=>{
+    if(typeof indexedDB==='undefined'){reject(new Error('IndexedDB unavailable'));return;}
+    const request=indexedDB.open('bnmexplorer_rewind',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('recovery');
+    request.onerror=()=>reject(request.error);
+    request.onblocked=()=>reject(new Error('Local cache database is blocked'));
+    request.onsuccess=()=>{
+      const db=request.result;
+      try{
+        const tx=db.transaction('recovery',action==='get'?'readonly':'readwrite'),store=tx.objectStore('recovery');
+        if(action==='delete')store.delete('runtime_helpers');
+        const op=action==='get'?store.get('latest'):action==='put'?store.put(record,'latest'):store.delete('latest');
+        tx.oncomplete=()=>{db.close();resolve(op.result);};
+        tx.onerror=tx.onabort=()=>{db.close();reject(tx.error||op.error||new Error('Local cache transaction failed'));};
+      }catch(error){db.close();reject(error);}
+    };
+  });
+}
+function rewind_cache_text(record,prefix='Cached'){
+  return prefix+': '+String(record.label||'Previous recovery')+' · '+String(record.assembly||'*')+' · '+String(record.mode||'full')+(record.type_filter?' · filter: '+record.type_filter:'')+' · '+new Date(record.created).toLocaleString()+(prefix==='Cached'?' · cached':'');
+}
+async function rewind_restore_cache(){
+  const generation=++rewind_cache_generation;
+  try{
+    const record=await rewind_cache_request('get');
+    if(generation!==rewind_cache_generation||rewind_busy)return;
+    if(!record||!(record.blob instanceof Blob)){rewind_el('cache-status').textContent='No saved recovery.';return;}
+    const files=await rewind_cached_files(record.blob);
+    if(generation!==rewind_cache_generation||rewind_busy)return;
+    rewind_cache=record;rewind_files=files;rewind_filter_files();void rewind_method_summary(files,generation);
+    rewind_el('cache-download').disabled=false;
+    rewind_el('cache-status').textContent=rewind_cache_text(record);
+  }catch(error){if(generation===rewind_cache_generation)rewind_el('cache-status').textContent='Local cache unavailable: '+error.message;}
+}
+async function rewind_save_cache(record){
+  const generation=++rewind_cache_generation;
+  rewind_cache=record;
+  const sources=rewind_el('sources');if(sources)sources.open=true;
+  rewind_el('cache-download').disabled=false;
+  rewind_el('cache-status').textContent=rewind_cache_text(record,'Saving locally');
+  try{
+    await rewind_cache_request('put',record);
+    if(generation===rewind_cache_generation)rewind_el('cache-status').textContent=rewind_cache_text(record);
+  }catch(error){if(generation===rewind_cache_generation)rewind_el('cache-status').textContent=rewind_cache_text(record,'Session only; cache failed ('+error.message+')');}
+}
+async function rewind_clear_cache(){
+  if(rewind_busy)return;
+  if(rewind_el('methods'))rewind_el('methods').hidden=true;
+  rewind_session?.postMessage({kind:'clear'});
+  const generation=++rewind_cache_generation;
+  rewind_cache=null;rewind_files=[];rewind_source_record_request=null;rewind_source_index_request=null;rewind_filter_files();rewind_el('cache-download').disabled=true;
+  try{await rewind_cache_request('delete');if(generation===rewind_cache_generation)rewind_el('cache-status').textContent='Local cache cleared.';}
+  catch(error){if(generation===rewind_cache_generation)rewind_el('cache-status').textContent='Could not clear local cache: '+error.message;}
+}
+function rewind_download_cached(){if(rewind_cache)rewind_download(rewind_cache.blob);}
+function rewind_zip_path(path){
+  return path.length>0&&path.length<=4096&&!/[\\\x00-\x1f\x7f:]/.test(path)&&!path.startsWith('/')&&path.split('/').every(part=>part!=='.'&&part!=='..');
+}
+async function rewind_zip_view(blob,start,length){
+  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(length)||start<0||length<0||start+length>blob.size)throw new Error('Invalid ZIP range');
+  return new DataView(await blob.slice(start,start+length).arrayBuffer());
+}
+async function rewind_zip_text(blob,entry){
+  if(entry.size>2*1024*1024||entry.packed>4*1024*1024)throw new Error('File exceeds the 2 MiB preview limit. Open it in your local editor.');
+  const header=await rewind_zip_view(blob,entry.offset,30);
+  if(header.getUint32(0,true)!==0x04034b50||header.getUint16(8,true)!==entry.method||header.getUint16(6,true)&1)throw new Error('Invalid ZIP local header');
+  const start=entry.offset+30+header.getUint16(26,true)+header.getUint16(28,true);
+  if(start+entry.packed>entry.directory)throw new Error('Invalid compressed entry range');
+  const payload=blob.slice(start,start+entry.packed);
+  if(entry.method===0){if(payload.size!==entry.size)throw new Error('ZIP size mismatch');return payload.text();}
+  if(typeof DecompressionStream==='undefined')throw new Error('This browser cannot preview compressed ZIP entries. Extract the ZIP locally.');
+  const reader=payload.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+  const chunks=[];let total=0;
+  try{
+    for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>entry.size||total>2*1024*1024)throw new Error('ZIP decompressed size exceeds limit');chunks.push(value);}
+  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+  if(total!==entry.size)throw new Error('ZIP size mismatch');
+  return new Blob(chunks).text();
+}
+async function rewind_zip_files(blob){
+  if(blob.size<22||blob.size>1024*1024*1024)throw new Error('Unsupported ZIP size');
+  const tail_start=Math.max(0,blob.size-65557),tail=await rewind_zip_view(blob,tail_start,blob.size-tail_start);
+  let eocd=-1;
+  for(let i=tail.byteLength-22;i>=0;i--)if(tail.getUint32(i,true)===0x06054b50&&i+22+tail.getUint16(i+20,true)===tail.byteLength){eocd=i;break;}
+  if(eocd<0)throw new Error('ZIP directory missing');
+  let count=tail.getUint16(eocd+10,true),directory_end=tail_start+eocd;
+  const length=tail.getUint32(eocd+12,true),offset=tail.getUint32(eocd+16,true);
+  if(tail.getUint16(eocd+4,true)||tail.getUint16(eocd+6,true)||tail.getUint16(eocd+8,true)!==count)throw new Error('Unsupported ZIP volumes');
+  if(count===65535&&directory_end>=76&&offset+length!==directory_end){
+    const wide=await rewind_zip_view(blob,directory_end-76,76);
+    directory_end-=76;
+    if(wide.getUint32(0,true)!==0x06064b50||wide.getUint32(56,true)!==0x07064b50||wide.getBigUint64(64,true)!==BigInt(directory_end)||
+      wide.getBigUint64(40,true)!==BigInt(length)||wide.getBigUint64(48,true)!==BigInt(offset)||wide.getBigUint64(24,true)!==wide.getBigUint64(32,true))
+      throw new Error('Invalid ZIP64 directory');
+    count=Number(wide.getBigUint64(32,true));
+  }
+  if(count>length/46||length>32*1024*1024||offset+length>directory_end)throw new Error('Unsupported ZIP directory');
+  const directory=await rewind_zip_view(blob,offset,length),decoder=new TextDecoder('utf-8',{fatal:true}),files=[],paths=new Set();
+  let pos=0;
+  for(let i=0;i<count;i++){
+    if(pos+46>length||directory.getUint32(pos,true)!==0x02014b50)throw new Error('Invalid ZIP directory entry');
+    const flags=directory.getUint16(pos+8,true),method=directory.getUint16(pos+10,true),packed=directory.getUint32(pos+20,true),size=directory.getUint32(pos+24,true);
+    const name_length=directory.getUint16(pos+28,true),extra_length=directory.getUint16(pos+30,true),comment_length=directory.getUint16(pos+32,true),local_offset=directory.getUint32(pos+42,true);
+    const next=pos+46+name_length+extra_length+comment_length;
+    if(next>length||local_offset+30>offset||directory.getUint16(pos+34,true)!==0)throw new Error('Invalid ZIP entry range');
+    const path=decoder.decode(new Uint8Array(directory.buffer,directory.byteOffset+pos+46,name_length));
+    pos=next;
+    if(!rewind_zip_path(path)||paths.has(path))throw new Error('Unsafe or duplicate ZIP path');
+    paths.add(path);
+    const name=path.split('/').pop();
+    if(!/\.cs$/i.test(name)&&!['recovery-report.tsv','recovery-summary.json'].includes(name.toLowerCase()))continue;
+    if(flags&1||![0,8].includes(method))continue;
+    const entry={size,packed,method,offset:local_offset,directory:offset};
+    files.push({name,size,webkitRelativePath:path,text:()=>rewind_zip_text(blob,entry)});
+  }
+  if(pos!==length)throw new Error('ZIP directory length mismatch');
+  return files;
+}
+const rewind_directories=new WeakMap();
+function rewind_cached_files(blob){
+  let pending=rewind_directories.get(blob);
+  if(!pending){
+    pending=rewind_zip_files(blob).catch(error=>{rewind_directories.delete(blob);throw error;});
+    rewind_directories.set(blob,pending);
+  }
+  return pending;
+}
+async function rewind_method_summary(files,generation){
+  const element=rewind_el('methods');
+  if(!element||rewind_busy)return;
+  const summary=files.find(item=>item.webkitRelativePath==='recovery-summary.json');
+  if(!summary)return;
+  try{
+    const meta=JSON.parse(await summary.text());
+    if(generation!==rewind_cache_generation||rewind_busy)return;
+    const count=meta.ordinary_methods+meta.generic_shared;
+    const emitted=meta.ordinary_gap_free+meta.ordinary_with_gaps+meta.generic_gap_free+meta.generic_with_gaps;
+    if(!Number.isSafeInteger(count)||!Number.isSafeInteger(emitted)||emitted>count||emitted<0)return;
+    element.hidden=false;
+    element.textContent='Processed '+count.toLocaleString()+' methods · '+emitted.toLocaleString()+' bodies written · '+(count-emitted).toLocaleString()+' stubs';
+    if(/^[0-9A-F]{64}$/.test(meta.method_set))element.textContent+=' · Set '+meta.method_set.slice(0,12);
+  }catch{}
+}
+async function rewind_import_zip(input){
+  const file=input.files[0];if(!file||rewind_busy)return;
+  input.value='';
+  const generation=++rewind_cache_generation;
+  const current=()=>generation===rewind_cache_generation&&!rewind_busy;
+  const status=rewind_el('status');
+  status.textContent='Checking ZIP…';
+  try{
+    const files=await rewind_zip_files(file);
+    if(!current())return;
+    const summary=files.find(item=>item.webkitRelativePath==='recovery-summary.json');
+    if(!summary){
+      rewind_files=files;rewind_filter_files();status.textContent='Preview only · missing recovery-summary.json';return;
+    }
+    const meta=JSON.parse(await summary.text());
+    if(!current())return;
+    const count=files.filter(item=>item.webkitRelativePath.startsWith('src/')&&item.name.endsWith('.cs')).length;
+    if(meta.planned_methods!==undefined&&(!Number.isSafeInteger(meta.planned_methods)||meta.planned_methods<0||
+       meta.planned_methods!==meta.ordinary_methods+meta.generic_shared||!(/^[0-9A-F]{64}$/.test(meta.method_set))))throw Error('Invalid method summary');
+    if(!count||count!==meta.source_types||meta.source_expected!==count||!/^bnm-rewind-full-analysis-\d+$/.test(meta.engine_id)||
+      !/^[0-9A-F]{64}$/.test(meta.key)||!['fast','full','turbo'].includes(meta.mode)||typeof meta.assembly!=='string'||typeof meta.type_filter!=='string'||typeof meta.unity!=='string')
+      throw Error('Incomplete or incompatible Rewind archive');
+    const record={blob:new Blob([file],{type:'application/zip'}),label:String(meta.label||file.name),key:meta.key,assembly:meta.assembly,
+      unity:meta.unity,type_filter:meta.type_filter,mode:meta.mode,created:Date.now()};
+    rewind_el('mode').value=record.mode;rewind_el('type-filter').value=record.type_filter;
+    rewind_set_scope(record.assembly);
+    rewind_el('reuse').checked=true;rewind_el('filter').value='';
+    rewind_files=files;rewind_filter_files();
+    status.textContent='Imported '+count.toLocaleString()+' sources · '+file.name;
+    rewind_source_record_request=null;rewind_source_index_request=null;
+    rewind_directories.set(record.blob,Promise.resolve(files));
+    if(rewind_el('methods'))rewind_el('methods').hidden=true;
+    const saving=rewind_save_cache(record);
+    void rewind_method_summary(files,rewind_cache_generation);
+    await saving;
+  }catch(error){if(current())status.textContent='Could not import ZIP: '+error.message;}
+}
+async function start_rewind_recovery(){
+  if(!rewind_available||rewind_busy)return;
+  const status=rewind_el('recovery-status');
+  const manual=rewind_input_mode==='manual';
+  const apk=manual?rewind_el('apk').files[0]:null,binary=manual?rewind_el('binary').files[0]:null,metadata=manual?rewind_el('metadata').files[0]:null;
+  const registered=manual?null:rewind_registered;
+  const unity=registered?registered.unity:rewind_el('unity').value.trim(),assembly=rewind_el('assembly').value.trim(),type_filter=rewind_el('type-filter').value.trim(),mode=rewind_el('mode').value;
+  if(!manual&&!registered){status.textContent=rewind_auto_pending?'Preparing files… Wait for readiness.':'Automatic input unavailable. '+(rewind_reason_text[rewind_auto_reason]||'No package files.')+' Try Manual.';return;}
+  if(!assembly||(!registered&&!apk&&(!binary||!metadata))||(apk&&(binary||metadata))){status.textContent='Select one APK or matching pair, and enter an assembly (* for all).';return;}
+  if((apk&&apk.size>1024*1024*1024)||(binary&&binary.size>256*1024*1024)||(metadata&&metadata.size>64*1024*1024)){status.textContent='Browser limits: 1 GiB APK, 256 MiB native binary, 64 MiB metadata.';return;}
+  if(!rewind_session_ready||!rewind_session){status.textContent='Connecting to local recovery session…';rewind_session_connect();return;}
+  rewind_session_busy();rewind_session_download=true;status.textContent='Opening files locally…';rewind_progress('Preparing input');
+  try{
+    const known_key=rewind_el('reuse').checked&&rewind_cache?.blob instanceof Blob?rewind_cache.key||'':'';
+    const workers=Number(rewind_el('workers')?.value)||0;
+    const input={...(registered?{registered:registered.generation}:apk?{apk}:{binary,metadata}),unity,assembly,typeFilter:type_filter,mode,workers,knownKey:known_key};
+    const settings={unity,assembly,type_filter,mode,workers,input_mode:rewind_input_mode,label:registered?'Running app':apk?apk.name||'APK':binary.name||'Binary'};
+    rewind_session.postMessage({kind:'start',input,settings});
+  }catch(error){rewind_session_download=false;rewind_finish_recovery('Recovery failed: '+error.message);}
+
+}
+async function rewind_pair(local){
+  const button=rewind_el('pair'),output=rewind_el('pair-result');
+  const code=local?'':prompt('Enter the 8-character Wi-Fi code from 127.0.0.1:4192 on the device.');
+  if(!local&&!code)return;
+  button.disabled=true;
+  try{
+    const response=await fetch('/rewind/pair',{method:'POST',headers:{'X-BNM-Rewind-Input':'pair'},body:code.trim(),redirect:'error',cache:'no-store'});
+    if(!response.ok)throw Error();
+    output.textContent=local?(await response.text())+' · 2 min · Trusted Wi-Fi only (HTTP)':'Paired · 15 min';
+    if(!local)rewind_check_engine();
+  }catch{output.textContent=local?'Code unavailable':'Pairing failed. Request a new code.';}
+  finally{button.disabled=false;}
+}
+function open_rewind_dump(){
+  const panel=rewind_el('panel');
+  if(panel.open)return;
+  const local=['localhost','127.0.0.1','[::1]'].includes(globalThis.location?.hostname);
+  const pair=rewind_el('pair');
+  if(pair){
+    pair.textContent=local?'Wi-Fi code':'Pair device';
+    pair.onclick=()=>rewind_pair(local);
+  }
+  if(typeof panel.showModal==='function')panel.showModal();else panel.setAttribute('open','');
+  rewind_set_input_mode(rewind_input_mode,false);rewind_session_connect();if(rewind_session_ready&&!rewind_busy)rewind_check_engine();if(!rewind_busy&&!rewind_cache&&!rewind_files.length)rewind_restore_cache();
+}
+function rewind_source_path(asm,ns,cls){
+  return 'src/'+asm.replace(/\.dll$/i,'')+'/'+(ns?ns.replace(/\./g,'/')+'/':'')+cls+'.cs';
+}
+function rewind_source_index(files){
+  const simple=new Map(),full=new Map(),paths=new Set();
+  for(const file of files){
+    const path=file.webkitRelativePath||'',parts=path.split('/');
+    if(parts.length<3||parts[0]!=='src'||!path.endsWith('.cs'))continue;
+    paths.add(path);
+    const name=parts.pop().slice(0,-3),asm=parts[1]+'.dll',ns=parts.slice(2).join('.');
+    if(!/^[_A-Za-z][\w]*(?:`[0-9]+)?$/.test(name))continue;
+    const display=name.replace(/`[0-9]+$/,''),qualified=(ns?ns+'.':'')+display;
+    const entry={a:asm,ns,name,display,path};
+    for(const [map,key] of [[simple,display],[full,qualified]]){
+      if(!map.has(key))map.set(key,[]);
+      map.get(key).push(entry);
+    }
+  }
+  return {simple,full,paths};
+}
+let rewind_source_record_request=null,rewind_source_index_request=null;
+async function rewind_source_cached(generation){
+  let record=rewind_cache;
+  if(!record){
+    if(!rewind_source_record_request||rewind_source_record_request.generation!==generation){
+      const promise=rewind_cache_request('get');
+      rewind_source_record_request={generation,promise};
+    }
+    record=await rewind_source_record_request.promise;
+    if(generation!==rewind_cache_generation)return null;
+    if(record?.blob instanceof Blob)rewind_cache=record;
+  }
+  if(!(record?.blob instanceof Blob)||generation!==rewind_cache_generation)return null;
+  if(!rewind_source_index_request||rewind_source_index_request.blob!==record.blob){
+    const promise=rewind_cached_files(record.blob).then(files=>({files,index:rewind_source_index(files),by_path:new Map(files.map(file=>[file.webkitRelativePath,file]))}));
+    rewind_source_index_request={blob:record.blob,promise};
+  }
+  const result=await rewind_source_index_request.promise;
+  return generation===rewind_cache_generation&&rewind_cache?.blob===record.blob?{record,...result}:null;
+}
+function rewind_source_lower_bound(array,value){
+  let first=0,last=array.length;
+  while(first<last){const mid=first+Math.floor((last-first)/2);if(array[mid]<value)first=mid+1;else last=mid;}
+  return first;
+}
+function rewind_source_column(code,column){
+  if(code===9)return column+4-column%4;
+  if(code===10||code===13||code>=0x300&&code<=0x36f)return column;
+  return column+((code>=0x1100&&code<=0x115f)||(code>=0x2e80&&code<=0xa4cf)||(code>=0xac00&&code<=0xd7a3)||(code>=0xf900&&code<=0xfaff)||(code>=0xff01&&code<=0xff60)?2:1);
+}
+function rewind_source_model(text){
+  let count=1;for(let i=0;i<text.length;++i)if(text.charCodeAt(i)===10)++count;
+  const starts=new Uint32Array(count+1),columns=new Uint32Array(count),long_lines=new Map();let line=0,column=0,max_columns=0;
+  for(let i=0;i<=text.length;++i){
+    const code=text.charCodeAt(i);
+    if(i===text.length||code===10){
+      columns[line]=column;max_columns=Math.max(max_columns,column);
+      if(column>4096){
+        const checkpoints=[0];let width=0;
+        for(let j=starts[line];j<i;++j){if(j>starts[line]&&(j-starts[line])%256===0)checkpoints.push(width);width=rewind_source_column(text.charCodeAt(j),width);}
+        long_lines.set(line,checkpoints);
+      }
+      starts[++line]=Math.min(i+1,text.length);column=0;
+    }else column=rewind_source_column(code,column);
+  }
+  const literal_starts=[],literal_ends=[],literal_kinds=[];
+  rewind_source_literals(text,0,text.length,(from,to,kind)=>{literal_starts.push(from);literal_ends.push(to);literal_kinds.push(kind);});
+  return {text,starts,columns,long_lines,max_columns,literal_starts,literal_ends,literal_kinds,count};
+}
+function rewind_source_slice(model,line,left,right){
+  const start=model.starts[line],end=model.starts[line+1],checkpoints=model.long_lines.get(line);
+  if(!checkpoints)return {from:start,to:end,column:0};
+  const low=Math.max(0,Math.floor(left)-64),high=Math.ceil(right)+64;
+  let point=Math.max(0,rewind_source_lower_bound(checkpoints,low)-2),at=start+point*256,column=checkpoints[point],from=at,base=column;
+  while(at<end&&column<=low){
+    if(column%4===0&&!(model.text.charCodeAt(at)>=0xdc00&&model.text.charCodeAt(at)<=0xdfff)){from=at;base=column;}
+    column=rewind_source_column(model.text.charCodeAt(at++),column);
+  }
+  at=from;column=base;while(at<end&&column<=high)column=rewind_source_column(model.text.charCodeAt(at++),column);
+  if(at<end&&model.text.charCodeAt(at)>=0xdc00&&model.text.charCodeAt(at)<=0xdfff)++at;
+  return {from,to:at,column:base};
+}
+function rewind_source_hit_column(model,line,offset){
+  const start=model.starts[line],points=model.long_lines.get(line),point=points?Math.floor((offset-start)/256):0;
+  let at=start+point*256,column=points?points[Math.min(point,points.length-1)]:0;
+  while(at<offset)column=rewind_source_column(model.text.charCodeAt(at++),column);
+  return column;
+}
+function rewind_source_literals(text,start,end,found){
+  const pattern=/\/\/|\/\*|\$+@?"|@\$?"|"|'/g;
+  pattern.lastIndex=start;
+  while(pattern.lastIndex<end){
+    const match=pattern.exec(text);if(!match||match.index>=end)break;
+    const first=match.index,value=match[0];
+    if(!value){pattern.lastIndex=first+1;continue;}
+    let to=pattern.lastIndex,kind='c-st';
+    if(value==='//'){const next=text.indexOf('\n',to);to=next<0?text.length:next;kind='c-cm';}
+    else if(value==='/*'){const next=text.indexOf('*/',to);to=next<0?text.length:next+2;kind='c-cm';}
+    else{
+      const quote=value[value.length-1],verbatim=value.includes('@');
+      let count=1;
+      if(!verbatim&&quote==='"'){while(text[to]==='"'){++to;++count;}}
+      if(count>=3){const next=text.indexOf('"'.repeat(count),to);to=next<0?text.length:next+count;}
+      else if(count===1){
+        while(to<text.length){
+          const ch=text[to++];
+          if(verbatim&&ch==='"'&&text[to]==='"'){++to;continue;}
+          if(!verbatim&&ch==='\\'){if(to<text.length)++to;continue;}
+          if(ch===quote||(!verbatim&&(ch==='\n'||ch==='\r')))break;
+        }
+      }
+    }
+    to=Math.max(to,first+1);found(first,to,kind);pattern.lastIndex=to;
+  }
+}
+const rewind_source_keywords=new Set('abstract as base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern false finally fixed float for foreach goto if implicit in int interface internal is lock long namespace new null object operator out override params private protected public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while add alias and ascending async await by descending dynamic equals from get global group init into join let managed nameof nint not notnull nuint on or orderby partial record remove required scoped select set unmanaged value var when where with yield'.split(' '));
+function rewind_source_reference(word,index){
+  const parts=word.split('.');
+  for(let n=parts.length;n>1;--n){
+    const prefix=parts.slice(0,n).join('.');
+    if(index.full.has(prefix))return prefix;
+  }
+  if(index.simple.has(parts[0])||/^[A-Z][_A-Za-z0-9]*$/.test(parts[0]))return parts[0];
+  return '';
+}
+function rewind_source_render(row,model,range,index,on_reference,budget,search){
+  const text=model.text,out=document.createDocumentFragment();let pending_text='',position=range.from;
+  let hit=search.length?rewind_source_lower_bound(search.hits,range.from-search.length+1):0;
+  const flush=()=>{if(pending_text){out.append(pending_text);pending_text='';}};
+  const append=(value,kind,reference)=>{
+    if(!value)return;const start=position,end=start+value.length;position=end;
+    const active=search.length&&hit<search.hits.length&&search.hits[hit]<end;
+    if((!kind||budget.spans<=0)&&!active){pending_text+=value;return;}
+    flush();let parent=out;
+    if(kind&&budget.spans>0){
+      --budget.spans;parent=document.createElement(reference?'a':'span');parent.className=kind;
+      if(reference){parent.href='#';parent.title='Open exact type '+reference+' in Assemblies';parent.onclick=event=>{event.preventDefault();on_reference(reference);};}
+      out.append(parent);
+    }
+    let at=start;
+    while(search.length&&hit<search.hits.length&&search.hits[hit]<end){
+      const from=Math.max(start,search.hits[hit]),to=Math.min(end,search.hits[hit]+search.length);
+      if(to>from&&(budget.marks>0||hit===search.selected)){
+        parent.append(value.slice(at-start,from-start));const mark=document.createElement('mark');mark.textContent=value.slice(from-start,to-start);
+        if(hit===search.selected)mark.className='rewind-current-hit';else --budget.marks;
+        parent.append(mark);at=to;
+      }
+      if(search.hits[hit]+search.length>end)break;++hit;
+    }
+    parent.append(value.slice(at-start));
+  };
+  const plain=(from,to)=>{
+    const part=text.slice(from,to),pattern=/\b(?:0[xX][\da-fA-F_]+|0[bB][01_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d[\d_]*)?)[fFdDmMuUlL]*\b|\b[_A-Za-z][\w]*(?:\.[_A-Za-z][\w]*)*/g;
+    let offset=0,match;
+    while(budget.spans>0&&(match=pattern.exec(part))){
+      append(part.slice(offset,match.index));const word=match[0];offset=pattern.lastIndex;
+      if((from+match.index===range.from&&range.from>0&&/[\w.]/.test(text[range.from-1]))||(from+offset===range.to&&/[\w.]/.test(text[range.to]||''))){append(word);continue;}
+      if(/^\d/.test(word)){append(word,'c-nm');continue;}
+      if(rewind_source_keywords.has(word)){append(word,'c-kw');continue;}
+      const reference=rewind_source_reference(word,index);
+      if(reference){append(reference,'c-ty',reference);append(word.slice(reference.length));}
+      else if(/^\s*\(/.test(part.slice(offset,offset+24)))append(word,'c-mt');else append(word);
+    }
+    append(part.slice(offset));
+  };
+  let at=range.from,literal=rewind_source_lower_bound(model.literal_ends,at+1);
+  while(literal<model.literal_starts.length&&model.literal_starts[literal]<range.to){
+    const from=Math.max(at,model.literal_starts[literal]),to=Math.min(range.to,model.literal_ends[literal]);
+    plain(at,from);append(text.slice(from,to),model.literal_kinds[literal]);at=to;++literal;
+  }
+  plain(at,range.to);flush();row.append(out);
+}
+function rewind_source_viewport(pre,model,index,on_reference,input,prev,next,counter){
+  const surface=document.createElement('span');surface.className='rewind-source-surface';pre.append(surface);
+  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+  const search={hits:[],length:0,selected:-1};let line_height=21.45,cell=7.8,logical_height=0,logical_width=0,frame=0,search_timer=0,disposed=false,last_key='';
+  const logical_scroll=(physical,logical_size,physical_size,view)=>physical*Math.max(0,logical_size-view)/Math.max(1,physical_size-view);
+  const physical_scroll=(logical,logical_size,physical_size,view)=>logical*Math.max(0,physical_size-view)/Math.max(1,logical_size-view);
+  const dimensions=()=>{
+    const style=getComputedStyle(pre);line_height=parseFloat(style.lineHeight)||parseFloat(style.fontSize)*1.65||21.45;
+    if(ctx){ctx.font=style.font||'13px monospace';cell=ctx.measureText('0000000000').width/10||7.8;}
+    logical_height=model.count*line_height;logical_width=model.max_columns*cell+16;
+    surface.style.height=Math.min(24000000,logical_height)+'px';surface.style.width=Math.max(1,Math.min(24000000,logical_width))+'px';last_key='';
+  };
+  const scroll_state=()=>{
+    const height=pre.clientHeight||Math.min(logical_height,720),width=pre.clientWidth||800;
+    const physical_height=Math.min(24000000,logical_height),physical_width=Math.min(24000000,logical_width);
+    const top=logical_scroll(pre.scrollTop,logical_height,physical_height,height),left=logical_scroll(pre.scrollLeft,logical_width,physical_width,width);
+    return {height,width,physical_height,physical_width,top,left};
+  };
+  const render=()=>{
+    frame=0;if(disposed||!pre.isConnected)return;
+    const view=scroll_state(),first=Math.max(0,Math.floor(view.top/line_height)-8),last=Math.min(model.count,Math.ceil((view.top+view.height)/line_height)+8);
+    const key=[first,last,pre.scrollTop-view.top,pre.scrollLeft-view.left,model.long_lines.size?Math.floor(view.left/cell):0,view.width,search.selected,search.length].join(':');
+    if(key===last_key)return;last_key=key;
+    const fragment=document.createDocumentFragment(),budget={spans:1800,marks:500};
+    for(let line=first;line<last;++line){
+      const range=rewind_source_slice(model,line,view.left/cell,(view.left+view.width)/cell),row=document.createElement('span');row.className='rewind-source-row';row.dataset.line=String(line+1);
+      row.style.top=(line*line_height+pre.scrollTop-view.top)+'px';row.style.left=(8+range.column*cell+pre.scrollLeft-view.left)+'px';row.style.height=line_height+'px';
+      rewind_source_render(row,model,range,index,on_reference,budget,search);fragment.append(row);
+    }
+    surface.replaceChildren(fragment);
+  };
+  const schedule=()=>{if(!disposed&&!frame)frame=requestAnimationFrame(render);};
+  const jump=()=>{
+    if(search.selected<0)return;
+    const offset=search.hits[search.selected],line=Math.max(0,rewind_source_lower_bound(model.starts,offset+1)-1),view=scroll_state();
+    const top=Math.max(0,Math.min(logical_height-view.height,line*line_height-view.height/3));
+    pre.scrollTop=physical_scroll(top,logical_height,view.physical_height,view.height);
+    const x=rewind_source_hit_column(model,line,offset)*cell+8;
+    if(x<view.left||x+cell*search.length>view.left+view.width){const left=Math.max(0,Math.min(logical_width-view.width,x-view.width/3));pre.scrollLeft=physical_scroll(left,logical_width,view.physical_width,view.width);}
+    last_key='';schedule();
+  };
+  const status=()=>{const count=search.hits.length;prev.disabled=next.disabled=!count;counter.textContent=count?(search.selected+1)+' of '+count+' matches':input.value?'No matches':'';};
+  const find=()=>{
+    clearTimeout(search_timer);search_timer=0;search.hits=[];search.length=0;search.selected=-1;
+    const query=input.value;if(query){
+      const expression=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'gi');let found;
+      while((found=expression.exec(model.text)))search.hits.push(found.index);
+      search.length=query.length;
+      if(search.hits.length){const line=Math.min(model.count-1,Math.floor(scroll_state().top/line_height));search.selected=rewind_source_lower_bound(search.hits,model.starts[line]);if(search.selected>=search.hits.length)search.selected=0;}
+    }
+    status();last_key='';if(search.selected>=0)jump();else schedule();
+  };
+  const step=direction=>{if(search_timer){find();return;}if(!search.hits.length)return;search.selected=(search.selected+direction+search.hits.length)%search.hits.length;status();jump();};
+  input.oninput=()=>{clearTimeout(search_timer);search_timer=setTimeout(find,120);};
+  input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();step(event.shiftKey?-1:1);}else if(event.key==='Escape'){input.value='';find();}};
+  prev.onclick=()=>step(-1);next.onclick=()=>step(1);prev.disabled=next.disabled=true;
+  pre.addEventListener('scroll',schedule,{passive:true});
+  const observer=typeof ResizeObserver==='function'?new ResizeObserver(()=>{dimensions();schedule();}):null;
+  dimensions();render();if(observer)observer.observe(pre);else window.addEventListener('resize',schedule);
+  return ()=>{disposed=true;clearTimeout(search_timer);if(frame)cancelAnimationFrame(frame);if(observer)observer.disconnect();else window.removeEventListener('resize',schedule);pre.removeEventListener('scroll',schedule);};
+}
+async function rewind_source_resolve(reference,index,signal){
+  const qualified=reference.includes('.'),cached=(qualified?index.full:index.simple).get(reference)||[];
+  const exact=new Map(),seen=new Set();let cursor='0';
+  for(let page=0;cursor&&page<100;++page){
+    if(seen.has(cursor))throw Error('Type index is incomplete. Retry.');seen.add(cursor);
+    const params=new URLSearchParams({q:reference,limit:'500',cursor});
+    const response=await fetch('/api/allclasses?'+params,{signal,cache:'no-store'});
+    const data=await response.json();
+    if(response.ok===false||!Array.isArray(data.items)||data.indexing===true)throw Error('Type index is unavailable or still loading. Retry.');
+    for(const item of data.items){
+      if(typeof item.a!=='string'||typeof item.name!=='string'||typeof item.ns!=='string')continue;
+      const short=item.name.replace(/`[0-9]+$/,''),full=(item.ns?item.ns+'.':'')+short;
+      if((qualified?full:short)!==reference)continue;
+      exact.set(JSON.stringify([item.a,item.ns,item.name]),item);
+    }
+    cursor=data.next_cursor==null?'':String(data.next_cursor);
+  }
+  if(cursor)throw Error('Type index limit reached; use an exact namespace in Assemblies search.');
+  return [...exact.values()].map(item=>({...item,cached:cached.some(c=>rewind_source_path(item.a,item.ns,item.name)===c.path)}));
+}
+async function rewind_source_navigate(section,reference,index,note,choices){
+  if(section.rewind_type_request)section.rewind_type_request.abort();
+  const controller=new AbortController();section.rewind_type_request=controller;
+  const current=()=>section.isConnected&&section.rewind_type_request===controller;
+  note.textContent='Resolving exact type '+reference+'…';choices.replaceChildren();
+  try{
+    const matches=await rewind_source_resolve(reference,index,controller.signal);if(!current())return;
+    if(!matches.length){note.textContent='No exact live type matches '+reference+'.';return;}
+    const open=async item=>{
+      if(!current())return;
+      await load_cls(null,item.a,item.ns,item.name,true);
+    };
+    if(matches.length===1){await open(matches[0]);return;}
+    note.textContent='Multiple exact types named '+reference+'; choose the namespace and assembly.';
+    for(const item of matches.slice(0,100)){
+      const button=document.createElement('button');button.className='btn';button.textContent=(item.ns?item.ns+'.':'')+item.name+' · '+item.a;button.onclick=()=>open(item);choices.append(button);
+    }
+    if(matches.length>100)note.textContent+=' Showing 100 of '+matches.length+' matches.';
+  }catch(error){if(current())note.textContent=error.message;}
+}
+function rewind_open_class_sources(){
+  const path=rewind_source_path(cur_asm,cur_ns,cur_cls);
+  open_rewind_dump();rewind_el('sources').open=true;rewind_el('filter').value=path;rewind_filter_files();
+}
+async function rewind_show_class_inline(button,automatic=false){
+  const asm=cur_asm,ns=cur_ns,cls=cur_cls,panel=document.getElementById('pnl-code'),metadata=panel.querySelector('#class_source'),pages=panel.querySelector('#class-pages');
+  const generation=rewind_cache_generation;
+  const current=()=>button.isConnected&&cur_asm===asm&&cur_ns===ns&&cur_cls===cls&&generation===rewind_cache_generation;
+  const previous=panel.querySelector('#rewind-class-view');
+  if(previous){if(automatic)return;if(previous.rewind_source_dispose)previous.rewind_source_dispose();if(previous.rewind_type_request)previous.rewind_type_request.abort();const structure=previous.rewind_structure||previous;if(pages)structure.before(pages);structure.before(metadata);if(structure!==previous)structure.remove();previous.remove();button.textContent='Recovered C# · local';return;}
+  let fallback_label='Recovered C# · local';
+  button.disabled=true;button.textContent='Reading cached source…';
+  try{
+    const cached=await rewind_source_cached(generation);if(!current())return;
+    if(!metadata||!cached){if(!automatic)rewind_open_class_sources();return;}
+    const {record,index,by_path}=cached,expected=rewind_source_path(asm,ns,cls),file=by_path.get(expected);
+    if(!file||file.size>2*1024*1024){if(!automatic)rewind_open_class_sources();else{fallback_label=file?'Recovered C# · preview limit':'Recovered C# · not cached';button.title=file?'Source exceeds the safe 2 MiB preview limit. Download the ZIP.':'No recovered source for this exact assembly, namespace and class in the saved analysis.';}return;}
+    const text=await file.text();if(!current())return;
+    const section=document.createElement('section');section.id='rewind-class-view';
+    const note=document.createElement('p');note.className='ws-hint';note.textContent=rewind_cache_text(record,'Recovered local C#');
+    const tools=document.createElement('div');tools.className='rewind-source-tools';
+    const find=document.createElement('input'),prev=document.createElement('button'),next=document.createElement('button'),copy=document.createElement('button'),counter=document.createElement('span');
+    find.type='search';find.className='inp';find.placeholder='Find in C#';find.setAttribute('aria-label','Find in recovered C#');find.maxLength=512;
+    prev.className=next.className=copy.className='btn';prev.textContent='Previous match';next.textContent='Next match';copy.textContent='Copy full C#';counter.setAttribute('role','status');
+    const pre=document.createElement('pre');pre.className='rewind-source-code';pre.setAttribute('aria-label','Recovered C# source');pre.tabIndex=0;pre.style.cssText='max-height:70vh;overflow:auto;position:relative;white-space:pre;font:13px/1.65 Consolas,monospace;';
+    const navigation=document.createElement('p');navigation.className='rewind-source-note';navigation.setAttribute('role','status');navigation.textContent='Select an underlined identifier to resolve its exact type.';
+    const choices=document.createElement('div');choices.className='rewind-source-choices';
+    const structure=document.createElement('details');structure.className='rewind-source-structure';const summary=document.createElement('summary');summary.textContent='Generate Structure · live metadata';structure.append(summary);
+    copy.onclick=async()=>{try{await navigator.clipboard.writeText(text);copy.textContent='Copied full C#';}catch{const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=file.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}};
+    tools.append(find,prev,next,counter,copy);section.append(note,tools,navigation,choices,pre);section.rewind_structure=structure;metadata.before(section,structure);if(pages)structure.append(pages);structure.append(metadata);
+    section.rewind_source_dispose=rewind_source_viewport(pre,rewind_source_model(text),index,reference=>rewind_source_navigate(section,reference,index,navigation,choices),find,prev,next,counter);button.textContent='Show metadata';
+  }catch(error){if(current()&&!automatic)rewind_open_class_sources();}
+  finally{if(button.isConnected&&cur_asm===asm&&cur_ns===ns&&cur_cls===cls){button.disabled=false;if(!panel.querySelector('#rewind-class-view'))button.textContent=fallback_label;}}
+}
+function close_rewind_dump(){
+  const panel=rewind_el('panel');
+  if(!rewind_busy)++rewind_run;
+  rewind_auto_pending=false;++rewind_generation;
+  if(typeof panel.close==='function')panel.close();else panel.removeAttribute('open');
+}
+function rewind_load_files(input){
+  ++rewind_generation;++rewind_cache_generation;
+  rewind_files=Array.from(input.files||[]).filter(file=>/\.cs$/i.test(file.name)||['recovery-report.tsv','recovery-summary.json'].includes(file.name.toLowerCase()));
+  rewind_filter_files();
+}
+const rewind_search_paths=new WeakMap();
+function rewind_filter_files(){
+  ++rewind_generation;
+  const sources=rewind_el('sources');
+  if(sources&&rewind_files.length)sources.open=true;
+  const select=rewind_el('files');select.replaceChildren();
+  rewind_el('preview').value='';
+  const filter=rewind_el('filter').value.trim().toLowerCase();
+  let matches=0;
+  for(let i=0;i<rewind_files.length;i++){
+    const file=rewind_files[i],path=file.webkitRelativePath||file.name;
+    if(filter){
+      let lower=rewind_search_paths.get(file);
+      if(lower===undefined){lower=path.toLowerCase();rewind_search_paths.set(file,lower);}
+      if(!lower.includes(filter))continue;
+    }
+    if(++matches>1000)continue;
+    const option=document.createElement('option');option.value=String(i);option.textContent=path;select.appendChild(option);
+  }
+  select.selectedIndex=-1;
+  rewind_el('status').textContent=matches?Math.min(matches,1000)+' / '+matches+' matches'+(matches>1000?' — narrow the filter.':''):'No matching files.';
+}
+async function rewind_open_selected(){
+  const generation=++rewind_generation;
+  const select=rewind_el('files'),status=rewind_el('status'),preview=rewind_el('preview');
+  const file=select.selectedIndex>=0?rewind_files[Number(select.value)]:null;
+  preview.value='';if(!file)return;
+  if(file.size>2*1024*1024){status.textContent='File exceeds the 2 MiB preview limit. Open it in your local editor.';return;}
+  status.textContent='Reading '+file.name+'…';
+  try{const source=await file.text();if(generation!==rewind_generation)return;preview.value=source;status.textContent=(file.webkitRelativePath||file.name)+' · '+file.size.toLocaleString()+' bytes · reconstructed/local only';}
+  catch(error){if(generation===rewind_generation)status.textContent='Could not read file: '+error.message;}
+}
+
 async function download_dump(){
   const advanced=!!document.getElementById('dump-advanced')?.checked;
   const endpoint=advanced?'/api/dump?advanced=1':'/api/dump';
@@ -2575,7 +3585,7 @@ async function download_dummy_dlls(){
   advancedTitle.textContent='Advanced Dump';
   advancedTitle.style.cssText='font-size:12px;color:var(--fg)';
   const advancedHint=document.createElement('span');
-  advancedHint.textContent='Not ready feature yet, trying to recover code and fields (ig) default values.';
+  advancedHint.textContent='Experimental. Some field defaults may be missing.';
   advancedHint.style.cssText='font-size:12px;line-height:1.4;color:var(--fg-dim)';
   advancedText.append(advancedTitle,advancedHint);
   advancedRow.append(advancedCheck,advancedText);
@@ -2753,46 +3763,164 @@ refresh_freeze();
 let calls_seq=0;
 let calls_items=[];
 let calls_methods=[];
-let calls_timer=null,calls_polling=false;
+let calls_timer=null,calls_polling=false,calls_poll_controller=null;
+let calls_poll_interval=800,calls_poll_wake=false;
 let calls_status_request=0,calls_clear_pending=false,calls_callers_request=0,calls_methods_request=0,calls_methods_total=0;
 let calls_paused=false;
 let calls_time_origin=null;
 const calls_search_cache=new WeakMap();
 const calls_max_ui=4000;
+let calls_log_session=null,calls_log_generation=null,calls_log_latest=0,calls_log_retained=null;
+let calls_log_gaps=0,calls_ui_evicted=0,calls_ui_removed=0,calls_visible_count=0;
+let calls_log_stale=true,calls_status_stale=true,calls_last_status=null;
 
-function calls_on_show(){
-  if(!calls_timer){calls_tick();calls_timer=setInterval(calls_tick,800);}
+function calls_reset_log(cursor=0){
+  calls_items=[];calls_seq=cursor;calls_time_origin=null;calls_log_latest=cursor;
+  calls_log_gaps=0;calls_ui_evicted=0;calls_ui_removed=0;calls_visible_count=0;calls_log_retained=null;
 }
 
+function calls_ingest_log(data){
+  const latest=data.latest??data.seq,cursor=data.seq;
+  if(!Array.isArray(data.items)||!Number.isSafeInteger(latest)||!Number.isSafeInteger(cursor)||cursor<0||latest<cursor)throw Error('Invalid log cursor');
+  const identified=typeof data.session==='string'&&Number.isSafeInteger(data.generation);
+  const baseline=Number.isSafeInteger(data.cleared_through)&&data.cleared_through>=0&&data.cleared_through<=cursor?data.cleared_through:0;
+  const changed=identified&&calls_log_session!==null&&(data.session!==calls_log_session||data.generation!==calls_log_generation);
+  if(changed||latest<calls_seq){
+    calls_reset_log(baseline);
+    if(identified){calls_log_session=data.session;calls_log_generation=data.generation;}
+    calls_log_latest=latest;
+    calls_log_retained=Number.isSafeInteger(data.retained)?data.retained:null;
+    return true;
+  }
+  const initial=identified&&calls_log_session===null;
+  let previous=initial?Math.max(calls_seq,baseline):calls_seq;
+  if(cursor<previous)throw Error('Log cursor regressed');
+  for(const row of data.items){
+    if(!row||!Number.isSafeInteger(row.s)||row.s<=previous||row.s>cursor)throw Error('Invalid log sequence');
+    previous=row.s;
+  }
+  if(initial){
+    calls_log_session=data.session;calls_log_generation=data.generation;
+    calls_seq=Math.max(calls_seq,baseline);
+  }
+  previous=calls_seq;
+  for(const row of data.items){
+    calls_log_gaps+=row.s-previous-1;previous=row.s;
+    if(data.methods&&data.methods[row.m])Object.assign(row,data.methods[row.m]);
+  }
+  calls_log_gaps+=cursor-previous;
+  if(data.items.length){
+    if(calls_time_origin===null)calls_time_origin=data.items[0].t;
+    const merged=calls_items.concat(data.items);
+    calls_ui_evicted+=Math.max(0,merged.length-calls_max_ui);
+    calls_items=merged.slice(-calls_max_ui);
+  }
+  calls_seq=cursor;
+  calls_log_latest=latest;
+  calls_log_retained=Number.isSafeInteger(data.retained)?data.retained:null;
+  return data.items.length>0;
+}
+
+function calls_refresh_log_summary(){
+  const marker=document.getElementById('calls-log-coverage');
+  if(!marker)return;
+  const backlog=Math.max(0,calls_log_latest-calls_seq);
+  let text=calls_visible_count+' / '+calls_items.length+' rows';
+  if(calls_items.length>calls_visible_count)text+=' · '+(calls_items.length-calls_visible_count)+' hidden by filter';
+  if(calls_log_retained!==null)text+=' · '+calls_log_retained+' on device';
+  if(backlog)text+=' · '+backlog+' pending';
+  if(calls_log_gaps)text+=' · '+calls_log_gaps+' missing';
+  if(calls_ui_evicted)text+=' · '+calls_ui_evicted+' evicted from browser';
+  if(calls_ui_removed)text+=' · '+calls_ui_removed+' removed by Ignore';
+  if(marker.textContent!==text)marker.textContent=text;
+}
+
+function calls_panel_active(){
+  return !!document.getElementById('pnl-calls')?.classList.contains('active');
+}
+function calls_next_poll_delay(current,activity,failed){
+  if(activity)return 800;
+  if(failed)return Math.min(3200,Math.max(1600,current*2));
+  return Math.min(3200,Math.max(800,current+800));
+}
+function calls_poll_activity(previous,current,new_rows){
+  if(new_rows||calls_log_latest>calls_seq)return true;
+  if(!current)return false;
+  if(current.job?.running||current.scene?.queued>0)return true;
+  if(!previous)return true;
+  if(current.paused!==previous.paused)return true;
+  const keys=current.paused?['recorded','occupied','hooked']:['hits','recorded','muted','dropped','occupied','hooked'];
+  if(keys.some(key=>current[key]!==previous[key]))return true;
+  return ['classes','matched','queued','hooked','failed'].some(key=>current.scene?.[key]!==previous.scene?.[key]);
+}
+function calls_schedule_poll(delay){
+  if(calls_timer!==null)clearTimeout(calls_timer);
+  calls_timer=null;
+  if(!calls_panel_active()||document.hidden)return;
+  calls_timer=setTimeout(()=>{calls_timer=null;calls_tick();},delay);
+}
+function calls_on_show(){
+  calls_poll_interval=800;
+  if(calls_timer!==null)clearTimeout(calls_timer);
+  calls_timer=null;
+  if(!calls_panel_active()||document.hidden)return;
+  if(calls_polling){calls_poll_wake=true;return;}
+  calls_tick();
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    if(calls_timer!==null)clearTimeout(calls_timer);
+    calls_timer=null;
+    calls_poll_controller?.abort();
+  }else if(calls_panel_active())calls_on_show();
+});
+
 async function calls_tick(){
-  if(!document.getElementById('pnl-calls').classList.contains('active')){clearInterval(calls_timer);calls_timer=null;return;}
-  if(calls_polling||document.hidden)return;
+  if(!calls_panel_active()||document.hidden){
+    if(calls_timer!==null)clearTimeout(calls_timer);
+    calls_timer=null;return;
+  }
+  if(calls_polling)return;
   calls_polling=true;
   const feed=document.getElementById('calls-feed');
   const controller=new AbortController();
+  calls_poll_controller=controller;
   const timeout=setTimeout(()=>controller.abort(),6000);
+  let activity=false,failed=false;
   try{
     const epoch=calls_epoch;
+    const previous=calls_last_status;
     const response=await fetch('/api/calls/log?since='+calls_seq+'&compact=1',{signal:controller.signal,cache:'no-store'});
     const data=await response.json();
     if(response.ok===false||data.error||!Array.isArray(data.items))throw Error(data.error||'Log unavailable');
-    if(epoch!==calls_epoch)return;
-    const reset=data.latest<calls_seq||(data.latest===0&&calls_items.length>0);
-    if(reset){calls_items=[];calls_seq=0;calls_time_origin=null;}
-    if(data.items.length){
-      if(data.methods)for(const row of data.items)Object.assign(row,data.methods[row.m]);
-      if(calls_time_origin===null)calls_time_origin=data.items[0].t;
-      calls_items=calls_items.concat(data.items).slice(-calls_max_ui);
-      calls_seq=data.seq;
-    }
-    if(reset||data.items.length)calls_render();
+    if(epoch!==calls_epoch){activity=true;return;}
+    const new_rows=calls_ingest_log(data);
+    if(new_rows)calls_render();
+    else calls_refresh_log_summary();
+    calls_log_stale=false;
     feed.textContent='Log connected';
     feed.removeAttribute('data-stale');
     await calls_poll_status(controller.signal);
+    activity=calls_poll_activity(previous,calls_last_status,new_rows||data.items.length>0);
+    failed=calls_status_stale;
   }catch(error){
-    feed.textContent='Log unavailable · showing last received rows';
-    feed.setAttribute('data-stale','');
-  }finally{clearTimeout(timeout);calls_polling=false;}
+    if(!document.hidden&&calls_panel_active()){
+      calls_log_stale=true;failed=true;
+      calls_status_stale=true;
+      const marker=document.getElementById('calls-status-state');
+      if(marker)marker.textContent='Offline';
+      feed.textContent='Log unavailable';
+      feed.setAttribute('data-stale','');
+    }
+  }finally{
+    clearTimeout(timeout);
+    if(calls_poll_controller===controller)calls_poll_controller=null;
+    calls_polling=false;
+    const wake=calls_poll_wake;calls_poll_wake=false;
+    calls_poll_interval= wake?800:calls_next_poll_delay(calls_poll_interval,activity,failed);
+    if(!calls_log_stale&&calls_panel_active()&&!document.hidden)feed.textContent='Log connected · refresh '+(calls_poll_interval/1000).toFixed(1)+' s';
+    calls_schedule_poll(wake?0:calls_poll_interval);
+  }
 }
 
 async function calls_poll_status(signal){
@@ -2801,27 +3929,51 @@ async function calls_poll_status(signal){
   const s=await fetch('/api/calls/status',{signal,cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
   if(request!==calls_status_request)return;
   if(!s||typeof s.hooked!=='number'||typeof s.capacity!=='number'){
-    marker.textContent='Capture status unavailable · showing last received status';
+    calls_status_stale=true;
+    marker.textContent='Status unavailable';
     return;
   }
+  calls_status_stale=false;
+  calls_last_status=s;
   marker.textContent='';
   calls_paused=s.paused;
   const total=document.getElementById('calls-total-limit');
   if(total && document.activeElement!==total && s.total_limit!=null)total.value=s.total_limit;
+  const rate=document.getElementById('calls-limit');
+  if(rate && document.activeElement!==rate && s.limit!=null)rate.value=s.limit;
   let pb=document.getElementById('calls-pause-btn');
-  pb.innerHTML=s.paused?' Resume':' Pause';
+  const pause_markup=s.paused?' Resume':' Pause';
+  if(pb.innerHTML!==pause_markup)pb.innerHTML=pause_markup;
   calls_scene_on=!!(s.scene&&s.scene.on);
+  for(const key of ['calls-seconds','calls-capacity','calls-auto','scene_classes']){
+    const control=document.getElementById(key);
+    if(control)control.disabled=calls_scene_on;
+  }
   let sb=document.getElementById('calls-scene-btn');
-  if(sb)sb.innerHTML=calls_scene_on?' Stop scene watch':' Watch scene';
-  let st=`${s.hooked} methods watched · ${s.occupied??s.hooked}/${s.capacity} slots used · ${s.callback_errors} capture errors · ${s.busy||0} busy · ${s.reentered||0} reentrant`;
+  const scene_markup=calls_scene_on?' Stop scene':' Watch scene';
+  if(sb&&sb.innerHTML!==scene_markup)sb.innerHTML=scene_markup;
+  let st=`${s.hooked} methods watched · ${s.capacity?'limit '+s.capacity:'unlimited'}`;
+  if(Number.isSafeInteger(s.ignored))st+=' · '+s.ignored+' ignored';
+  if(s.paused)st+=' · capture paused';
+  if(s.scene?.on&&s.scene.queued)st+=' · '+s.scene.queued+' queued';
+  if(s.scene?.ignore_left)st+=' · Ignoring '+s.scene.ignore_left+'s';
+  st+='<span class="calls_detail">';
+  if(Number.isSafeInteger(s.hits)&&Number.isSafeInteger(s.recorded)&&Number.isSafeInteger(s.muted)&&Number.isSafeInteger(s.dropped))
+    st+=` | ${s.hits} hits · ${s.recorded} recorded · ${s.muted} muted · ${s.dropped} dropped`;
+  st+=` | ${s.callback_errors||0} capture errors · ${s.busy||0} busy · ${s.reentered||0} reentrant`;
+  if(s.unsafe_skipped)st+=' · '+s.unsafe_skipped+' unsafe skips (session)';
+  if(s.installed)st+=' · '+s.installed+' installed (session)';
   if(s.throttled)st+=' · '+s.throttled+' over total limit';
-  if(s.occupied>=s.capacity)st+=' · Slots full. Ignoring hides calls but keeps hooks installed.';
+  if(s.capacity&&s.hooked>=s.capacity)st+=' · Limit reached.';
   if(s.scene&&s.scene.on)st+=` | scene: ${s.scene.matched??s.scene.classes} of ${s.scene.classes} classes matched, ${s.scene.excluded||0} lifecycle/constructor exclusions, ${s.scene.queued} queued, ${s.scene.failed} skipped`;
-  if(s.scene&&s.scene.main_thread_error)st+=' | '+esc(s.scene.main_thread_error)+' (hooking from a background thread)';
+
   if(s.targets&&s.targets.length)st+=' | '+s.targets.map(t=>`${esc(t.label)} (${t.count}) <a href="#" style="color:var(--mth)" onclick="calls_unwatch(${t.id});return false;">x</a>`).join(', ');
+  st+='</span>';
+  if(s.scene?.main_thread_error)st+=' | '+esc(s.scene.main_thread_error);
   if(s.job&&s.job.running)st+=` | hooking ${s.job.done}/${s.job.total} (ok ${s.job.hooked}, failed ${s.job.failed})`;
   else if(s.job&&s.job.error)st+=' | '+esc(s.job.error);
-  document.getElementById('calls-status').innerHTML=st;
+  const status_view=document.getElementById('calls-status');
+  if(status_view.calls_markup!==st){status_view.innerHTML=st;status_view.calls_markup=st;}
 }
 
 async function calls_watch(){
@@ -2833,24 +3985,41 @@ async function calls_watch(){
   calls_on_show();
 }
 
-let calls_scene_on=false;
+let calls_scene_on=false,calls_switching=false;
 async function calls_toggle_scene(){
+  if(calls_switching)return;
   let on=!calls_scene_on;
+  const capacity=document.getElementById('calls-capacity').valueAsNumber;
+  const ignore_seconds=document.getElementById('calls-seconds')?.valueAsNumber??10;
+  if(on&&(!Number.isInteger(ignore_seconds)||ignore_seconds<0||ignore_seconds>86400))return alert('Enter 0–86400 seconds.');
+  if(on){
+    if(!Number.isSafeInteger(capacity)||capacity<0)return alert('Enter a whole number or 0 for unlimited.');
+    if((capacity===0||capacity>64)&&!confirm('Watching more than 64 methods can cause lag or crash the game. Continue?'))return;
+  }
   let auto=document.getElementById('calls-auto').checked;
-  let r=await fetch('/api/calls/scene',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on,auto,classes:document.getElementById('scene_classes').value.trim()})}).then(r=>r.json()).catch(()=>null);
-  if(!r){alert('Request failed');return;}
-  calls_on_show();
-  calls_poll_status();
+  const button=document.getElementById('calls-scene-btn');
+  calls_switching=true;
+  if(button)button.disabled=true;
+  try{
+    let r=await fetch('/api/calls/scene',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on,auto,capacity,ignore_seconds,classes:document.getElementById('scene_classes').value.trim()})}).then(r=>r.json()).catch(()=>null);
+    if(!r||r.error){alert(r?.error||'Request failed');return;}
+    if(typeof r.on==='boolean')calls_scene_on=r.on;
+    calls_on_show();
+    await calls_poll_status();
+  }finally{
+    calls_switching=false;
+    if(button)button.disabled=false;
+  }
 }
 
 async function calls_unwatch(target){
   await fetch('/api/calls/unwatch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target})});
-  calls_poll_status();
+  calls_on_show();calls_poll_status();
 }
 
 async function calls_toggle_pause(){
   let r=await fetch('/api/calls/pause',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({paused:!calls_paused})}).then(r=>r.json());
-  calls_paused=r.paused;calls_poll_status();
+  calls_paused=r.paused;calls_on_show();calls_poll_status();
 }
 
 async function calls_clear(){
@@ -2862,7 +4031,10 @@ async function calls_clear(){
     const response=await fetch('/api/calls/clear',{method:'POST'});
     const data=await response.json();
     if(!response.ok||!data.ok)throw Error(data.error||'Request failed');
-    ++calls_epoch;calls_items=[];calls_seq=0;calls_time_origin=null;calls_render();
+    ++calls_epoch;
+    calls_reset_log(Number.isSafeInteger(data.seq)?data.seq:0);
+    if(typeof data.session==='string'&&Number.isSafeInteger(data.generation)){calls_log_session=data.session;calls_log_generation=data.generation;}
+    calls_render();
   }catch(error){alert('Could not clear calls: '+error.message);}
   finally{calls_clear_pending=false;button.disabled=false;}
 }
@@ -2888,7 +4060,11 @@ async function calls_ignore_one(id,ignored){
     const result=await response.json();
     if(!response.ok||!result.ok||result.changed===0)throw Error(result.error||'No active method matched. Refresh Methods.');
     ++calls_epoch;
-    if(ignored)calls_items=id===null?[]:calls_items.filter(item=>item.m!==id);
+    if(ignored){
+      const before=calls_items.length;
+      calls_items=id===null?[]:calls_items.filter(item=>item.m!==id);
+      calls_ui_removed+=before-calls_items.length;
+    }
     calls_render();
     if(document.getElementById('callsMethodsModal').classList.contains('open'))calls_show_methods(document.getElementById('ignored_only').checked);
   }catch(error){alert('Cannot change logging. '+error.message);}
@@ -3783,7 +4959,13 @@ async function ftrack_clear(){
   }finally{ftrack_clear_pending=false;button.disabled=false;}
 }
 
-function ic(n){return n==='chevron-right'?'▶︎':'';}
+function inspector_icon(key){
+  return `<i class="dn_icon dn_${key==='property'?'prop':key}" aria-hidden="true"></i>`;
+}
+function ic(n){
+  if(n==='chevron-right')return '▶︎';
+  return inspector_icon(({'external-link':'external',eye:'preview','eye-off':'hidden','gamepad-2':'gamepad','mouse-pointer-click':'mouse','refresh-cw':'refresh'})[n]||n);
+}
 
 let mgr_request=null,mgr_action=null,mgr_manual_output=false,mgr_unsaved_options=false;
 const mgr_el=id=>document.getElementById('mgr-'+id);
@@ -3897,7 +5079,7 @@ async function mgr_run_auto(){
   if(await mgr_submit('run','/api/manager/run_auto_lua'))await mgr_refresh(true);
 }
 setInterval(()=>{if(!document.hidden)mgr_refresh();},2000);
-const cls_icon={class:'box',struct:'square',enum:'list',interface:'circle-dot'};
+
 
 function side_tab(id){
   document.querySelectorAll('.side-tab').forEach(t=>t.classList.toggle('active',t.dataset.t===id));
@@ -3905,62 +5087,110 @@ function side_tab(id){
   if(id==='search')document.getElementById('msearch-q').focus();
 }
 
-function asm_node(a,open){
-  return `<ul class="tree-node"><div class="tree-nc" onclick="toggle_asm(this,'${esc(a)}')"><span class="arr${open?' open':''}">${ic('chevron-right')}</span><div class="ico">${ic('package')}</div><span class="nm">${esc(a)}</span></div><div class="kids${open?' open':''}"></div></ul>`;
-}
-
-function cls_node(asm,c){
-  let t=c.t||'class';
-  let badge=t!=='class'?`<span class="mono-tag">${esc(t)}</span>`:'';
-  return `<div class="tree-nc" onclick="load_cls(this,'${esc(asm)}','${esc(c.ns||'')}','${esc(c.name)}')"><span class="arr"></span><div class="ico t-${t==='interface'?'iface':t}">${ic(cls_icon[t]||'box')}</div><span class="nm">${esc(c.name)}</span>${badge}</div>`;
-}
-
-function ns_node(ns,inner,open,count){
-  return `<ul class="tree-node"><div class="tree-nc" onclick="toggle_ns(this)"><span class="arr${open?' open':''}">${ic('chevron-right')}</span><div class="ico">${ic('folder')}</div><span class="nm">${esc(ns||'(global)')}</span><span class="cnt">${count}</span></div><div class="kids${open?' open':''}">${inner}</div></ul>`;
-}
-
-function group_by_ns(list){
-  let by_ns=Object.create(null);
-  for(let c of list){let ns=c.ns||'';(by_ns[ns]=by_ns[ns]||[]).push(c);}
-  return by_ns;
-}
-
-function render_ns_groups(asm,list,open){
-  let by_ns=group_by_ns(list),h='';
-  for(let ns of Object.keys(by_ns).sort()){
-    let items=by_ns[ns].sort((a,b)=>a.name.localeCompare(b.name));
-    h+=ns_node(ns,items.map(c=>cls_node(asm,c)).join(''),open,items.length);
+const assembly_icons={"assembly":["#c9a1f2","assembly"],"namespace":["#dedede","namespace"],"class":["#62d1b3","component"],"struct":["#83c8eb","struct"],"enum":["#eebb72","enum"],"interface":["#9ccfff","interface"],"method":["#bc97ef","method"],"field":["#85b9eb","field"],"property":["#edc276","prop"],"event":["#ffda67","event"]};
+let assembly_rows=[],assembly_roots=[],assembly_selection=null,tree_revision=0;
+const tree_height=24;
+function rebuild_assemblies(){
+  assembly_rows=[];
+  function append(node){
+    assembly_rows.push(node);
+    if(node.open&&node.children)node.children.forEach(append);
   }
-  return h;
+  assembly_roots.forEach(append);
+  paint_assemblies();
 }
-
+function paint_assemblies(){
+  const root=document.getElementById('tree-root');
+  const first=Math.max(0,Math.floor(root.scrollTop/tree_height)-4);
+  const end=Math.min(assembly_rows.length,first+Math.ceil(root.clientHeight/tree_height)+9);
+  const layer=document.createElement('div');
+  layer.style.cssText='position:relative;height:'+assembly_rows.length*tree_height+'px';
+  for(let i=first;i<end;i++){
+    const node=assembly_rows[i], row=document.createElement('button');
+    const [color,icon]=assembly_icons[node.kind];
+    row.className='tree-nc'+(assembly_selection===node?' active':'');
+    row.style.cssText='position:absolute;width:100%;border:0;text-align:left;font:13px monospace;top:'+i*tree_height+'px;height:'+tree_height+'px;padding-left:'+(4+node.depth*16)+'px';
+    row.title=node.error||node.label;
+    if(node.depth<3)row.setAttribute('aria-expanded',String(!!node.open));
+    row.innerHTML='<span style="width:16px;flex:none">'+(node.busy?'…':node.error?'!':node.depth===3?'':node.open?'▾':'▸')+'</span><i class="dn_icon dn_'+icon+'" aria-hidden="true"></i>';
+    const label=document.createElement('span');
+    label.style.color=node.depth===1?'#eccc70':node.kind==='method'?'#efa657':color;
+    label.textContent=node.label;
+    row.append(label);
+    row.onclick=()=>open_assembly_row(node);
+    layer.append(row);
+  }
+  root.replaceChildren(layer);
+}
+function namespace_rows(asm,list,open){
+  const groups=new Map();
+  for(const item of list){
+    if(!item||typeof item.name!=='string')continue;
+    const ns=item.ns||'';
+    if(!groups.has(ns))groups.set(ns,[]);
+    const kind=['enum','interface','struct'].includes(item.t)?item.t:'class';
+    groups.get(ns).push({asm,ns,kind,label:item.name,depth:2});
+  }
+  return [...groups.keys()].sort().map(ns=>{
+    const children=groups.get(ns).sort((a,b)=>a.label.localeCompare(b.label));
+    return {kind:'namespace',depth:1,label:(ns||'(global)')+'  '+children.length,children,open};
+  });
+}
+function member_rows(owner,data){
+  const result=[];
+  for(const [key,kind] of [['fields','field'],['props','property'],['methods','method'],['events','event']]){
+    for(const entry of data[key]||[]){
+      const suffix=kind==='method'?'('+(entry.params||[]).map(p=>p.t).join(', ')+')':'';
+      const type=entry.ret||entry.type;
+      result.push({kind,depth:3,owner,index:result.length,label:entry.name+suffix+(type?' : '+type:'')});
+    }
+  }
+  return result;
+}
+async function open_assembly_row(node){
+  if(node.busy)return;
+  const revision=tree_revision;
+  assembly_selection=node;
+  node.error='';
+  if(node.depth===3){
+    paint_assemblies();
+    const owner=node.owner;
+    return load_cls(null,owner.asm,owner.ns,owner.label,true,node.index);
+  }
+  node.open=!node.open;
+  if(!node.open||node.children)return rebuild_assemblies();
+  node.busy=true;
+  paint_assemblies();
+  try{
+    if(node.depth===0){
+      const response=await fetch('/api/classes?a='+encodeURIComponent(node.label));
+      const data=await response.json();
+      if(!response.ok||!Array.isArray(data))throw Error('Classes unavailable');
+      node.children=namespace_rows(node.label,data,data.length<300);
+    }else{
+      const data=await load_cls(null,node.asm,node.ns,node.label);
+      if(!data){node.open=false;return;}
+      node.children=member_rows(node,data);
+    }
+  }catch(error){node.error=error.message;node.open=false;}
+  finally{
+    node.busy=false;
+    if(revision===tree_revision)rebuild_assemblies();
+  }
+}
 async function init(){
   if(window.asm_list)return;
+  const root=document.getElementById('tree-root');
   try{
-    let asms=await fetch('/api/assemblies').then(r=>r.json());
-    window.asm_list=asms;
-    document.getElementById('tree-root').innerHTML=asms.map(a=>asm_node(a,false)).join('');
-  }catch(e){document.getElementById('tree-root').textContent='Assemblies unavailable. Reload after startup.';}
+    const response=await fetch('/api/assemblies');
+    const list=await response.json();
+    if(!Array.isArray(list))throw Error();
+    window.asm_list=list;
+    root.onscroll=paint_assemblies;
+    new ResizeObserver(()=>{if(assembly_rows.length)paint_assemblies();}).observe(root);
+    await tree_filter_apply();
+  }catch(error){root.textContent='Assemblies unavailable. Reload after startup.';}
 }
-
-async function toggle_asm(el,asm){
-  let kids=el.nextElementSibling,arr=el.querySelector('.arr');
-  if(kids.classList.contains('open')){kids.classList.remove('open');arr.classList.remove('open');return;}
-  if(!kids.innerHTML.trim()){
-    let classes=await fetch(`/api/classes?a=${encodeURIComponent(asm)}`).then(r=>r.json());
-    kids.innerHTML=render_ns_groups(asm,classes,false);
-  }
-  kids.classList.add('open');arr.classList.add('open');
-}
-
-function path_match(a,ns,name,p){
-  let has=(s,q)=>!q||String(s||'').toLowerCase().includes(q);
-  if(p.length===0)return true;
-  if(p.length===1)return has(a,p[0])||has(ns,p[0])||has(name,p[0]);
-  if(p.length===2)return has(a,p[0])&&(has(ns,p[1])||has(name,p[1]));
-  return has(a,p[0])&&has(ns,p[1])&&has(name,p[2]);
-}
-
 async function class_page_search(params,limit){
   const items=[];
   let cursor='0';
@@ -3979,23 +5209,30 @@ let tree_timer=null;
 function tree_filter_input(){clearTimeout(tree_timer);tree_timer=setTimeout(tree_filter_apply,140);}
 
 async function tree_filter_apply(){
-  let q=document.getElementById('tree-q').value.trim();
-  let root=document.getElementById('tree-root');
-  if(!q){root.innerHTML=(window.asm_list||[]).map(a=>asm_node(a,false)).join('');return;}
-  let res;
-  try{res=await class_page_search({path:q},3000);}
-  catch(error){root.textContent=error.message;return;}
-  if(document.getElementById('tree-q').value.trim()!==q)return;
-  let by_asm=Object.create(null);
-  for(let c of res)(by_asm[c.a]=by_asm[c.a]||[]).push(c);
-  let h='',many=res.length>300;
-  for(let a of Object.keys(by_asm).sort()){
-    h+=`<ul class="tree-node"><div class="tree-nc" onclick="toggle_ns(this)"><span class="arr open">${ic('chevron-right')}</span><div class="ico">${ic('package')}</div><span class="nm">${esc(a)}</span><span class="cnt">${by_asm[a].length}</span></div><div class="kids open">${render_ns_groups(a,by_asm[a],!many)}</div></ul>`;
+  const revision=++tree_revision;
+  const root=document.getElementById('tree-root'),input=document.getElementById('tree-q');
+  const q=input.value.trim();
+  root.scrollTop=0;
+  assembly_selection=null;
+  assembly_rows=[];
+  root.textContent=q?'Searching…':'';
+  if(!q){
+    assembly_roots=(window.asm_list||[]).map(label=>({label,kind:'assembly',depth:0}));
+    return rebuild_assemblies();
   }
-  root.innerHTML=h||'<div class="ws-hint">No classes match</div>';
+  try{
+    const hits=await class_page_search({path:q},3000);
+    if(revision!==tree_revision||q!==input.value.trim())return;
+    const groups=new Map();
+    for(const item of hits){
+      if(!groups.has(item.a))groups.set(item.a,[]);
+      groups.get(item.a).push(item);
+    }
+    assembly_roots=[...groups].map(([label,list])=>({label,kind:'assembly',depth:0,open:true,children:namespace_rows(label,list,true)}));
+    rebuild_assemblies();
+    if(!hits.length)root.textContent='No matching types';
+  }catch(error){if(revision===tree_revision)root.textContent=error.message;}
 }
-
-function toggle_ns(el){el.nextElementSibling.classList.toggle('open');el.querySelector('.arr').classList.toggle('open');}
 
 const ms={kinds:{class:true,method:true,field:true,property:true},hits:[],seq:0,timer:null};
 
@@ -4124,13 +5361,14 @@ function format_code(d){
     let addr=m.addr?` <span class="c-cm">// ${esc(m.addr)}</span>`:'';
     lines.push(`${ind}    <span class="c-kw">public</span>${st} ${code_hl_type(m.ret)} <span class="c-mt">${esc(m.name)}</span>(${prms}) {}${addr}`);
   }
+  for(const entry of d.events||[])lines.push(`${ind}    <span class="c-kw">event</span> <span class="k-event">${esc(entry.name)}</span>;`);
   lines.push(ind+'}');
   if(ns)lines.push('}');
   return lines.join('\n');
 }
 
 let class_request=null;
-async function load_cls(el,asm,ns,name){
+async function load_cls(el,asm,ns,name,metadata_only=false,member_index=0){
   if(class_request)class_request.abort();
   const controller=new AbortController();
   class_request=controller;
@@ -4144,30 +5382,32 @@ async function load_cls(el,asm,ns,name){
   status.className='empty-pane';
   status.setAttribute('role','status');
   status.textContent='Loading '+(ns?ns+'.':'')+name+'…';
-  panel.replaceChildren(status);
+  panel.querySelector('#rewind-class-view')?.rewind_source_dispose?.();panel.replaceChildren(status);
   const current=()=>class_request===controller&&cur_asm===asm&&cur_ns===ns&&cur_cls===name;
   try{
-    const params=new URLSearchParams({a:asm,ns,n:name});
+    const params=new URLSearchParams({a:asm,ns,n:name});if(metadata_only)params.set('values','0');
     const response=await fetch('/api/class?'+params,{signal:controller.signal});
     const d=await response.json();
     if(!current())return;
-    if(response.ok===false||d?.error||!d?.name||['fields','props','methods'].some(key=>d[key]!=null&&!Array.isArray(d[key])))
+    if(response.ok===false||d?.error||!d?.name||['fields','props','methods','events'].some(key=>d[key]!=null&&!Array.isArray(d[key])))
       throw Error(d?.error||'Invalid class metadata');
+    if(metadata_only&&(d.asm!==asm||d.ns!==ns||d.name!==name))throw Error('Exact type metadata did not match the selected class');
     let bar=`<div class="mem-bar" style="white-space:normal;position:sticky;top:-8px;margin:-8px -12px 8px;">
       <span class="mem-title grow">${esc((ns?ns+'.':'')+name)}</span><small>${esc(d.asm||asm)}</small>
       <button class="btn btn-sm" onclick="highlight_class(this)" title="Show up to 64 active scene objects of this type">Highlight</button>
       <button class="btn btn-sm" onclick="clear_highlight(this)">Clear highlight</button>
+      <button class="btn btn-sm" data-rewind-source onclick="rewind_show_class_inline(this)">Recovered C# · local</button>
       <button class="btn btn-sm" onclick="fieldSignature()">Generate Signature</button>
       <button class="btn btn-sm" onclick="switch_tab('inst')">${ic('database')} Instances</button>
       <button class="btn btn-sm btn-blu" onclick="open_static_controller()">${ic('gamepad-2')} Inspect static</button>
       <button class="btn btn-sm" onclick="calls_watch_class('${esc(ns)}','${esc(name)}')">${ic('eye')} Watch all</button>
     </div>`;
-    const groups=['fields','props','methods'];
+    const groups=['fields','props','methods','events'];
     const total=groups.reduce((sum,key)=>sum+(d[key]?.length||0),0), page_size=300;
     panel.innerHTML=bar+(d.values===false?'<div role="status" class="ws-hint">Metadata only: static values unavailable.</div>':'')
       +'<div hidden id="field-signature"></div><div class="paged_tools" id="class-pages" hidden><span></span><button class="btn">Previous members</button><button class="btn">Next members</button></div><pre id="class_source"></pre>';
     const pages=panel.querySelector('#class-pages'),code=panel.querySelector('#class_source'),[prev,next]=pages.querySelectorAll('button');
-    let page=0;
+    let page=Math.floor(member_index/page_size);
     const render=()=>{
       const start=page*page_size,end=Math.min(total,start+page_size),slice={...d};
       let offset=0;
@@ -4177,6 +5417,10 @@ async function load_cls(el,asm,ns,name){
         offset+=members.length;
       }
       code.innerHTML=format_code(slice);
+      if(arguments.length>5&&member_index>=start&&member_index<end){
+        const hit=code.querySelectorAll('.k-field,.k-property,.c-mt,.k-event')[member_index-start];
+        if(hit){hit.style.background='var(--sel)';hit.scrollIntoView({block:'nearest'});}
+      }
       for(const button of code.querySelectorAll('[data-pattern]'))button.onclick=()=>fieldSignature(slice.fields[Number(button.dataset.pattern)]);
       pages.hidden=total<=page_size;
       pages.querySelector('span').textContent=(start+1)+'–'+end+' of '+total+' members';
@@ -4185,6 +5429,9 @@ async function load_cls(el,asm,ns,name){
     prev.onclick=()=>{if(page){--page;render();}};
     next.onclick=()=>{if((page+1)*page_size<total){++page;render();}};
     render();
+    const recovered=panel.querySelector('[data-rewind-source]');
+    if(recovered&&current()&&arguments.length<6)await rewind_show_class_inline(recovered,true);
+    if(current())return d;
   }catch(error){
     if(!current())return;
     status.textContent='Could not load class: '+error.message+' ';
@@ -4268,7 +5515,7 @@ function insp_render(){
   let full=(d.ns?d.ns+'.':'')+d.name;
   let inst=/^0x0*$/.test(insp.addr)||document.getElementById('ctrl-static').checked?'static (no instance)':'instance '+esc(insp.addr);
   let seg=(id,l)=>`<button class="${insp.scope===id?'on':''}" onclick="insp_scope('${id}')">${l}</button>`;
-  let chip=(k,l)=>`<span class="chip k-${k}${insp.kinds[k]?' on':''}" onclick="insp_kind('${k}')"><span class="sq"></span>${l}</span>`;
+  let chip=(k,l)=>`<span class="chip k-${k}${insp.kinds[k]?' on':''}" onclick="insp_kind('${k}')">${inspector_icon(k)}${l}</span>`;
   box.innerHTML=`<div class="mem-head"><div class="mem-title">${esc(full)}</div><div class="mem-sub">Assembly: ${esc(d.asm||insp.asm)} &middot; ${inst}</div></div>
   <div class="mem-bar"><span class="mem-name"><span class="lab">Filter</span></span>
     <input class="inp grow" id="insp-filter" placeholder="Filter names..." value="${esc(insp.filter)}" oninput="insp.filter=this.value;insp_list()">
@@ -4332,7 +5579,7 @@ function insp_list(){
 function field_row(f,kind){
   let da=`data-addr="${esc(insp.addr)}" data-tt="instance" data-pid="${esc(f.name)}" data-vt="${esc(f.type)}" data-ip="${f.isProp?'true':'false'}" data-static="${f.static?'true':'false'}"`;
   let dis=f.canWrite===false?'disabled':'';
-  return `<div class="mrow"><div class="mn k-${kind}"><span class="d">${esc(f.decl||insp.cls)}.</span>${esc(f.name)}${f.static?'<span class="sc">static</span>':''}</div><div class="mv"><div class="mline"><span class="ty">${esc(insp_short(f.type))}</span>${value_inner(f,da,dis)}</div></div></div>`;
+  return `<div class="mrow"><div class="mn k-${kind}">${inspector_icon(kind)}<span class="d">${esc(f.decl||insp.cls)}.</span>${esc(f.name)}${f.static?'<span class="sc">static</span>':''}</div><div class="mv"><div class="mline"><span class="ty">${esc(insp_short(f.type))}</span>${value_inner(f,da,dis)}</div></div></div>`;
 }
 
 function method_row(m,idx){
@@ -4347,7 +5594,7 @@ function method_row(m,idx){
   });
   let watched=m.addr&&insp.watched[String(m.addr).toUpperCase()]!==undefined;
   let n=(m.params||[]).length;
-  return `<div class="mrow"><div class="mn k-method"><span class="d">${esc(m.decl||insp.cls)}.</span>${esc(m.name)}${m.s?'<span class="sc">static</span>':''}</div><div class="mv">${params}<div class="mline"><button class="btn btn-sm" onclick="exec_method('${esc(insp.asm)}','${esc(insp.ns)}','${esc(insp.cls)}','${esc(m.name)}',${m.s?'true':'false'},'${esc(insp.addr)}',${idx})">Evaluate (${n})</button><button class="btn btn-sm${watched?' btn-grn':''}" title="Watch calls and callers" onclick="watch_member('${esc(m.addr||'')}',this)">${ic(watched?'eye-off':'eye')}</button><span class="ev" id="mres-${idx}">Not yet evaluated (${esc(insp_short(m.ret))})</span></div></div></div>`;
+  return `<div class="mrow"><div class="mn k-method">${inspector_icon("method")}<span class="d">${esc(m.decl||insp.cls)}.</span>${esc(m.name)}${m.s?'<span class="sc">static</span>':''}</div><div class="mv">${params}<div class="mline"><button class="btn btn-sm" onclick="exec_method('${esc(insp.asm)}','${esc(insp.ns)}','${esc(insp.cls)}','${esc(m.name)}',${m.s?'true':'false'},'${esc(insp.addr)}',${idx})">Evaluate (${n})</button><button class="btn btn-sm${watched?' btn-grn':''}" title="Watch calls and callers" onclick="watch_member('${esc(m.addr||'')}',this)">${ic(watched?'eye-off':'eye')}</button><span class="ev" id="mres-${idx}">Not yet evaluated (${esc(insp_short(m.ret))})</span></div></div></div>`;
 }
 
 async function watch_member(addr,btn){
@@ -5106,10 +6353,13 @@ function scanRender(){
     if(count<=start||count>start+scan_page_size)continue;
     const row=document.createElement('button');
     row.className='scan_row btn';
-    row.textContent=title+'  =  '+field.val;
+    const field_name=document.createElement('span'),value=document.createElement('strong');
+    field_name.textContent=title;
+    value.textContent=String(field.val);
+    row.append(field_name,value);
     const meta=document.createElement('span');
     meta.className='scan_meta';
-    meta.style.display='block';
+
     const bytes=typeof field.hex==='string'?(field.hex.match(/../g)||[]).join(' '):'';
     const offset=Number.isInteger(field.offset)&&field.offset>=0?' + 0x'+field.offset.toString(16):'';
     meta.textContent=field.type+' · 0x'+field.addr+offset+(bytes?' · '+bytes:'')+(field.previous!==undefined?' · was '+field.previous:'');
@@ -5120,7 +6370,7 @@ function scanRender(){
   if(!count){
     const empty=document.createElement('div');
     empty.className='empty-pane';
-    empty.textContent=query?'No matching fields.':scan_done?'No fields matched this scan.':'No results yet. Run First scan.';
+    empty.textContent=query?'No matching fields.':scan_done?'No fields matched this scan.':'Run First scan to find fields.';
     fragment.append(empty);
   }
   list.replaceChildren(fragment);
@@ -5293,13 +6543,29 @@ function do_search(e){
 function calls_download(){
   const rows=calls_visible();
   if(!rows.length)return alert('No visible calls to download.');
-  const data=rows.map(r=>({sequence:r.s,elapsedMs:r.t-rows[0].t,methodId:r.m,thread:r.th,
+  const origin=calls_time_origin??calls_items[0]?.t??0;
+  const data=rows.map(r=>({sequence:r.s,elapsedMs:r.t-origin,methodId:r.m,thread:r.th,
     assembly:r.assembly,class:r.c,method:r.f,receiver:r.i,arguments:r.a,callers:r.cb}));
+  calls_save_json(data,'calls');
+}
+function calls_save_json(data,name){
   const link=document.createElement('a');
   link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
-  link.download='calls-'+Date.now()+'.json';
+  link.download=name+'-'+Date.now()+'.json';
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+}
+function calls_download_diagnostics(){
+  const visible=calls_visible().length;
+  calls_save_json({
+    coverage:'Partial watched-method trace. Missing recorded sequence positions do not measure uncaptured method executions.',
+    server_log_stale:calls_log_stale,capture_status_stale:calls_status_stale,capture_status:calls_last_status,
+    session:calls_log_session,generation:calls_log_generation,cursor:calls_seq,latest:calls_log_latest,
+    retained:calls_log_retained,unavailable_record_positions:calls_log_gaps,
+    browser_rows:calls_items.length,visible_rows:visible,filter_hidden_rows:calls_items.length-visible,
+    browser_evicted_rows:calls_ui_evicted,browser_removed_rows:calls_ui_removed,
+    filter_active:!!document.getElementById('calls-filter').value
+  },'calls-diagnostics');
 }
 function calls_quote(text){
   return '"'+String(text).replace(/[\x00-\x1f"\\]/g,c=>c==='"'||c==='\\'?'\\'+c:'\\'+String(c.charCodeAt(0)).padStart(3,'0'))+'"';
@@ -5560,26 +6826,54 @@ function calls_visible(){
     if(!calls_search_cache.has(item))calls_search_cache.set(item,((item.c||'')+'::'+(item.f||'')+' '+(item.a||'')+' '+((item.cb||[]).join(' '))+(item.th!=null?' thread '+item.th:'')).toLowerCase());
     return calls_search_cache.get(item).includes(q);
   });
+  if(document.getElementById('calls-latest')?.checked){
+    const seen=new Set(),latest=[];
+    for(let i=items.length-1;i>=0;i--){
+      const row=items[i];
+      if(seen.has(row.m))continue;
+      seen.add(row.m);
+      latest.push(row);
+    }
+    return latest.reverse();
+  }
   return items;
+}
+function calls_detail(button){
+  const row=button.closest('.calls-row').callData;
+  if(!row)return;
+  const dialog=document.getElementById('calls-detail');
+  dialog.querySelector('strong').textContent=(row.c||'?')+'::'+(row.f||'?');
+  dialog.querySelector('small').textContent=['#'+row.s,row.assembly,row.th!=null?'Thread '+row.th:'',row.i].filter(Boolean).join(' · ');
+  const args=row.values?.length&&row.values.every(value=>value!=null)?row.values.map((value,index)=>{
+    const type=row.schema?.[index]?.type||'arg '+index;
+    return type+'  '+(typeof value==='string'?value:JSON.stringify(value));
+  }).join('\n'):row.a;
+  dialog.querySelector('pre').textContent=[args||'()',...(row.cb||[]).map(name=>'← '+name)].join('\n');
+  dialog.showModal();
 }
 function calls_render(){
   const items=calls_visible(),q=document.getElementById("calls-filter").value;
+  calls_visible_count=items.length;
+  calls_refresh_log_summary();
   const t0=calls_time_origin??calls_items[0]?.t??0;
   let out=document.getElementById('calls-log');
   if(!items.length){
     out.onscroll=null;out.paint=null;
-    out.innerHTML='<div class="empty-pane">'+(q?'No matching calls.':'Watch a class or select a method in Inspector. Ignore removes past and future entries for that method.')+'</div>';
+    out.innerHTML='<div class="empty-pane">'+(q?'No matching calls.':'No calls yet.')+'</div>';
     return;
   }
   const height=matchMedia("(max-width: 860px)").matches?48:32;
   const follow=document.getElementById('calls-follow');
+  let previous_start=-1,previous_end=-1;
   const paint=()=>{
     const start=Math.max(0,Math.min(items.length-1,Math.floor(out.scrollTop/height))-5);
     const end=Math.min(items.length,start+Math.ceil(Math.min(innerHeight,out.clientHeight||600)/height)+12);
+    if(start===previous_start&&end===previous_end)return;
+    previous_start=start;previous_end=end;
     let h=items.slice(start,end).map(i=>{
     let inst=i.i?` <span style="color:var(--fg-dim)">${esc(i.i)}</span>`:'';
     let cb=(i.cb&&i.cb.length)?`<span class="cr-cb" title="${esc(i.cb.join('\n'))}" onclick="calls_pick_caller(this.dataset.c)" data-c="${esc(i.cb[0])}">&larr; ${esc(i.cb[0])}</span>`:'';
-    return `<div class="calls-row"><span class="cr-t" title="${i.th==null?'Capture time':'Thread '+esc(i.th)}">${((i.t-t0)/1000).toFixed(2)}</span><span class="call_content"><span class="cr-c" onclick="calls_show_callers(${i.m})" title="Show callers">${esc(i.c||'?')}</span>::<span class="cr-f">${esc(i.f||'?')}</span>${inst}(<span class="cr-a">${esc(i.a)}</span>)${cb}</span><span class="call-actions"><button class="btn" title="Generate LuaBNM script" onclick="calls_action(this,'copy')"><span>Generate&nbsp;</span>LuaBNM<span>&nbsp;script</span></button><button class="btn" onclick="calls_action(this,'run')">Recall</button><button class="btn" title="Edited Recall" onclick="calls_action(this,'edit')">Edit<span>ed Recall</span></button><button class="btn ignore_method" title="Remove history and stop recording this method" onclick="calls_ignore_one(${i.m},true)">Ignore</button></span></div>`;
+    return `<div class="calls-row"><span class="cr-t" title="${i.th==null?'Capture time':'Thread '+esc(i.th)}">${((i.t-t0)/1000).toFixed(2)}</span><span class="call_content"><span class="cr-c" onclick="calls_show_callers(${i.m})" title="Show callers">${esc(i.c||'?')}</span>::<button class="cr-f" title="Call details" onclick="calls_detail(this)">${esc(i.f||'?')}</button>${inst}(<span class="cr-a">${esc(i.a)}</span>)${cb}</span><span class="call-actions"><button class="btn" title="Generate LuaBNM script" onclick="calls_action(this,'copy')">LuaBNM</button><button class="btn" onclick="calls_action(this,'run')">Recall</button><button class="btn" title="Edited Recall" onclick="calls_action(this,'edit')">Edit</button><button class="btn ignore_method" title="Remove history and stop recording this method" onclick="calls_ignore_one(${i.m},true)">Ignore</button></span></div>`;
   }).join('');
     const markup='<div style="height:'+height*start+'px"></div>'+h+'<div style="height:'+height*(items.length-end)+'px"></div>';
     if(markup!==out.last_markup||!out.firstElementChild||out.firstElementChild.className==='empty-pane'){
@@ -5606,7 +6900,7 @@ async function calls_show_callers(id){
   if(request!==calls_callers_request)return;
   if(!d||!d.callers||!d.callers.length){box.style.display='none';return;}
   box.style.display='flex';
-  box.innerHTML='<span style="color:var(--fg-mut)">Callers:</span>'+d.callers.map(c=>`<span data-c="${esc(c.c)}" onclick="calls_pick_caller(this.dataset.c)">${esc(c.c)}<b>${c.n}</b></span>`).join('')+`<span style="margin-left:auto" onclick="this.parentElement.style.display='none'">${ic('x')}</span>`;
+  box.innerHTML='<span style="color:var(--fg-mut)">Callers:</span>'+d.callers.map(c=>`<span data-c="${esc(c.c)}" onclick="calls_pick_caller(this.dataset.c)">${esc(c.c)}<b>${c.n}</b></span>`).join('')+`<span style="margin-left:auto" onclick="this.parentElement.style.display='none'">×</span>`;
 }
 
 async function calls_watch_class(ns,cls){
@@ -5970,7 +7264,7 @@ function ue_setup(){
     const label=Array.from(tab.childNodes).filter(node=>node.getAttribute?.('aria-hidden')!=='true').map(node=>node.textContent).join('').trim();
     return `<button onclick="switch_tab('${tab.id.slice(4)}')">${esc(label)}</button>`;
   }).join('')+
-    `<button onclick="toggle_live_sync()">Live</button><button onclick="open_dump()">Dump scene</button><button onclick="toggle_freeze()">Toggle Freeze</button><button onclick="load_scene(true)">Refresh</button><button onclick="load_scene(true,true)">Full hierarchy</button><button onclick="download_dump()">C# dump</button><button onclick="download_dummy_dlls()">Dummy DLLs</button>`;
+    `<button onclick="toggle_live_sync()">Live</button><button onclick="open_dump()">Dump scene</button><button onclick="toggle_freeze()">Toggle Freeze</button><button onclick="load_scene(true)">Refresh</button><button onclick="load_scene(true,true)">Full hierarchy</button><button onclick="download_dump()">C# dump</button><button onclick="download_dummy_dlls()">Dummy DLLs</button><button onclick="open_rewind_dump()">Full Game Analysis</button>`;
   document.addEventListener('click',e=>{ue('menu').hidden=true;if(e.target.matches('.ue_title span,#ue_windows'))ue_menu(e)});
   for(const title of document.querySelectorAll('.ue_title'))title.oncontextmenu=ue_menu;
   document.addEventListener('keydown',e=>{if(e.key==='Escape')ue('menu').hidden=true});
@@ -6020,7 +7314,7 @@ function ue_game(d){
   const headers=document.querySelectorAll('#scene-insp .script-hdr,#scene-insp .builtin-hdr');
   (d.scripts||[]).forEach((sc,i)=>{
     const button=document.createElement('button');
-    button.textContent='Inspect';
+    button.innerHTML=inspector_icon('ctrl')+'Inspect';
     button.onclick=e=>{e.stopPropagation();ue_open({key:'r'+sc.addr,label:'[R] '+sc.name+' "'+d.name+'"',go:d.addr,name:d.name,component:sc})};
     headers[i]?.append(button);
   });
@@ -6042,7 +7336,7 @@ async function ue_open(t){
   scene_inspect_pending=0;
   ue_select(t);
   const c=t.component;
-  ue('type').innerHTML='<div>'+ue_type((c.ns?c.ns+'.':'')+c.name)+'</div>';
+  ue('type').innerHTML='<div>'+inspector_icon('component')+ue_type((c.ns?c.ns+'.':'')+c.name)+'</div>';
   ue('name').value=t.name;
   ue('go').disabled=!t.go;
   ue('asm').textContent=c.asm||c.a||'';
@@ -6092,7 +7386,7 @@ function ue_render(){
       const input=is_bool?`type="checkbox" ${String(r.val)==='true'?'checked':''}`:`value="${esc(r.val)}"`;
       body=`${is_bool?'':label}<input ${input} ${writable?'':'disabled'}>${is_bool?label:''}${writable?'<button class="tint" onclick="ue_apply('+i+',this.parentElement.querySelector(&quot;input&quot;))">Apply</button>':''}`;
     }
-    return `<div class="ue_member"><span class="${r.kind}" title="${esc(name)}">${esc(name)}</span><div class="${r.kind==='method'||r.val==null?'ue_eval':''}">${body}</div></div>`;
+    return `<div class="ue_member"><span class="${r.kind}" title="${esc(name)}">${inspector_icon(r.kind)}<span class="member_name">${esc(name)}</span></span><div class="${r.kind==='method'||r.val==null?'ue_eval':''}">${body}</div></div>`;
   }).join('');
 }
 function ue_invoke(c,method,is_static,args){
@@ -6514,10 +7808,10 @@ function ui_setup(){
   const form=document.getElementById('ui_preferences');
   form.onchange=()=>ui_preferences({font:form.elements.font.value,size:form.elements.size.value,icons:form.elements.icons.checked});
   form.querySelector('button').onclick=()=>ui_preferences({});
-  document.getElementById('inspector_home').insertAdjacentHTML('afterbegin',ui_icon('ctrl'));
-  for(const tab of main_tabs)tab.insertAdjacentHTML('afterbegin',ui_icon(tab.id.slice(4)));
-  for(const [index,el] of [...document.querySelectorAll('.ue_title span')].entries())el.insertAdjacentHTML('afterbegin',ui_icon(['scene','ctrl','lua','calls','inst'][index]));
-  for(const el of document.querySelectorAll('[data-icon]'))el.insertAdjacentHTML('afterbegin',ui_icon(el.dataset.icon));
+  document.getElementById('inspector_home').insertAdjacentHTML('afterbegin',inspector_icon('ctrl'));
+  for(const tab of main_tabs)tab.insertAdjacentHTML('afterbegin',tab.id==='tab-ctrl'?inspector_icon('ctrl'):ui_icon(tab.id.slice(4)));
+  for(const [index,el] of [...document.querySelectorAll('.ue_title span')].entries())el.insertAdjacentHTML('afterbegin',el.closest('.insp')?inspector_icon('ctrl'):ui_icon(['scene','ctrl','lua','calls','inst'][index]));
+  for(const el of document.querySelectorAll('[data-icon]'))el.insertAdjacentHTML('afterbegin',el.closest('.insp')?inspector_icon(el.dataset.icon):ui_icon(el.dataset.icon));
   for(const el of document.querySelectorAll('[data-ws-icon]'))el.insertAdjacentHTML('afterbegin',ui_icon(el.dataset.wsIcon));
   let saved;
   try{saved=JSON.parse(localStorage.getItem('bnm.appearance'))}catch{}
@@ -6525,6 +7819,9 @@ function ui_setup(){
 }
 ui_setup();
 highlight_preferences_setup();
+try{if(localStorage.getItem('bnm.rewind.active')==='1')open_rewind_dump();}catch{}
+window.addEventListener('pagehide',()=>{try{rewind_session?.postMessage({kind:'detach'});}catch{}});
+window.addEventListener('pageshow',event=>{if(event.persisted)rewind_session?.postMessage({kind:'attach'});});
 
 ue_setup();
 
