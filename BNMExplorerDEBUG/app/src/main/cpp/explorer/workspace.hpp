@@ -28,10 +28,7 @@
 #include <zlib.h>
 
 #include "autodetect/variant_namespace.hpp"
-#ifndef BNM_APP_NAMESPACE_OPEN
-namespace BNM_APP_NAMESPACE {
-#define BNM_APP_NAMESPACE_CLOSE
-#endif
+namespace explorer_storage {
 
 struct ws_entry {
     std::string path;
@@ -52,29 +49,25 @@ struct ws_zip_info {
     bool global = false;
 };
 
-static std::recursive_mutex g_ws_mtx;
-static std::string g_ws_base;
-static std::string g_ws_zips;
-static bool g_ws_zips_global = false;
-static std::vector<std::string> g_ws_zips_read;
-static bool g_ws_ready = false;
+inline std::string g_rt_log_path;
+inline std::recursive_mutex g_ws_mtx;
+inline std::string g_ws_base;
+inline std::string g_ws_zips;
+inline bool g_ws_zips_global = false;
+inline std::vector<std::string> g_ws_zips_read;
+inline bool g_ws_ready = false;
 
-static const size_t ws_max_file_size = 64 * 1024 * 1024;
-static const size_t ws_max_total_size = 64 * 1024 * 1024;
-static const size_t ws_max_files = 4096;
-static const size_t ws_max_depth = 32;
+inline const size_t ws_max_file_size = 64 * 1024 * 1024;
+inline const size_t ws_max_total_size = 64 * 1024 * 1024;
+inline const size_t ws_max_files = 4096;
+inline const size_t ws_max_depth = 32;
 
-static bool ws_is_dir(const std::string& path) {
+inline bool ws_is_dir(const std::string& path) {
     struct stat st;
     return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-static bool ws_is_file(const std::string& path) {
-    struct stat st;
-    return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
-}
-
-static bool ws_make_dirs(const std::string& path) {
+inline bool ws_make_dirs(const std::string& path) {
     if (path.empty()) return false;
     std::string current;
     size_t i = 0;
@@ -90,7 +83,7 @@ static bool ws_make_dirs(const std::string& path) {
     return true;
 }
 
-static std::string ws_read_package_name() {
+inline std::string ws_read_package_name() {
     FILE* f = fopen("/proc/self/cmdline", "rb");
     if (!f) return "";
     char buf[256];
@@ -100,7 +93,7 @@ static std::string ws_read_package_name() {
     return std::string(buf);
 }
 
-static bool ws_dir_writable(const std::string& dir) {
+inline bool ws_dir_writable(const std::string& dir) {
     if (!ws_make_dirs(dir)) return false;
     std::string probe = dir + "/.probe-XXXXXX";
     int fd = mkstemp(probe.data());
@@ -109,10 +102,10 @@ static bool ws_dir_writable(const std::string& dir) {
     return unlink(probe.c_str()) == 0 && closed;
 }
 
-static std::string ws_workspace_dir() { return g_ws_base + "/workspace"; }
-static std::string ws_zips_dir() { return g_ws_zips; }
+inline std::string ws_workspace_dir() { return g_ws_base + "/workspace"; }
+inline std::string ws_zips_dir() { return g_ws_zips; }
 
-static std::string ws_sanitize_path(const std::string& input, bool require_lua) {
+inline std::string ws_sanitize_path(const std::string& input, bool require_lua) {
     std::string normalized = input;
     std::replace(normalized.begin(), normalized.end(), '\\', '/');
     std::vector<std::string> parts;
@@ -145,7 +138,7 @@ static std::string ws_sanitize_path(const std::string& input, bool require_lua) 
     return out;
 }
 
-static std::string ws_sanitize_zip_name(const std::string& input) {
+inline std::string ws_sanitize_zip_name(const std::string& input) {
     std::string out;
     for (unsigned char c : input) {
         if (std::isalnum(c) || c == '.' || c == '_' || c == '-' || c == ' ' || c == '(' || c == ')') out += (char)c;
@@ -156,7 +149,7 @@ static std::string ws_sanitize_zip_name(const std::string& input) {
     return out;
 }
 
-static bool ws_is_lua_name(const std::string& name) {
+inline bool ws_is_lua_name(const std::string& name) {
     return name.size() > 4 && name.compare(name.size() - 4, 4, ".lua") == 0;
 }
 
@@ -182,7 +175,7 @@ struct ws_parent {
     ~ws_parent() { if (fd >= 0) close(fd); }
 };
 
-static std::string ws_absolute(const std::string& path) {
+inline std::string ws_absolute(const std::string& path) {
     ws_parent parent(path);
     struct stat st{};
     if (parent.fd < 0 || fstatat(parent.fd, parent.leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) || S_ISLNK(st.st_mode)) return "";
@@ -191,7 +184,7 @@ static std::string ws_absolute(const std::string& path) {
     return std::string(resolved).starts_with(std::string(root) + "/") ? resolved : "";
 }
 
-static void ws_walk(const std::string& root, const std::string& rel, std::vector<ws_entry>& out) {
+inline void ws_walk(const std::string& root, const std::string& rel, std::vector<ws_entry>& out) {
     if (!rel.empty() && ws_absolute(rel).empty()) return;
     DIR* d = opendir((rel.empty() ? root : root + "/" + rel).c_str());
     if (!d) return;
@@ -216,14 +209,14 @@ static void ws_walk(const std::string& root, const std::string& rel, std::vector
     }
 }
 
-static std::vector<ws_entry> ws_list() {
+inline std::vector<ws_entry> ws_list() {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     std::vector<ws_entry> out;
     ws_walk(ws_workspace_dir(), "", out);
     return out;
 }
 
-static bool ws_read_file(const std::string& rel_path, std::string& out) {
+inline bool ws_read_file(const std::string& rel_path, std::string& out) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     ws_parent parent(rel_path);
     if (parent.fd < 0) return false;
@@ -247,7 +240,7 @@ static bool ws_read_file(const std::string& rel_path, std::string& out) {
     return got == (size_t)size;
 }
 
-static bool ws_write_raw(const std::string& full_path, const std::string& data) {
+inline bool ws_write_raw(const std::string& full_path, const std::string& data) {
     std::string tmp = full_path + ".XXXXXX";
     int fd = mkstemp(tmp.data());
     if (fd < 0) return false;
@@ -267,7 +260,7 @@ static bool ws_write_raw(const std::string& full_path, const std::string& data) 
     return true;
 }
 
-static bool ws_write_file(const std::string& rel_path, const std::string& data) {
+inline bool ws_write_file(const std::string& rel_path, const std::string& data) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
 
     ws_parent parent(rel_path, true);
@@ -287,7 +280,7 @@ static bool ws_write_file(const std::string& rel_path, const std::string& data) 
     return false;
 }
 
-static bool ws_remove_at(int fd, const char* name, size_t depth) {
+inline bool ws_remove_at(int fd, const char* name, size_t depth) {
     struct stat st{};
     if (depth > ws_max_depth || fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW)) return false;
     if (!S_ISDIR(st.st_mode)) return unlinkat(fd, name, 0) == 0;
@@ -304,19 +297,19 @@ static bool ws_remove_at(int fd, const char* name, size_t depth) {
     return ok && !unlinkat(fd, name, AT_REMOVEDIR);
 }
 
-static bool ws_delete(const std::string& path) {
+inline bool ws_delete(const std::string& path) {
     std::lock_guard<std::recursive_mutex> lock(g_ws_mtx);
     ws_parent parent(path);
     return parent.fd >= 0 && !ws_absolute(path).empty() && ws_remove_at(parent.fd, parent.leaf.c_str(), 1);
 }
 
-static bool ws_make_folder(const std::string& path) {
+inline bool ws_make_folder(const std::string& path) {
     std::lock_guard<std::recursive_mutex> lock(g_ws_mtx);
     ws_parent parent(path, true);
     return parent.fd >= 0 && (mkdirat(parent.fd, parent.leaf.c_str(), 0750) == 0 || ws_is_dir(ws_absolute(path)));
 }
 
-static bool ws_rename(const std::string& from, const std::string& to) {
+inline bool ws_rename(const std::string& from, const std::string& to) {
     std::lock_guard<std::recursive_mutex> lock(g_ws_mtx);
     if(to.starts_with(from+"/")) return false;
     ws_parent src(from), dst(to, true);
@@ -325,7 +318,7 @@ static bool ws_rename(const std::string& from, const std::string& to) {
     return renameat(src.fd, src.leaf.c_str(), dst.fd, dst.leaf.c_str()) == 0;
 }
 
-static void ws_wipe() {
+inline void ws_wipe() {
     std::lock_guard<std::recursive_mutex> lock(g_ws_mtx);
     int fd = open(ws_workspace_dir().c_str(), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
     if (fd < 0) return;
@@ -338,24 +331,24 @@ static void ws_wipe() {
     closedir(dir);
 }
 
-static void put16(std::string& s, uint16_t v) {
+inline void put16(std::string& s, uint16_t v) {
     s += (char)(v & 0xFF);
     s += (char)((v >> 8) & 0xFF);
 }
 
-static void put32(std::string& s, uint32_t v) {
+inline void put32(std::string& s, uint32_t v) {
     for (int i = 0; i < 4; i++) s += (char)((v >> (8 * i)) & 0xFF);
 }
 
-static uint16_t get16(const std::string& s, size_t pos) {
+inline uint16_t get16(const std::string& s, size_t pos) {
     return (uint16_t)((uint8_t)s[pos] | ((uint8_t)s[pos + 1] << 8));
 }
 
-static uint32_t get32(const std::string& s, size_t pos) {
+inline uint32_t get32(const std::string& s, size_t pos) {
     return (uint32_t)((uint8_t)s[pos] | ((uint8_t)s[pos + 1] << 8) | ((uint8_t)s[pos + 2] << 16) | ((uint32_t)(uint8_t)s[pos + 3] << 24));
 }
 
-static void ws_dos_time(uint16_t& dos_time, uint16_t& dos_date) {
+inline void ws_dos_time(uint16_t& dos_time, uint16_t& dos_date) {
     time_t now = time(nullptr);
     struct tm t;
     localtime_r(&now, &t);
@@ -365,7 +358,7 @@ static void ws_dos_time(uint16_t& dos_time, uint16_t& dos_date) {
     dos_date = (uint16_t)(((year - 1980) << 9) | ((t.tm_mon + 1) << 5) | t.tm_mday);
 }
 
-static bool ws_build_zip(std::string& out) {
+inline bool ws_build_zip(std::string& out) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     std::vector<ws_entry> entries = ws_list();
     std::string central;
@@ -426,7 +419,7 @@ static bool ws_build_zip(std::string& out) {
     return true;
 }
 
-static bool ws_inflate_raw(const char* src, size_t src_size, std::string& dst, size_t expected) {
+inline bool ws_inflate_raw(const char* src, size_t src_size, std::string& dst, size_t expected) {
     dst.assign(expected, '\0');
     z_stream zs;
     memset(&zs, 0, sizeof(zs));
@@ -442,7 +435,7 @@ static bool ws_inflate_raw(const char* src, size_t src_size, std::string& dst, s
     return ok;
 }
 
-static bool ws_parse_zip(const std::string& data, std::vector<ws_file_data>& out, int& skipped, std::string& error) {
+inline bool ws_parse_zip(const std::string& data, std::vector<ws_file_data>& out, int& skipped, std::string& error) {
     out.clear();
     skipped = 0;
     if (data.size() < 22) {
@@ -571,7 +564,7 @@ static bool ws_parse_zip(const std::string& data, std::vector<ws_file_data>& out
     return true;
 }
 
-static bool ws_replace_with(const std::vector<ws_file_data>& files, std::string& error) {
+inline bool ws_replace_with(const std::vector<ws_file_data>& files, std::string& error) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     if (files.empty()) {
         error = "no usable files found in archive";
@@ -606,7 +599,7 @@ static bool ws_replace_with(const std::vector<ws_file_data>& files, std::string&
     return true;
 }
 
-static std::vector<ws_zip_info> ws_list_zips() {
+inline std::vector<ws_zip_info> ws_list_zips() {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     std::vector<ws_zip_info> out;
     auto scan = [&](const std::string& dir, bool global_flag) {
@@ -634,7 +627,7 @@ static std::vector<ws_zip_info> ws_list_zips() {
     return out;
 }
 
-static bool ws_save_zip(const std::string& name, std::string& error) {
+inline bool ws_save_zip(const std::string& name, std::string& error) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     std::string data;
     if (!ws_build_zip(data)) { error="Workspace exceeds ZIP budget or a file is unreadable"; return false; }
@@ -645,7 +638,7 @@ static bool ws_save_zip(const std::string& name, std::string& error) {
     return true;
 }
 
-static bool ws_read_zip(const std::string& name, std::string& out) {
+inline bool ws_read_zip(const std::string& name, std::string& out) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     std::vector<std::string> dirs;
     dirs.push_back(ws_zips_dir());
@@ -668,7 +661,7 @@ static bool ws_read_zip(const std::string& name, std::string& out) {
     return false;
 }
 
-static bool ws_delete_zip(const std::string& name) {
+inline bool ws_delete_zip(const std::string& name) {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     std::vector<std::string> dirs;
     dirs.push_back(ws_zips_dir());
@@ -682,12 +675,12 @@ static bool ws_delete_zip(const std::string& name) {
     return false;
 }
 
-static void ws_seed_defaults() {
+inline void ws_seed_defaults() {
     ws_write_file("main.lua", "local movements = require(\"movements.lua\")\n\nprint(\"workspace ready\")\nmovements.hello()\n");
     ws_write_file("movements.lua", "local movements = {}\n\nfunction movements.hello()\n  print(\"movements module loaded\")\nend\n\nreturn movements\n");
 }
 
-static void ws_migrate_zips(const std::string& from, const std::string& to) {
+inline void ws_migrate_zips(const std::string& from, const std::string& to) {
     if (from == to) return;
     DIR* d = opendir(from.c_str());
     if (!d) return;
@@ -708,7 +701,7 @@ static void ws_migrate_zips(const std::string& from, const std::string& to) {
     closedir(d);
 }
 
-static void ws_pick_global_zips() {
+inline void ws_pick_global_zips() {
     static const char* roots[] = {"/sdcard", "/storage/emulated/0", "/storage/self/primary", "/mnt/sdcard"};
     static const char* loader_pkgs[] = {"com.silenterased.bnmexplorer"};
     std::string pkg = ws_read_package_name();
@@ -759,7 +752,7 @@ static void ws_pick_global_zips() {
     }
 }
 
-static void ws_init() {
+inline void ws_init() {
     std::lock_guard<std::recursive_mutex> lk(g_ws_mtx);
     if (g_ws_ready) return;
     std::string pkg = ws_read_package_name();
@@ -789,7 +782,8 @@ static void ws_init() {
     g_ws_ready = true;
 }
 
-#ifdef BNM_APP_NAMESPACE_CLOSE
 }
-#undef BNM_APP_NAMESPACE_CLOSE
-#endif
+
+namespace BNM_APP_NAMESPACE {
+using namespace explorer_storage;
+}

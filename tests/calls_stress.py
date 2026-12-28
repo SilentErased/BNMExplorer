@@ -9,8 +9,10 @@ def section(start, end):
 
 program = r'''
 #include <algorithm>
+#include "calls_capture.hpp"
 #include <atomic>
 #include <cassert>
+#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -22,6 +24,7 @@ program = r'''
 #include <vector>
 #include <sys/syscall.h>
 #include <unistd.h>
+namespace calls_diagnostics { std::atomic<uint64_t> lost[6]{}; }
 struct DobbyRegisterContext{uint64_t lr=0;};
 struct MethodInfo{};
 struct Il2CppClass{};
@@ -47,6 +50,18 @@ static std::string calls_format_args(call_entry* e,DobbyRegisterContext* ctx,cal
 program += section('static void calls_on_enter','static std::string calls_short_type')
 program += section('static void calls_unhook_entry(call_entry* e) {','static void calls_reply')
 program += r'''
+static bool reuse(call_entry* target,MethodInfo* mi,int& out_id){
+    auto* addr=target->address;
+    const auto& cls_full=target->cls;
+    const auto& method_name=target->name;
+    bool native_control=false;
+    int64_t ignore_until=0;
+    auto refuse=[](int,const std::string&){return false;};
+'''
+program += section('    {\n        std::unique_lock lk(g_call_mtx);\n        if (calls_full_locked())','    uint32_t words[4]{};')
+program += r'''
+    return false;
+}
 int main(){
     calls_capacity=0;
     calls_total_limit=0;
@@ -107,10 +122,44 @@ int main(){
     assert(seq==g_call_seq && seq>128 && g_call_log.size()==128);
     auto expected=seq-127;
     for(const auto& row:g_call_log)assert(row.seq==expected++);
+    MethodInfo mi,other;
+    first->method=&mi;
+    first->name="Example";
+    first->cls="Demo";
+    const auto before=g_call_entries.size();
+    for(int i=1;i<=100;i++){
+        int id=-1;
+        assert(reuse(first,&mi,id)&&id==0&&calls_active==1);
+        assert(!reuse(first,&other,id)&&first->aliases.size()==1);
+        g_call_targets.push_back({i,"Demo",{id}});
+        first->stride=0;
+        calls_on_enter(first,&ctx);
+        assert(first->count==1 && first->filtered==1 && first->recorded==0);
+        first->stride=2;
+        calls_on_enter(first,&ctx);
+        calls_on_enter(first,&ctx);
+        assert(first->filtered==2 && first->recorded==1);
+        first->stride=1;
+        g_call_rate_limit=1;
+        calls_on_enter(first,&ctx);
+        calls_on_enter(first,&ctx);
+        assert(first->dropped==1 && first->recorded==2);
+        g_call_rate_limit=0;
+        calls_total_limit=1;
+        calls_next_us=clock_ms.load()*1000+100;
+        calls_on_enter(first,&ctx);
+        assert(first->dropped==2);
+        calls_total_limit=0;
+        assert(calls_unwatch(i)==1 && calls_active==0);
+        assert(g_call_entries.size()==before && g_call_by_addr.size()==before);
+    }
+    assert(calls_diagnostics::lost[0]==100 && calls_diagnostics::lost[1]==100);
+    assert(calls_diagnostics::lost[4]>=200 && calls_diagnostics::lost[5]>=3);
+
 }
 '''
 with tempfile.TemporaryDirectory() as work:
     src = Path(work) / 'stress.cpp'
     src.write_text(program)
-    subprocess.run(['g++','-std=c++20','-O1','-pthread','-fsanitize=undefined','-fno-sanitize-recover=all',src,'-o',src.with_suffix('')],check=True)
+    subprocess.run(['g++','-std=c++20','-O1','-pthread','-I',root/'explorer','-fsanitize=undefined','-fno-sanitize-recover=all',root/'explorer/calls_capture.cpp',src,'-o',src.with_suffix('')],check=True)
     subprocess.run([src.with_suffix('')],check=True,timeout=60)

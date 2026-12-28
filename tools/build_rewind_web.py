@@ -79,7 +79,7 @@ def build_web(destination, max_size_mb=30):
     with tempfile.TemporaryDirectory(prefix='.bnm-rewind-web-', dir=destination.parent) as temp:
         publish = Path(temp) / 'publish'
         subprocess.run([dotnet, 'publish', str(rewind / 'src/Rewind.Web/Rewind.Web.csproj'), '-c', 'Release',
-                        '-m:1', '-p:UseSharedCompilation=false', '--nologo', '-o', str(publish)], cwd=rewind, check=True)
+                        '-m:1', '-p:InvariantGlobalization=false', '-p:UseSharedCompilation=false', '--nologo', '-o', str(publish)], cwd=rewind, check=True)
         webroot = publish / 'wwwroot'
         return pack_assets(webroot, destination, max_size_mb)
 

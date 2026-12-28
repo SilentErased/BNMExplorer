@@ -40,6 +40,9 @@ static void mgr_logw(const char* fmt, ...) {
     va_end(args);
 }
 
+}
+
+namespace explorer_storage {
 struct manager_state {
     std::atomic<bool> hold{false};
     std::atomic<bool> holding{false};
@@ -55,7 +58,11 @@ struct manager_state {
     std::string last_error;
 };
 
-static manager_state g_mgr;
+inline manager_state g_mgr;
+inline std::atomic<double> g_mgr_deadline{0.0};
+}
+
+namespace BNM_APP_NAMESPACE {
 static const char* manager_config_path_suffix = "/manager.json";
 
 static std::string manager_config_file() {
@@ -130,7 +137,7 @@ static void manager_run_auto_lua() {
     mgr_logi("[Manager] Auto Lua finished: %s", out.substr(0, 512).c_str());
 }
 
-static std::atomic<double> g_mgr_deadline{0.0};
+
 
 static bool manager_hold_expired() {
     const double deadline = g_mgr_deadline.load();
@@ -203,11 +210,11 @@ static void manager_reply(httplib::Response& res, const nlohmann::json& j, int s
 }
 
 static void register_manager_routes(httplib::Server& svr) {
-    svr.Get("/api/recovery", [](const httplib::Request&, httplib::Response& res) {
+    svr.Get("/api/recovery", +[](const httplib::Request&, httplib::Response& res) {
         std::lock_guard lock(journal_mutex);
         res.set_content(nlohmann::json(journal_blocked).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
-    svr.Post("/api/recovery", [](const httplib::Request& req, httplib::Response& res) {
+    svr.Post("/api/recovery", +[](const httplib::Request& req, httplib::Response& res) {
         auto key = req.get_param_value("feature");
         std::lock_guard lock(journal_mutex);
         if (!journal_blocked.count(key) || (unlink((journal_root + key).c_str()) && errno != ENOENT)) {
@@ -218,7 +225,7 @@ static void register_manager_routes(httplib::Server& svr) {
         journal_blocked.erase(key);
         res.set_content(R"({"ok":true})", "application/json");
     });
-    svr.Get("/api/manager", [](const httplib::Request&, httplib::Response& res) {
+    svr.Get("/api/manager", +[](const httplib::Request&, httplib::Response& res) {
         nlohmann::json j;
         j["hold"] = g_mgr.hold.load();
         j["holding"] = g_mgr.holding.load();
@@ -246,7 +253,7 @@ static void register_manager_routes(httplib::Server& svr) {
         manager_reply(res, j);
     });
 
-    svr.Post("/api/manager", [](const httplib::Request& req, httplib::Response& res) {
+    svr.Post("/api/manager", +[](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body = nlohmann::json::parse(req.body, nullptr, false);
         if (!body.is_object()) {
             manager_reply(res, {{"error", "invalid request"}}, 400);
@@ -276,7 +283,7 @@ static void register_manager_routes(httplib::Server& svr) {
         manager_reply(res, j);
     });
 
-    svr.Post("/api/manager/resume", [](const httplib::Request&, httplib::Response& res) {
+    svr.Post("/api/manager/resume", +[](const httplib::Request&, httplib::Response& res) {
         manager_set_hold(false);
         nlohmann::json j;
         j["ok"] = true;
@@ -284,7 +291,7 @@ static void register_manager_routes(httplib::Server& svr) {
         manager_reply(res, j);
     });
 
-    svr.Post("/api/manager/run_auto_lua", [](const httplib::Request&, httplib::Response& res) {
+    svr.Post("/api/manager/run_auto_lua", +[](const httplib::Request&, httplib::Response& res) {
         if (g_mgr.holding.load()) {
             manager_reply(res, {{"error", "game is frozen; resume first"}}, 409);
             return;

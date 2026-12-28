@@ -198,7 +198,7 @@ struct dump_job {
 };
 
 static void register_dump_routes(httplib::Server& svr) {
-    svr.Post("/api/scene/dump/start", [](const httplib::Request&, httplib::Response& res) {
+    svr.Post("/api/scene/dump/start", +[](const httplib::Request&, httplib::Response& res) {
         {
             std::lock_guard lock(g_dump.mtx);
             if (g_dump.running) { res.status = 409; res.set_content(R"({"error":"Dump already running. Check status."})", "application/json"); return; }
@@ -228,17 +228,17 @@ static void register_dump_routes(httplib::Server& svr) {
         }
         res.set_content(R"({"ok":true})", "application/json");
     });
-    svr.Post("/api/scene/dump/cancel", [](const httplib::Request&, httplib::Response& res) {
+    svr.Post("/api/scene/dump/cancel", +[](const httplib::Request&, httplib::Response& res) {
         g_dump.cancel.store(true);
         res.set_content(R"({"ok":true})", "application/json");
     });
-    svr.Get("/api/scene/dump/status", [](const httplib::Request&, httplib::Response& res) {
+    svr.Get("/api/scene/dump/status", +[](const httplib::Request&, httplib::Response& res) {
         std::lock_guard lock(g_dump.mtx);
         nlohmann::json status = {{"running",g_dump.running},{"done",g_dump.done},{"total",g_dump.total},
             {"processed",g_dump.processed},{"error",g_dump.error},{"size",g_dump.bytes}};
         res.set_content(status.dump(), "application/json");
     });
-    svr.Get("/api/scene/dump/result", [](const httplib::Request& req, httplib::Response& res) {
+    svr.Get("/api/scene/dump/result", +[](const httplib::Request& req, httplib::Response& res) {
         std::lock_guard lock(g_dump.mtx);
         auto file = g_dump.file;
         if (!file) { res.status = 409; res.set_content("Wait for a completed dump.", "text/plain"); return; }

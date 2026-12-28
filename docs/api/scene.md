@@ -1,5 +1,9 @@
 # Scene
 
+[Open this topic in the browser](https://silenterased.github.io/BNMExplorer/#ref/scene_get_objects)
+
+Use a name when you know the GameObject. Use a component type when several objects can match. Run these lookups on the Unity main thread.
+
 ## scene.get_objects
 
 ~~~text
@@ -8,13 +12,11 @@ scene.get_objects() -> table
 
 Every live `UnityEngine.GameObject`. It can be thousands of objects, so cache the result and refresh it at most every 2 seconds. Never call it per frame.
 
-**On failure** Check main thread access and whether the object still exists.
-
 ### Example
 
 ~~~lua
 local all = scene.get_objects()
-print(#all)
+print(#all) -- Count of objects in this snapshot
 
 for _, go in ipairs(all) do
   if go.activeInHierarchy and go.name:find("Button") then
@@ -22,6 +24,8 @@ for _, go in ipairs(all) do
   end
 end
 ~~~
+
+**On failure** An empty result can mean that the scene has not finished loading. Check again after the first frame.
 
 ## scene.find_object
 
@@ -33,8 +37,6 @@ find_object(name)
 
 Wraps `GameObject.Find`, so it only sees active objects. `scene.Name` and `scene["Some Name"]` are shorthand for the same call, and `find_object` exists as a global.
 
-**On failure** Check main thread access and whether the object still exists.
-
 ### Example
 
 ~~~lua
@@ -45,6 +47,8 @@ if is_valid(menu) then
 end
 ~~~
 
+**On failure** Check main thread access and whether the object still exists.
+
 ## find_objects_of_type
 
 ~~~text
@@ -54,16 +58,16 @@ find_objects_of_type(type) -> table
 
 All live objects of one class, returned as references. Cache the result, do not call it every frame.
 
-**On failure** Check main thread access and whether the object still exists.
-
 ### Example
 
 ~~~lua
 local bodies = find_objects_of_type("UnityEngine.Rigidbody")
 for _, body in ipairs(bodies) do
-  print(body.gameObject.name, body.mass)
+  print(body.gameObject.name, body.mass) -- Example: Crate  2
 end
 ~~~
+
+**On failure** Check main thread access and whether the object still exists.
 
 ## destroy
 
@@ -73,14 +77,14 @@ destroy(object_or_address, [delay_seconds])
 
 `UnityEngine.Object.Destroy` with an optional delay. It accepts a reference or a raw address. The reference form `ref:destroy([delay])` does the same.
 
-**On failure** Check main thread access and whether the object still exists.
-
 ### Example
 
 ~~~lua
 destroy(panel_root, 0.5)
 panel_root:destroy()
 ~~~
+
+**On failure** Check main thread access and whether the object still exists.
 
 ## Loaded assets
 
@@ -90,14 +94,14 @@ scene.find_objects_of_type_all(type) -> managed array
 
 On the Unity main thread, query Resources.FindObjectsOfTypeAll for inactive objects and loaded assets. This can be expensive. A stripped or unloaded type may be unavailable.
 
-**On failure** Check main thread access and whether the object still exists.
-
 ### Example
 
 ~~~lua
 if has_class("TMPro.TMP_FontAsset") then
   local fonts = scene.find_objects_of_type_all("TMPro.TMP_FontAsset")
-  print(#fonts)
+  print(#fonts) -- Number of loaded font assets
 end
 ~~~
+
+**On failure** Check main thread access and whether the object still exists.
 

@@ -18,5 +18,12 @@ PUBLIC void common_closure_bridge_handler(DobbyRegisterContext *ctx, ClosureTram
 #endif
 #endif
 
+#if defined(TARGET_ARCH_ARM64) && defined(FULL_FLOATING_POINT_REGISTER_PACK)
+  const auto bridge_return = ctx->lr;
+  ctx->lr = *reinterpret_cast<const uint64_t *>(ctx->sp - sizeof(uint64_t));
+#endif
   routing_handler((InterceptEntry *)entry->carry_data, ctx);
+#if defined(TARGET_ARCH_ARM64) && defined(FULL_FLOATING_POINT_REGISTER_PACK)
+  ctx->lr = bridge_return;
+#endif
 }

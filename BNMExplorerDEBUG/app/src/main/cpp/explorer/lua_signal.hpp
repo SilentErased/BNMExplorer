@@ -134,13 +134,10 @@ namespace BNM_APP_NAMESPACE {
     static_assert(sizeof(signal_scriptable_render_context) == 24);
     static std::atomic<bool> g_signal_async_readback_pending{false};
     static bool g_signal_async_cleanup_pending = false;
-    static bool g_signal_before_render_registered = false;
     static bool g_signal_srp_end_camera_registered = false;
     static bool g_signal_srp_capture_mode = false;
-    static BNM::UnityEngine::UnityAction<>* g_signal_before_render_action = nullptr;
     static BNM::Delegate<void>* g_signal_async_readback_action = nullptr;
     static BNM::Delegate<void>* g_signal_srp_end_camera_action = nullptr;
-    static Il2CppGCHandle g_signal_before_render_action_handle = 0;
     static Il2CppGCHandle g_signal_async_readback_action_handle = 0;
     static Il2CppGCHandle g_signal_srp_end_camera_action_handle = 0;
     static signal_timing::minimum_frame_interval g_signal_readback_interval;
@@ -466,16 +463,7 @@ namespace BNM_APP_NAMESPACE {
         try { g_signal_flip_buffer.shrink_to_fit(); } catch (...) {}
     }
 
-    static void signal_remove_before_render() noexcept {
-        if (g_signal_before_render_registered && g_signal_before_render_action) {
-            try {
-                static auto remove = BNM::Class("UnityEngine", "Application").GetMethod("remove_onBeforeRender", 1).cast<void>();
-                if (remove.IsValid()) remove((void*)g_signal_before_render_action);
-            } catch (...) {
-                try { signal_capture::report_error("Could not unregister Unity Application.onBeforeRender callback"); } catch (...) {}
-            }
-            g_signal_before_render_registered = false;
-        }
+    static void signal_remove_srp_callback() noexcept {
         if (g_signal_srp_end_camera_registered && g_signal_srp_end_camera_action) {
             try {
                 static auto remove_end = BNM::Class("UnityEngine.Rendering", "RenderPipelineManager").GetMethod("remove_endCameraRendering", 1).cast<void>();
@@ -497,7 +485,7 @@ namespace BNM_APP_NAMESPACE {
         try { signal_capture::stop(); } catch (...) {
             try { signal_capture::report_error("Signal encoder stop failed"); } catch (...) {}
         }
-        signal_remove_before_render();
+        signal_remove_srp_callback();
         if (g_signal_async_readback_pending.load(std::memory_order_acquire)) {
             g_signal_async_cleanup_pending = true;
             return;
@@ -753,101 +741,6 @@ namespace BNM_APP_NAMESPACE {
         if (!g_signal_async_readback_action) return false;
         g_signal_async_readback_action_handle = new_handle((Il2CppObject*)g_signal_async_readback_action);
         return g_signal_async_readback_action_handle != 0;
-    }
-
-    static void signal_async_capture_tick() {
-        if (!g_signal_capture_camera || !g_signal_capture_texture || !g_signal_selected_camera) return;
-        if (!signal_capture::enabled()) {
-            if (signal_capture::encoder_state() == 3) signal_camera_stop_native();
-            return;
-        }
-        if (!signal_capture::encoder_ready()) return;
-        if (!g_signal_capture_camera->IsValid() || !g_signal_capture_texture->IsValid() || !g_signal_selected_camera->IsValid()) {
-            signal_capture::report_error("The selected Unity Camera or private RenderTexture became invalid");
-            signal_camera_stop_native();
-            return;
-        }
-        if (g_signal_srp_capture_mode) {
-            if (!signal_register_srp_end_camera_rendering()) {
-                signal_capture::report_error("Could not register RenderPipelineManager.endCameraRendering for the active Scriptable Render Pipeline");
-                signal_camera_stop_native();
-                return;
-            }
-            if (g_signal_async_readback_pending.load(std::memory_order_acquire)) {
-                g_signal_capture_camera->SetEnabled(false);
-                return;
-            }
-            const auto now = std::chrono::steady_clock::now();
-            if (!g_signal_readback_interval.due(now, g_signal_capture_fps)) {
-                g_signal_capture_camera->SetEnabled(false);
-                return;
-            }
-            signal_copy_camera_settings(g_signal_capture_camera, g_signal_selected_camera);
-            g_signal_capture_camera->SetTargetTexture(g_signal_capture_texture);
-            g_signal_capture_camera->SetEnabled(true);
-            return;
-        }
-        if (g_signal_async_readback_pending.load(std::memory_order_acquire)) return;
-        const auto now = std::chrono::steady_clock::now();
-        if (!g_signal_readback_interval.due(now, g_signal_capture_fps)) return;
-        signal_copy_camera_settings(g_signal_capture_camera, g_signal_selected_camera);
-        g_signal_capture_camera->SetTargetTexture(g_signal_capture_texture);
-        static auto render = BNM::Class("UnityEngine", "Camera").GetMethod("Render", 0).cast<void>();
-        if (!render.IsValid()) {
-            signal_capture::report_error("Unity Camera.Render was not found for the Built-in Render Pipeline");
-            signal_camera_stop_native();
-            return;
-        }
-        g_signal_readback_interval.advance(now);
-        g_signal_capture_camera->SetEnabled(false);
-        render[(void*)g_signal_capture_camera]();
-        signal_issue_async_readback((void*)g_signal_capture_texture, g_signal_capture_width, g_signal_capture_height);
-    }
-
-    static void signal_gles_camera_sync_tick() {
-        if (!signal_capture::enabled() || g_signal_capture_graphics_api != 11 || !g_signal_capture_camera || !g_signal_capture_texture || !g_signal_selected_camera) {
-            if (g_signal_capture_graphics_api == 11 && signal_capture::encoder_state() == 3) signal_camera_stop_native();
-            return;
-        }
-        if (!signal_capture::encoder_ready()) return;
-        if (!g_signal_capture_camera->IsValid() || !g_signal_capture_texture->IsValid() || !g_signal_selected_camera->IsValid()) {
-            signal_capture::report_error("The selected Unity Camera or private RenderTexture became invalid");
-            signal_camera_stop_native();
-            return;
-        }
-        signal_copy_camera_settings(g_signal_capture_camera, g_signal_selected_camera);
-        g_signal_capture_camera->SetTargetTexture(g_signal_capture_texture);
-        g_signal_capture_camera->SetEnabled(true);
-    }
-
-    static void signal_before_render_tick() noexcept {
-        try {
-            if (g_signal_capture_graphics_api == 11) signal_gles_camera_sync_tick();
-            else signal_async_capture_tick();
-        } catch (const std::exception& error) {
-            try { signal_capture::report_error(std::string("Signal before-render callback failed: ") + (error.what() ? error.what() : "unknown error")); } catch (...) {}
-            try { signal_camera_stop_native(); } catch (...) {}
-        } catch (...) {
-            try { signal_capture::report_error("Signal before-render callback failed"); } catch (...) {}
-            try { signal_camera_stop_native(); } catch (...) {}
-        }
-    }
-
-    static bool signal_register_before_render() {
-        if (g_signal_before_render_registered) return true;
-        if (!g_signal_before_render_action) {
-            g_signal_before_render_action = BNM::UnityEngine::CreateUnityAction([]() {
-                signal_before_render_tick();
-            });
-            if (!g_signal_before_render_action) return false;
-            g_signal_before_render_action_handle = new_handle((Il2CppObject*)g_signal_before_render_action);
-            if (!g_signal_before_render_action_handle) return false;
-        }
-        static auto add = BNM::Class("UnityEngine", "Application").GetMethod("add_onBeforeRender", 1).cast<void>();
-        if (!add.IsValid()) return false;
-        add((void*)g_signal_before_render_action);
-        g_signal_before_render_registered = true;
-        return true;
     }
 
     static void signal_refresh_input_callback_state() {
@@ -1286,6 +1179,27 @@ namespace BNM_APP_NAMESPACE {
         return 1;
     }
 
+    static int l_signal_push_texture(lua_State* L) {
+        if (!signal_require_main_thread(L, "signal.push_texture")) return 0;
+        auto* ref = (lua_ref*)test_udata(L, 1, mt_ref);
+        if (!ref || !ref->inst || !ref_is_valid(ref)) return luaL_error(L, "signal.push_texture expects a live Texture2D");
+        const int width = (int)luaL_checkinteger(L, 2);
+        const int height = (int)luaL_checkinteger(L, 3);
+        static auto texture_class = BNM::Class("UnityEngine", "Texture2D");
+        static auto get_data = texture_class.GetMethod("GetWritableImageData", 1).cast<void*>();
+        static auto get_size = texture_class.GetMethod("GetRawImageDataSize", 0).cast<uint64_t>();
+        bool submitted = false;
+        if (ref->klass == texture_class.GetClass() && get_data.IsValid() && get_size.IsValid() && width >= 2 && height >= 2 && width <= 1920 && height <= 1080) {
+            void* texture = reinterpret_cast<void*>(ref->inst);
+            const auto* data = static_cast<const uint8_t*>(get_data[texture](0));
+            const size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+            if (data && get_size[texture]() >= expected)
+                submitted = signal_capture::submit_rgba(data, expected, width, height, true);
+        }
+        lua_pushboolean(L, submitted);
+        return 1;
+    }
+
     static int l_signal_source(lua_State* L) {
         if (!signal_require_main_thread(L, "signal.start_camera")) return 0;
         auto& m = BNM::Internal::il2cppMethods;
@@ -1465,6 +1379,8 @@ namespace BNM_APP_NAMESPACE {
         lua_setfield(L, -2, "request_render_texture_readback");
         lua_pushcfunction(L, l_signal_push_rgba);
         lua_setfield(L, -2, "push_rgba");
+        lua_pushcfunction(L, l_signal_push_texture);
+        lua_setfield(L, -2, "push_texture");
         lua_pushcfunction(L, l_signal_cameras);
         lua_setfield(L, -2, "cameras");
         lua_pushcfunction(L, l_signal_refresh_cameras);

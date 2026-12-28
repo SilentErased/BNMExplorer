@@ -195,7 +195,7 @@ static std::string scene_page(uintptr_t parent, int cursor, int scene_index) {
 }
 
 static void register_branch_routes(httplib::Server& server) {
-    server.Get("/api/scene/branch", [](const httplib::Request& req, httplib::Response& res) {
+    server.Get("/api/scene/branch", +[](const httplib::Request& req, httplib::Response& res) {
         auto number = [&](const char* key, int base, uint64_t max) {
             auto text = req.get_param_value(key);
             if (text.empty()) return 0ULL;

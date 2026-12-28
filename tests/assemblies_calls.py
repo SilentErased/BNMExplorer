@@ -8,7 +8,7 @@ tree = source[source.index('const assembly_icons='):source.index('const ms={')]
 calls = source[source.index('let calls_scene_on=false'):source.index('async function calls_unwatch(')]
 fixture = '''<!doctype html><meta charset="utf-8">
 <input id="tree-q"><div style="height:240px;overflow:auto" id="tree-root"></div>
-<input type="number" id="calls-capacity" value="64"><input type="number" id="calls-seconds" value="10"><input id="calls-auto"><input id="scene_classes">
+<input type="number" id="calls-capacity" value="64"><input type="number" id="calls-seconds" value="10"><input id="calls-auto"><select id="calls-start-mode"><option value="delay">Ignore first</option><option value="mute">Mute active</option></select><input id="scene_classes">
 <script>
 let posted=[],warnings=0,proceed=false,selected=-1;
 function calls_on_show(){}
@@ -50,9 +50,11 @@ with sync_playwright() as pw:
         page.evaluate('(ok)=>{proceed=ok;return calls_toggle_scene()}',proceed)
         if value == 64:
             page.fill('#calls-seconds','17')
+            page.select_option('#calls-start-mode','mute')
         if value == 0:
             page.fill('#calls-seconds','0')
     assert page.evaluate('posted.map(r=>r.ignore_seconds)') == [10,17,17,0]
+    assert page.evaluate('posted.map(r=>r.mute_active)') == [False,True,True,True]
     assert page.evaluate('posted.map(r=>r.capacity)') == [64,1774,0,1]
     assert page.evaluate('warnings') == 3
     browser.close()

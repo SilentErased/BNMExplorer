@@ -209,27 +209,6 @@ static std::string mcp_strip_dll(std::string s) {
     return s;
 }
 
-static std::string mcp_filter_dump(const std::string& dump, const std::string& assembly) {
-    if (assembly.empty()) return dump;
-    const std::string marker = "// Assembly: ";
-    const std::string wanted = mcp_strip_dll(assembly);
-    std::string out;
-    std::string names;
-    size_t pos = dump.find(marker);
-    std::string prefix = pos == std::string::npos ? std::string() : dump.substr(0, pos);
-    while (pos != std::string::npos) {
-        size_t next = dump.find(marker, pos + marker.size());
-        size_t line_end = dump.find('\n', pos);
-        std::string name = dump.substr(pos + marker.size(), (line_end == std::string::npos ? dump.size() : line_end) - pos - marker.size());
-        if (!names.empty()) names += ", ";
-        names += name;
-        if (mcp_strip_dll(name) == wanted) out += dump.substr(pos, next == std::string::npos ? std::string::npos : next - pos);
-        pos = next;
-    }
-    if (out.empty()) return "assembly not found: " + assembly + "\navailable: " + names;
-    return prefix + out;
-}
-
 static mcp_result mcp_dump_assemblies(const mcp_json& args) {
     httplib::Params params;
     if (mcp_has(args, "assembly")) params.emplace("include",mcp_arg_string(args,"assembly"));
@@ -338,6 +317,14 @@ static const std::vector<mcp_tool>& mcp_tools() {
     static const auto registry = [] {
     std::vector<mcp_tool> tools;
 
+    for (auto action : {"read", "disasm", "resolve"}) {
+        const auto name = std::string("native.") + action;
+        mcp_add(tools, name.c_str(), "Inspect a known managed entry in libil2cpp.so. Read only.",
+            {{"query", "string", "Class.Method or address", true}}, true, false, true,
+            [action](const mcp_json& a) {
+                return mcp_get("/api/native", {{"q",mcp_arg_string(a,"query")},{"action",action}}, a);
+            });
+    }
     mcp_add(tools, "list_assemblies",
         "List all loaded IL2CPP assemblies (Assembly-CSharp, UnityEngine.*, etc). Start here when exploring a game.",
         {}, true, false, true,
@@ -651,6 +638,23 @@ static const std::vector<mcp_tool>& mcp_tools() {
             return mcp_result{false,mcp_page(text,a)};
         });
 
+    mcp_add(tools, "calls_reasons", "List recent refusals and capture loss totals.", {{"query","string","Method or reason code",false}},
+        true,false,true, [](const mcp_json& a) { return mcp_get("/api/calls/reasons",{{"q",mcp_arg_string(a,"query")}},a); });
+    for (auto tool : {"mod_list","mod_profiler","mod_hooks","mod_reload","mod_unload"}) {
+        const std::string name = tool;
+        const bool change = name == "mod_reload" || name == "mod_unload";
+        mcp_add(tools,tool,"LuaBNM mod runtime. Requires a running Unity dispatcher.",
+            {{"id","string","Manifest id",change}},false,change,true,[name,change](const mcp_json& a) {
+                std::string code;
+                if (change) {
+                    const auto id=mcp_arg_string(a,"id");
+                    if (id.empty() || id.size()>96 || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")!=std::string::npos)
+                        return mcp_result{true,"Invalid mod id"};
+                    code="print(luabnm."+name.substr(4)+"('"+id+"')~=false)";
+                } else code=std::string("print(json.encode(")+(name=="mod_hooks"?"hook_list()":name=="mod_list"?"luabnm.list()":"luabnm.profiler.report()")+"))";
+                return mcp_lua_output(mcp_http_post("/api/lua/exec",mcp_dump({{"code",code}}),60),a);
+            });
+    }
     mcp_add(tools, "lua_exec",
         "Execute Lua code (LuaBNM, Lua 5.1) inside the game and return its output and returned values. Persistent state: globals survive between calls until lua_reset. Chunk timeout is 5 seconds; long work should use the scheduler (see lua_api_docs). Output of background tasks is read with lua_poll.",
         {{"code", "string", "Lua source code", true}}, false, true, true,
@@ -943,7 +947,7 @@ static bool mcp_handle_message(const mcp_json& msg, mcp_json& response, std::str
 }
 
 static void register_mcp_routes(httplib::Server& svr) {
-    svr.Post("/mcp", [](const httplib::Request& req, httplib::Response& res) {
+    svr.Post("/mcp", +[](const httplib::Request& req, httplib::Response& res) {
         res.set_header("Cache-Control", "no-store");
         mcp_json body = mcp_json::parse(req.body, nullptr, false);
         if (body.is_discarded()) {
@@ -971,13 +975,13 @@ static void register_mcp_routes(httplib::Server& svr) {
         res.set_content(mcp_dump(one), "application/json");
     });
 
-    svr.Get("/mcp", [](const httplib::Request&, httplib::Response& res) {
+    svr.Get("/mcp", +[](const httplib::Request&, httplib::Response& res) {
         res.status = 405;
         res.set_header("Allow", "POST, DELETE");
         res.set_content("{\"error\":\"this MCP endpoint does not offer an SSE stream; use POST\"}", "application/json");
     });
 
-    svr.Delete("/mcp", [](const httplib::Request&, httplib::Response& res) {
+    svr.Delete("/mcp", +[](const httplib::Request&, httplib::Response& res) {
         res.status = 200;
     });
 }

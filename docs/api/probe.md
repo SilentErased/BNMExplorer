@@ -1,36 +1,101 @@
-# Active scripts
+# Probe - inspect active scripts
 
-## probe
+[Open this topic in the browser](https://silenterased.github.io/BNMExplorer/#ref/probe)
+
+When you know a value but cannot name its field, compare the values on active components before and after a change.
+
+## Probe
 
 ~~~text
-probe.scan(value, type, limit)   probe.scan_signature(bytes, limit)
+probe.scan(value, type, limit)
+probe.begin(value, type, limit)
 ~~~
 
-Use the main thread. The scanner inspects numeric instance fields on active MonoBehaviours. It skips static fields and non-finite numbers. Use the string type for exact managed strings up to 128 UTF-8 bytes without embedded NUL. It does not search arbitrary memory or native instructions.
+If the HUD shows 100 health, start with 100. Then take damage and keep only the fields that changed.
 
-The default type is int. Other choices are long, byte, float, double and any. Use a decimal string for a long above Lua's exact integer range. Call probe.scan(nil, "any") to list all numeric values. A snapshot holds at most 4096 hits by default. Pass a third argument from 1 through 50000. Check r.truncated. Enumeration stops at 8192 scripts and each object has a 128-member, 2 ms budget.
+Run these examples on the Unity main thread. Probe reads instance fields on active MonoBehaviours. Static fields and non-finite numbers are skipped.
 
-For large scenes, create a job with probe.begin(value, type, limit). Call job:step() once per update until it returns true. Call job:cancel() to keep partial results. The initial script enumeration is synchronous. probe.scan runs all steps immediately and can stall a frame.
+### Find a value
 
-Use #r, ipairs(r) or r:to_list(). Each entry includes object, address, offset, previous, value, field_name and class_name. entry:inspect() returns the object. Assigning r[i] = value writes through the existing managed field setter. The snapshot stays unchanged until r:next(value), r:changed() or r:unchanged(). Each filter replaces the result set.
-
-probe.signature(r[i]) captures the current snapshot bytes. A unique numeric field may also be selected by its full Class.field path. Use sig.text, sig:save("sample"), probe.signature_load("sample") and sig:find(). probe.scan_signature("FC E0 ?? 00") compares one to eight bytes within each field. Patterns describe a value and may match unrelated fields. They expire when the value changes. In Assemblies, choose Generate Signature on a class or field, select an instance, then Copy or Send to scanner.
-
-probe.find("Fixture.health") returns a managed member. Use field:get(instance), field:set(instance, value) or field:address(instance). Use method:call(instance, ...) with an unambiguous method. Pass nil for static calls. Use get_method with explicit parameter types for overloads.
-
-Compatibility notes
-
-JSON now preserves embedded NUL in keys and values. Encode dense arrays or string-keyed objects. Sparse and mixed tables raise an error. Pass data explicitly to fs.write. Pass an empty string to truncate a file. Byte array entries must be integers from 0 to 255. Integer pack formats reject fractional and out-of-range values. Big-endian float packing now agrees with unpack. Negative unpack positions count from the end. Lua numbers still round some 64-bit values.
-
-An ambiguous count-only get_method or get_generic_method now raises an error. For MCP search_symbols, follow next_cursor until null, even after an empty page. Android runtime verification depends on the Unity version and device.
-
-### Example
+Each row points to one field. Two scripts can hold the same value. Use the class and field names to tell them apart.
 
 ~~~lua
-local r = probe.scan(123132)
-for i, hit in ipairs(r) do
-  print(i, hit.class_name, hit.field_name, hit.value, hit.offset)
+local hits = probe.scan(100, "int", 64)
+print(#hits, hits.truncated) -- Example: 2  false
+for i, hit in ipairs(hits) do
+  print(i, hit.class_name, hit.field_name, hit.value) -- Example: 1  Player  health  100
 end
-r:changed()
 ~~~
+
+### Compare two snapshots
+
+With a main-thread tick installed, run this script and change health within five seconds. `hits:changed()` replaces the list. Use `hits:unchanged()` to keep stable values or `hits:next(75)` to keep exact matches.
+
+~~~lua
+local hits = probe.scan(100, "int")
+after(5, function()
+  hits:changed()
+  for _, hit in ipairs(hits) do
+    print(hit.field_name, hit.previous, hit.value) -- Example: health  100  75
+  end
+end)
+~~~
+
+### Scan a large scene over several frames
+
+Use a main-thread tick. `probe.scan` finishes in one call and can stall a frame. `probe.begin` lists scripts immediately, then each step processes one script. Call `job:cancel()` to keep partial results.
+
+~~~lua
+local job = probe.begin(nil, "any", 512)
+local task_id
+task_id = on_update(function()
+  if not job:step() then return end
+  cancel(task_id)
+  print(#job, job.truncated) -- Example: 512  true
+end)
+~~~
+
+### Read a known field
+
+Replace `Fixture.health` with the class and field from your scene. A hit includes `object`, `address`, `offset`, `class_name`, `field_name`, `previous` and `value`. Use `hits:to_list()` to copy the rows. Assigning to `hits[i]` writes through the managed setter. Refresh the snapshot before reading the new value.
+
+~~~lua
+local hits = probe.scan(100, "int")
+for _, hit in ipairs(hits) do
+  if hit.class_name == "Fixture" and hit.field_name == "health" then
+    local field = probe.find("Fixture.health")
+    print(field:get(hit:inspect())) -- 100 in the test fixture
+    break
+  end
+end
+~~~
+
+### Match a stored value
+
+A signature identifies bytes in a field. Other fields can match, and the same field can stop matching when its value changes. `probe.scan_signature("FC E0 ?? 00")` accepts one to eight bytes. In Assemblies, select Generate Signature, choose an instance and copy the result or send it to Scanner.
+
+~~~lua
+local hits = probe.scan(50, "int")
+if #hits > 0 then
+  local sig = probe.signature(hits[1])
+  print(sig.text) -- 32 00 00 00 for an Int32 value of 50
+  sig:save("sample")
+  local saved = probe.signature_load("sample")
+  print(#saved:find()) -- Number of fields with those bytes
+end
+~~~
+
+### Limits
+
+Probe checks up to 8192 scripts and budgets 128 members or 2 ms per object. Exact strings can contain up to 128 UTF-8 bytes and no embedded NUL. For a known member use field:get(instance), field:set(instance, value) or field:address(instance). Use nil for a static member. For methods use method:call(instance, ...) or select an overload with get_method and explicit parameter types.
+
+### Arguments
+
+Argument | Default | How to choose
+--- | --- | ---
+value | Required | Pass an exact value. Use `nil` with `"any"` to list numeric fields.
+type | int | Use `int`, `long`, `byte`, `float`, `double`, `string` or `any`. Pass large 64-bit integers as decimal strings.
+limit | 4096 | Choose 1 to 50000. Check `hits.truncated` before treating a result as complete.
+
+**On failure** If the list is empty, check the field type and whether the object is active. A floating-point health field needs "float" even when the HUD shows a whole number.
 

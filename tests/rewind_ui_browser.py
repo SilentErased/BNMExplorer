@@ -116,11 +116,25 @@ try:
           panel.innerHTML='<button id="inline" onclick="rewind_show_class_inline(this)">Recovered C# · local</button><div id="class-pages"></div><pre id="class_source">metadata</pre>';
           document.body.append(panel);
         }""")
+        page.evaluate("rewind_show_class_inline(document.getElementById('inline'),true)")
+        assert page.locator('#class_source').is_visible()
+        assert 'unverified' in page.locator('#inline').inner_text()
         page.locator('#inline').click()
         page.wait_for_function("document.querySelector('#rewind-class-view pre')?.textContent.includes('not executable')")
         assert page.locator('#rewind-class-view pre').inner_text()=='<script>not executable</script>'
         assert not page.locator('#class_source').is_visible()
+        assert 'unverified' in page.locator('#rewind-class-view .ws-hint').inner_text()
         page.locator('#inline').click();assert page.locator('#class_source').is_visible()
+        page.route('**/rewind/status',lambda route:route.fulfill(json={'enabled':True,'auto_input':True,'generation':'fresh'}))
+        page.evaluate("() => {rewind_cache.input_mode='automatic';rewind_cache.input_generation='expired';}")
+        page.evaluate("rewind_show_class_inline(document.getElementById('inline'),true)")
+        assert page.locator('#class_source').is_visible()
+        page.evaluate("() => {rewind_cache.input_generation='fresh';}")
+        page.evaluate("rewind_show_class_inline(document.getElementById('inline'),true)")
+        assert page.locator('#rewind-class-view').is_visible()
+        page.evaluate('rewind_detach_source()')
+        assert page.locator('#class_source').is_visible()
+        page.unroute('**/rewind/status')
         page.locator('#open').click()
         page.evaluate("rewind_progress('Recovering methods',6,10)")
         assert page.locator('#rewind-progress').get_attribute('value') == '60'

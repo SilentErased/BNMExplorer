@@ -1,18 +1,26 @@
 # Getting started
 
+[Open this topic in the browser](https://silenterased.github.io/BNMExplorer/#guide/start)
+
+Run the checks in order. Verify that IL2CPP is ready, then confirm which thread runs your callback before accessing a Unity object.
+
 ## Quick start
 
 ~~~text
 main.lua
 ~~~
 
-Load BNMExplorer in your ARM64 Android debug build. Keep the device on an isolated network. The server can execute scripts and change game state. Open `http://127.0.0.1:4192` on the device or forward the port over USB. Open Lua, paste this check and press Run.
+Open `http://127.0.0.1:4192` on the device running your ARM64 Android debug build, or forward port 4192 over USB. Open Lua, paste the example and press Run.
+
+The first line reports the Lua version and whether IL2CPP has loaded. If it says `false`, wait for the game to finish starting before looking up classes. Keep the server on a private connection. It can run scripts and change game state.
 
 ### Example
 
 ~~~lua
-print(_VERSION, il2cpp_loaded())
-print(find_class("UnityEngine.Camera"):is_valid())
+print(_VERSION, il2cpp_loaded()) -- Lua 5.1  true when ready
+if il2cpp_loaded() then
+  print(find_class("UnityEngine.Camera"):is_valid()) -- true if Camera is available
+end
 ~~~
 
 ## Modules and require
@@ -24,13 +32,6 @@ require(module_name) -> value
 `require` loads Lua files from the workspace. The module runs once per Run and its return value is cached. A module that returns nothing is cached as `true`. A circular require raises an error.
 
 Each Run clears the module cache, so edits apply the next time you press Run.
-
-Call | Kind | Result
---- | --- | ---
-require("movements.lua") | file | Name ending in .lua is used as is
-require("lib.utils") | dotted | Dots become folders, loads lib/utils.lua
-require("lib/init.lua") | path | Slashes work too
-require("lib") | folder | A folder name loads lib/init.lua
 
 ### Example
 
@@ -53,9 +54,9 @@ end
 return movements
 ~~~
 
-{{main.lua}} only calls the module. It does not hold logic.
-
 ### Using a module
+
+Save the first block as `mods/movements.lua`. Put this second block in `main.lua`.
 
 ~~~lua
 local movements = require("mods/movements.lua")
@@ -65,6 +66,15 @@ on_game_start(function()
   every(0.1, movements.update)
 end)
 ~~~
+
+### Reference table
+
+Call | Kind | Result
+--- | --- | ---
+require("movements.lua") | file | Name ending in .lua is used as is
+require("lib.utils") | dotted | Dots become folders, loads lib/utils.lua
+require("lib/init.lua") | path | Slashes work too
+require("lib") | folder | A folder name loads lib/init.lua
 
 ## Runtime facts
 
@@ -78,6 +88,20 @@ Running a new file stops all tasks of the previous run, disables hook callbacks 
 
 Output also goes to a log file on the device that survives a game crash. The async output buffer holds 65536 characters and drops the oldest lines first. GET /api/lua/tasks can initialize the Lua state on the Unity main thread. A 503 reply means initialization or locking could not finish. Check the error before retrying.
 
+### Example
+
+~~~lua
+dev.debug_pcall(true)
+print(dev.log_path()) -- Absolute path of the current log
+
+local ok, err = pcall(function()
+  error("something broke")
+end)
+print(ok, err) -- Success flag and error detail, if any
+~~~
+
+### Reference table
+
 Item | Value | Notes
 --- | --- | ---
 Removed globals | list | dofile, loadfile, module, package, io, os, debug, newproxy, gcinfo
@@ -90,18 +114,6 @@ TaskError (task N): ... | task | The task is killed
 MainThreadError: ... | main_thread | Error inside a main_thread callback
 AsyncCallbackError: ... | http | Error inside an async http callback
 [Hook N Class::Method] ... | hook | The original method runs afterwards
-
-### Example
-
-~~~lua
-dev.debug_pcall(true)
-print(dev.log_path())
-
-local ok, err = pcall(function()
-  error("something broke")
-end)
-print(ok, err)
-~~~
 
 ## Threads and the tick hook
 
@@ -123,8 +135,8 @@ if not has_tick_hook() then
   if not ok then print("tick hook failed", err) end
 end
 
-print(dev.info().on_main_thread)
-print(dev.info().tick_hook, dev.info().main_pumping)
+print(dev.info().on_main_thread) -- true inside a Unity main-thread callback
+print(dev.info().tick_hook, dev.info().main_pumping) -- Example: true  true when the tick is active
 ~~~
 
 ## Crash rules
@@ -132,6 +144,8 @@ print(dev.info().tick_hook, dev.info().main_pumping)
 ~~~text
 read before writing
 ~~~
+
+### Before you run a task
 
 LuaBNM calls native code directly. A bad call kills the game and you have to relaunch. These practices reduce common errors but cannot contain native faults.
 
@@ -196,6 +210,22 @@ Method arguments convert by the declared IL2CPP parameter type, and return value
 
 Structs come back boxed and readable. Reading a struct field boxes a copy, so to change the owner write the whole struct back.
 
+### Example
+
+~~~lua
+local t = some_object.transform
+local p = t.localPosition
+p.y = p.y + 1
+t.localPosition = p
+
+local bounds = some_collider.bounds
+print(bounds.center.x, bounds.size.y) -- Center X and full height in world units
+
+player.ID = "28973212732379415"
+~~~
+
+### Reference table
+
 IL2CPP type | Lua value | Notes
 --- | --- | ---
 bool | boolean | Lua boolean
@@ -206,20 +236,6 @@ Vector2/3/4, Quaternion, Color | table | From vec2, vec3, vec4, quat, color. Any
 Object parameter | reference, nil or string | nil is null, a string becomes a managed string
 Other structs | boxed ref or address | Struct returns come back boxed
 ref / out parameters | address | Use memory.read* and memory.write*
-
-### Example
-
-~~~lua
-local t = some_object.transform
-local p = t.localPosition
-p.y = p.y + 1
-t.localPosition = p
-
-local bounds = some_collider.bounds
-print(bounds.center.x, bounds.size.y)
-
-player.ID = "28973212732379415"
-~~~
 
 ## Object references
 
@@ -242,7 +258,7 @@ body.velocity = vec3(0, 10, 0)
 player.transform.localScale = vec3(1.5, 1.5, 1.5)
 
 local pos = player.transform.position
-print(pos.x, pos.y, pos.z)
+print(pos.x, pos.y, pos.z) -- Example: 0  1.5  -2
 print(tostring(player))
 ~~~
 
@@ -268,7 +284,7 @@ for _, name in ipairs(list_assemblies()) do
 end
 
 for _, p in ipairs(find_class("UnityEngine.Camera"):list_properties("fieldOfView")) do
-  print(p.name, p.getter, p.setter)
+  print(p.name, p.getter, p.setter) -- Property name and its available accessors
 end
 ~~~
 
@@ -292,11 +308,23 @@ Connect to the local endpoint with an MCP client. Start with tools/list. Request
 Android · arm64-v8a
 ~~~
 
+### Numeric precision and runtime limits
+
 Lua numbers use doubles. Use ptr for full addresses. Method hooks require a compiled, supported register signature. A timeout cannot stop a blocking native call. Stripped builds can omit classes or methods. A hook can miss a frame while Lua is busy.
+
+### Scene and recovery limits
 
 Scene opens loaded scene roots on demand. Full hierarchy includes persistent objects and may stall. A dump skips complex fields and caps depth, time, size and preview. Recovery markers indicate interrupted operations, including forced app exits. Re-enable a feature only after checking the cause. Freeze covers intercepted calls only.
 
+### Device access
+
 Use a trusted debug device. Port 4192 can change memory and run code. Keep it off shared networks. Camera and game-specific samples need matching components. Device checks are pending.
+
+### Example
+
+~~~lua
+print(9007199254740992 == 9007199254740993) -- true because Lua rounds the second value
+~~~
 
 ## Read class and instance data
 
@@ -304,9 +332,30 @@ Use a trusted debug device. Port 4192 can change memory and run code. Keep it of
 GET /api/allclasses?q=Camera&a=UnityEngine.CoreModule&limit=50&cursor=0
 ~~~
 
+### Search classes
+
 Use a private debug connection to port 4192. The items array contains a, ns, name and t. Pass the next_cursor string unchanged until it is null. A limit can be 1 to 500. Use path for an assembly/namespace/class filter. A request without parameters retains the legacy full array.
+
+### Read class metadata
 
 GET /api/class accepts a, ns and n. Omit .dll or include it. The static flag is independent of the property setter flag s. val reads initialized static storage and auto-property backing fields. A null result can also mean unavailable or unsupported storage. Set values=0 to skip these reads. For a computed property, explicitly call its getter with invoke_method on the main thread. A getter can change game state.
 
+### Inspect an instance
+
 GET /api/object/info?addr=HEX&fields=1 adds bounded fields and props. Check truncated. The inspector can request live property values. Dictionary inspection skips unused and deleted entries. POST /api/invoke needs the declared argument types. Enum results use decimal text.
+
+### Evaluate a method
+
+In Inspector, filter by method name and check the parameter types. Choose Evaluate, fill all arguments in the same form and choose Run. The return value appears under the method. If the call fails, edit the values and retry. A method without arguments runs immediately. Use Escape to dismiss the form.
+
+### Example
+
+~~~lua
+local camera = find_class("UnityEngine.Camera")
+if is_valid(camera) then
+  for _, field in ipairs(camera:list_fields()) do
+    print(field.name, field.type) -- One name and declared type per visible field
+  end
+end
+~~~
 

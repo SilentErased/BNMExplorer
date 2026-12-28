@@ -2,35 +2,39 @@
 
 Use lua_api_docs with a topic id or read the Markdown below.
 
-- [start](https://silenterased.github.io/BNMExplorer/api/start.md) — Getting started
-- [menus](https://silenterased.github.io/BNMExplorer/api/menus.md) — Menus and placement
-- [probe](https://silenterased.github.io/BNMExplorer/api/probe.md) — Active scripts
-- [core](https://silenterased.github.io/BNMExplorer/api/core.md) — Core and values
-- [vectors](https://silenterased.github.io/BNMExplorer/api/vectors.md) — Vectors and colors
-- [classes](https://silenterased.github.io/BNMExplorer/api/classes.md) — Classes and members
-- [scene](https://silenterased.github.io/BNMExplorer/api/scene.md) — Scene
-- [scheduler](https://silenterased.github.io/BNMExplorer/api/scheduler.md) — Scheduler
-- [hooks](https://silenterased.github.io/BNMExplorer/api/hooks.md) — Hooks
-- [files](https://silenterased.github.io/BNMExplorer/api/files.md) — Network and data
-- [memory](https://silenterased.github.io/BNMExplorer/api/memory.md) — Memory
-- [reflection](https://silenterased.github.io/BNMExplorer/api/reflection.md) — Reflection
-- [arrays](https://silenterased.github.io/BNMExplorer/api/arrays.md) — Arrays and lists
-- [xr](https://silenterased.github.io/BNMExplorer/api/xr.md) — XR input
-- [audio](https://silenterased.github.io/BNMExplorer/api/audio.md) — Audio
-- [utilities](https://silenterased.github.io/BNMExplorer/api/utilities.md) — Dev and utilities
-- [signal](https://silenterased.github.io/BNMExplorer/api/signal.md) — Signal
-- [web](https://silenterased.github.io/BNMExplorer/api/web.md) — Web server
-- [highlight](https://silenterased.github.io/BNMExplorer/api/highlight.md) — Scene bounds
-- [textures](https://silenterased.github.io/BNMExplorer/api/textures.md) — Texture assets
-- [examples](https://silenterased.github.io/BNMExplorer/api/examples.md) — Examples
+- [workspace](https://silenterased.github.io/BNMExplorer/api/workspace.md) - Explorer windows and keyboard shortcuts
+- [start](https://silenterased.github.io/BNMExplorer/api/start.md) - Getting started
+- [menus](https://silenterased.github.io/BNMExplorer/api/menus.md) - Menus and placement
+- [probe](https://silenterased.github.io/BNMExplorer/api/probe.md) - Probe - inspect active scripts
+- [core](https://silenterased.github.io/BNMExplorer/api/core.md) - Core and values
+- [vectors](https://silenterased.github.io/BNMExplorer/api/vectors.md) - Vectors and colors
+- [classes](https://silenterased.github.io/BNMExplorer/api/classes.md) - Classes and members
+- [scene](https://silenterased.github.io/BNMExplorer/api/scene.md) - Scene
+- [scheduler](https://silenterased.github.io/BNMExplorer/api/scheduler.md) - Scheduler
+- [hooks](https://silenterased.github.io/BNMExplorer/api/hooks.md) - Hooks
+- [files](https://silenterased.github.io/BNMExplorer/api/files.md) - Network and data
+- [memory](https://silenterased.github.io/BNMExplorer/api/memory.md) - Memory
+- [reflection](https://silenterased.github.io/BNMExplorer/api/reflection.md) - Reflection
+- [arrays](https://silenterased.github.io/BNMExplorer/api/arrays.md) - Arrays and lists
+- [xr](https://silenterased.github.io/BNMExplorer/api/xr.md) - XR input
+- [audio](https://silenterased.github.io/BNMExplorer/api/audio.md) - Audio
+- [utilities](https://silenterased.github.io/BNMExplorer/api/utilities.md) - Dev and utilities
+- [signal](https://silenterased.github.io/BNMExplorer/api/signal.md) - Signal
+- [web](https://silenterased.github.io/BNMExplorer/api/web.md) - Web server
+- [highlight](https://silenterased.github.io/BNMExplorer/api/highlight.md) - Scene bounds
+- [textures](https://silenterased.github.io/BNMExplorer/api/textures.md) - Texture assets
+- [mods](https://silenterased.github.io/BNMExplorer/api/mods.md) - Mods and inspection
+- [examples](https://silenterased.github.io/BNMExplorer/api/examples.md) - Examples
 
 [All topics](https://silenterased.github.io/BNMExplorer/llms-full.txt)
 
-Also there is readytouse projects inside
-https://silenterased.github.io/BNMExplorer/readytouse/LivCamera.zip - livcamera ported from c#
-https://silenterased.github.io/BNMExplorer/readytouse/S1lentsClientTemplate.zip - working mod menu using builtinresources
-https://silenterased.github.io/BNMExplorer/readytouse/SilentsClientTMPRO.zip - working mod menu using textmesh pro
-https://silenterased.github.io/BNMExplorer/readytouse/ZenithMenu.zip - Most beauty mod menu (use this if you will make mod menus for games) with sounds, corners and etc
+[LuaBNM coding conventions](https://silenterased.github.io/BNMExplorer/skills/luabnm/SKILL.md)
+[Probe walkthrough](https://silenterased.github.io/BNMExplorer/index.html#ref/probe) - scan active scripts, compare snapshots and read a field.
+[Native workspace](https://silenterased.github.io/BNMExplorer/index.html#ref/native-preview) - CPU, method index, Strings and ARM64 previews.
 
-READ THIS SKILL IF YOU WILL GENERATE ANY 3D PROPS
-https://silenterased.github.io/BNMExplorer/unityllm.txt
+Sample projects
+- [LivCamera](https://silenterased.github.io/BNMExplorer/readytouse/LivCamera.zip) - camera controls
+- [S1lentsClientTemplate](https://silenterased.github.io/BNMExplorer/readytouse/S1lentsClientTemplate.zip) - menus with built-in resources
+- [SilentsClientTMPRO](https://silenterased.github.io/BNMExplorer/readytouse/SilentsClientTMPRO.zip) - TextMesh Pro menus
+- [ZenithMenu](https://silenterased.github.io/BNMExplorer/readytouse/ZenithMenu.zip) - menu layout and sound
+- [3D prop guide](https://silenterased.github.io/BNMExplorer/unityllm.txt)

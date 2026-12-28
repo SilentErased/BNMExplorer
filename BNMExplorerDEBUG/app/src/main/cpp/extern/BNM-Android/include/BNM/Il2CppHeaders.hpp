@@ -6,7 +6,9 @@
 namespace BNM {
     /// @cond
     namespace IL2CPP {
-#if UNITY_VER == 56
+#ifdef BNM_UNITY_HEADER
+#include BNM_UNITY_HEADER
+#elif UNITY_VER == 56
 #include "Il2CppHeaders/5.6.4f1.h"
 #elif UNITY_VER == 171
 #include "Il2CppHeaders/2017.1.h"

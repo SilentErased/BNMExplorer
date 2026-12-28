@@ -122,8 +122,28 @@ static bool xr_get_device(int side, uint64_t& device_id) {
     return true;
 }
 
+static BNM::Structures::Mono::String* xr_usage_string(lua_State* L, const char* usage) {
+    auto& api = BNM::Internal::il2cppMethods;
+    if (!api.il2cpp_gchandle_get_target || !api.il2cpp_gchandle_new || !api.il2cpp_gchandle_free)
+        return CreateMonoString(usage);
+    lua_pushlightuserdata(L, const_cast<char*>(usage));
+    lua_rawget(L, LUA_REGISTRYINDEX);
+    auto* ref = static_cast<lua_ref*>(test_udata(L, -1, mt_ref));
+    auto* target = ref && ref->handle ? api.il2cpp_gchandle_get_target(ref->handle) : nullptr;
+    lua_pop(L, 1);
+    if (target) return reinterpret_cast<BNM::Structures::Mono::String*>(target);
+    auto* feature = CreateMonoString(usage);
+    if (!feature) return nullptr;
+    lua_pushlightuserdata(L, const_cast<char*>(usage));
+    push_object(L, reinterpret_cast<Il2CppObject*>(feature));
+    ref = static_cast<lua_ref*>(test_udata(L, -1, mt_ref));
+    if (ref && ref->handle) lua_rawset(L, LUA_REGISTRYINDEX);
+    else lua_pop(L, 2);
+    return feature;
+}
+
 template <typename T>
-static bool xr_try_get(const char* method_name, const char* extern_name, const char* value_type, uint64_t device_id, const char* usage, T* out) {
+static bool xr_try_get(lua_State* L, const char* method_name, const char* extern_name, const char* value_type, uint64_t device_id, const char* usage, T* out) {
     using feature_fn = bool (*)(uint64_t, BNM::Structures::Mono::String*, T*);
     static thread_local Method<bool> method;
     static thread_local feature_fn fn = nullptr;
@@ -135,9 +155,34 @@ static bool xr_try_get(const char* method_name, const char* extern_name, const c
         cached_name = method_name;
     }
     if (!method.IsValid() && !fn) return false;
-    auto* feature = CreateMonoString(usage);
+    auto* feature = xr_usage_string(L, usage);
     if (!feature) return false;
     return method.IsValid() ? method(device_id, feature, out) : fn(device_id, feature, out);
+}
+
+static int l_xr_read_hand(lua_State* L) {
+    int side = xr_side_from_arg(L, 1);
+    uint64_t device_id = 0;
+    bool primary = false, secondary = false;
+    float trigger = 0, grip = 0;
+    if (xr_get_device(side, device_id)) {
+        auto read_button = [&](const char* usage, bool& out) {
+            if (!xr_try_get<bool>(L, "TryGetFeatureValue_bool", "UnityEngine.XR.InputDevices::TryGetFeatureValue_bool", "System.Boolean", device_id, usage, &out)) out = false;
+        };
+        auto read_axis = [&](const char* usage, float& out) {
+            if (!xr_try_get<float>(L, "TryGetFeatureValue_float", "UnityEngine.XR.InputDevices::TryGetFeatureValue_float", "System.Single", device_id, usage, &out) || !std::isfinite(out)) out = 0;
+        };
+        read_button("PrimaryButton", primary);
+        if (lua_isboolean(L, 2)) secondary = lua_toboolean(L, 2);
+        else read_button("SecondaryButton", secondary);
+        read_axis("Trigger", trigger);
+        read_axis("Grip", grip);
+    }
+    lua_pushboolean(L, primary);
+    lua_pushboolean(L, secondary);
+    lua_pushnumber(L, trigger);
+    lua_pushnumber(L, grip);
+    return 4;
 }
 
 static int l_xr_is_available(lua_State* L) {
@@ -153,7 +198,7 @@ static int l_xr_get_bool_feature(lua_State* L) {
     uint64_t device_id = 0;
     bool value = false;
     if (!xr_get_device(side, device_id) ||
-        !xr_try_get<bool>("TryGetFeatureValue_bool", "UnityEngine.XR.InputDevices::TryGetFeatureValue_bool", "System.Boolean", device_id, usage, &value))
+        !xr_try_get<bool>(L, "TryGetFeatureValue_bool", "UnityEngine.XR.InputDevices::TryGetFeatureValue_bool", "System.Boolean", device_id, usage, &value))
         value = false;
     lua_pushboolean(L, value);
     return 1;
@@ -166,7 +211,7 @@ static int l_xr_get_float_feature(lua_State* L) {
     uint64_t device_id = 0;
     float value = 0.0f;
     if (!xr_get_device(side, device_id) ||
-        !xr_try_get<float>("TryGetFeatureValue_float", "UnityEngine.XR.InputDevices::TryGetFeatureValue_float", "System.Single", device_id, usage, &value) || !std::isfinite(value))
+        !xr_try_get<float>(L, "TryGetFeatureValue_float", "UnityEngine.XR.InputDevices::TryGetFeatureValue_float", "System.Single", device_id, usage, &value) || !std::isfinite(value))
         value = 0.0f;
     lua_pushnumber(L, value);
     return 1;
@@ -179,7 +224,7 @@ static int l_xr_get_vector2_feature(lua_State* L) {
     uint64_t device_id = 0;
     xr_vec2 value = {0.0f, 0.0f};
     if (!xr_get_device(side, device_id) ||
-        !xr_try_get<xr_vec2>("TryGetFeatureValue_Vector2f", "UnityEngine.XR.InputDevices::TryGetFeatureValue_Vector2f", "UnityEngine.Vector2", device_id, usage, &value) || !std::isfinite(value.x) || !std::isfinite(value.y))
+        !xr_try_get<xr_vec2>(L, "TryGetFeatureValue_Vector2f", "UnityEngine.XR.InputDevices::TryGetFeatureValue_Vector2f", "UnityEngine.Vector2", device_id, usage, &value) || !std::isfinite(value.x) || !std::isfinite(value.y))
         value = {0.0f, 0.0f};
     float out[2] = {value.x, value.y};
     push_vec(L, out, 2, false);
@@ -218,6 +263,8 @@ static int l_xr_send_haptic_impulse(lua_State* L) {
 
 static void register_xr(lua_State* L) {
     lua_newtable(L);
+    lua_pushcfunction(L, l_xr_read_hand);
+    lua_setfield(L, -2, "read_hand");
     lua_pushcfunction(L, l_xr_is_available);
     lua_setfield(L, -2, "is_available");
     lua_pushcfunction(L, l_xr_get_bool_feature);

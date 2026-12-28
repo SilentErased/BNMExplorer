@@ -22,79 +22,10 @@ struct arm64_analysis_context {
     std::unordered_map<uintptr_t, arm64_method_symbol> method_symbols;
     size_t analyzed_methods = 0;
     size_t method_limit = 96;
+    uintptr_t end = 0;
 };
 
-enum class arm64_opcode : uint8_t {
-    unknown,
-    nop,
-    ret,
-    br,
-    blr,
-    b,
-    bl,
-    b_cond,
-    cbz,
-    cbnz,
-    tbz,
-    tbnz,
-    adr,
-    adrp,
-    add_imm,
-    sub_imm,
-    add_reg,
-    sub_reg,
-    movz,
-    movn,
-    movk,
-    ldr,
-    str,
-    ldur,
-    stur,
-    ldr_fp,
-    str_fp,
-    ldur_fp,
-    stur_fp,
-    ldp,
-    stp,
-    cmp_imm,
-    cmp_reg,
-    and_reg,
-    orr_reg,
-    eor_reg,
-    ands_reg,
-    csel,
-    madd,
-    msub,
-    fadd,
-    fsub,
-    fmul,
-    fdiv
-};
-
-struct arm64_instruction {
-    uintptr_t address = 0;
-    uint32_t word = 0;
-    arm64_opcode opcode = arm64_opcode::unknown;
-    uint8_t rd = 0;
-    uint8_t rn = 0;
-    uint8_t rm = 0;
-    uint8_t rt2 = 0;
-    uint8_t condition = 0;
-    uint8_t width = 64;
-    uint8_t shift = 0;
-    uint8_t shift_type = 0;
-    uint8_t pair_mode = 0;
-    bool has_target = false;
-    bool is_signed_load = false;
-    bool is_64 = true;
-    bool set_flags = false;
-    bool is_fp = false;
-    int64_t immediate = 0;
-    uintptr_t target = 0;
-    std::string mnemonic;
-    std::string operands;
-};
-
+using namespace arm64_decode;
 struct arm64_basic_block {
     uintptr_t start = 0;
     std::vector<arm64_instruction> instructions;
@@ -110,28 +41,6 @@ struct arm64_method_analysis {
     std::string disassembly;
     std::string pseudocode;
 };
-
-static inline int64_t arm64_sign_extend(uint64_t value, unsigned bits) {
-    if (bits == 0 || bits >= 64) return static_cast<int64_t>(value);
-    const uint64_t sign = uint64_t(1) << (bits - 1);
-    return static_cast<int64_t>((value ^ sign) - sign);
-}
-
-static inline std::string arm64_hex(uint64_t value) {
-    std::ostringstream out;
-    out << "0x" << std::hex << std::uppercase << value;
-    return out.str();
-}
-
-static inline std::string arm64_register(uint8_t index, uint8_t width, bool stack_allowed = false) {
-    if (index == 31) return stack_allowed ? "sp" : (width == 32 ? "wzr" : "xzr");
-    return std::string(width >= 64 ? "x" : "w") + std::to_string(index);
-}
-
-static inline const char* arm64_condition_name(uint8_t condition) {
-    static const char* names[] = {"eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"};
-    return names[condition & 0x0f];
-}
 
 static inline std::string arm64_address_label(uintptr_t entry, uintptr_t address) {
     char buffer[32];
@@ -187,259 +96,13 @@ static inline bool arm64_safe_read(const void* source, void* destination, size_t
     return true;
 }
 
-static inline std::string arm64_format_instruction(const arm64_instruction& instruction) {
-    const std::string rd = arm64_register(instruction.rd, instruction.width);
-    const std::string rn = arm64_register(instruction.rn, instruction.width, true);
-    const std::string rm = arm64_register(instruction.rm, instruction.width);
-    const std::string rt2 = arm64_register(instruction.rt2, instruction.width);
-    switch (instruction.opcode) {
-        case arm64_opcode::nop: return "nop";
-        case arm64_opcode::ret: return "ret " + arm64_register(instruction.rn, 64);
-        case arm64_opcode::br: return "br " + arm64_register(instruction.rn, 64);
-        case arm64_opcode::blr: return "blr " + arm64_register(instruction.rn, 64);
-        case arm64_opcode::b:
-        case arm64_opcode::bl:
-            return instruction.mnemonic + " " + arm64_hex(instruction.target);
-        case arm64_opcode::b_cond:
-            return "b." + std::string(arm64_condition_name(instruction.condition)) + " " + arm64_hex(instruction.target);
-        case arm64_opcode::cbz:
-        case arm64_opcode::cbnz:
-            return instruction.mnemonic + " " + rd + ", " + arm64_hex(instruction.target);
-        case arm64_opcode::tbz:
-        case arm64_opcode::tbnz:
-            return instruction.mnemonic + " " + rd + ", #" + std::to_string(instruction.shift) + ", " + arm64_hex(instruction.target);
-        case arm64_opcode::adr:
-        case arm64_opcode::adrp:
-            return instruction.mnemonic + " " + rd + ", " + arm64_hex(instruction.target);
-        case arm64_opcode::add_imm:
-        case arm64_opcode::sub_imm:
-            return instruction.mnemonic + " " + rd + ", " + rn + ", #" + arm64_hex(static_cast<uint64_t>(instruction.immediate));
-        case arm64_opcode::add_reg:
-        case arm64_opcode::sub_reg:
-            return instruction.mnemonic + " " + rd + ", " + arm64_register(instruction.rn, instruction.width) + ", " + rm + (instruction.shift ? ", lsl #" + std::to_string(instruction.shift) : "");
-        case arm64_opcode::movz:
-        case arm64_opcode::movn:
-        case arm64_opcode::movk:
-            return instruction.mnemonic + " " + rd + ", #" + arm64_hex(static_cast<uint64_t>(instruction.immediate) >> instruction.shift) + (instruction.shift ? ", lsl #" + std::to_string(instruction.shift) : "");
-        case arm64_opcode::ldr:
-        case arm64_opcode::str:
-        case arm64_opcode::ldur:
-        case arm64_opcode::stur:
-            return instruction.mnemonic + " " + rd + ", [" + rn + (instruction.immediate ? ", #" + std::to_string(instruction.immediate) : "") + "]";
-        case arm64_opcode::ldp:
-        case arm64_opcode::stp:
-            return instruction.mnemonic + " " + rd + ", " + rt2 + ", [" + rn + (instruction.immediate ? ", #" + std::to_string(instruction.immediate) : "") + "]";
-        case arm64_opcode::cmp_imm:
-            return "cmp " + rn + ", #" + arm64_hex(static_cast<uint64_t>(instruction.immediate));
-        case arm64_opcode::cmp_reg:
-            return "cmp " + arm64_register(instruction.rn, instruction.width) + ", " + rm;
-        case arm64_opcode::and_reg:
-        case arm64_opcode::orr_reg:
-        case arm64_opcode::eor_reg:
-        case arm64_opcode::ands_reg:
-            return instruction.mnemonic + " " + rd + ", " + arm64_register(instruction.rn, instruction.width) + ", " + rm;
-        case arm64_opcode::csel:
-            return "csel " + rd + ", " + arm64_register(instruction.rn, instruction.width) + ", " + rm + ", " + arm64_condition_name(instruction.condition);
-        case arm64_opcode::madd:
-        case arm64_opcode::msub:
-            return instruction.mnemonic + " " + rd + ", " + rn + ", " + rm + ", " + arm64_register(instruction.rt2, instruction.width);
-        case arm64_opcode::ldr_fp:
-        case arm64_opcode::str_fp:
-        case arm64_opcode::ldur_fp:
-        case arm64_opcode::stur_fp: {
-            std::string prefix = instruction.width == 64 ? "d" : "s";
-            return instruction.mnemonic + " " + prefix + std::to_string(instruction.rd) + ", [" + rn +
-                   (instruction.immediate ? ", #" + std::to_string(instruction.immediate) : "") + "]";
-        }
-        case arm64_opcode::fadd:
-        case arm64_opcode::fsub:
-        case arm64_opcode::fmul:
-        case arm64_opcode::fdiv: {
-            std::string prefix = instruction.width == 64 ? "d" : "s";
-            return instruction.mnemonic + " " + prefix + std::to_string(instruction.rd) + ", " + prefix + std::to_string(instruction.rn) + ", " + prefix + std::to_string(instruction.rm);
-        }
-        default: return ".word " + arm64_hex(instruction.word);
-    }
-}
-
-static inline arm64_instruction arm64_decode_instruction(uint32_t word, uintptr_t address) {
-    arm64_instruction result;
-    result.address = address;
-    result.word = word;
-    result.is_64 = (word >> 31) != 0;
-    result.width = result.is_64 ? 64 : 32;
-    result.rd = static_cast<uint8_t>(word & 0x1f);
-    result.rn = static_cast<uint8_t>((word >> 5) & 0x1f);
-    result.rm = static_cast<uint8_t>((word >> 16) & 0x1f);
-    result.rt2 = static_cast<uint8_t>((word >> 10) & 0x1f);
-    result.mnemonic = ".word";
-    if (word == 0xD503201Fu) {
-        result.opcode = arm64_opcode::nop;
-        result.mnemonic = "nop";
-    } else if ((word & 0xfffffc1fu) == 0xd65f0000u) {
-        result.opcode = arm64_opcode::ret;
-        result.mnemonic = "ret";
-        result.width = 64;
-    } else if ((word & 0xfffffc1fu) == 0xd61f0000u) {
-        result.opcode = arm64_opcode::br;
-        result.mnemonic = "br";
-        result.width = 64;
-    } else if ((word & 0xfffffc1fu) == 0xd63f0000u) {
-        result.opcode = arm64_opcode::blr;
-        result.mnemonic = "blr";
-        result.width = 64;
-    } else if ((word & 0x7c000000u) == 0x14000000u) {
-        result.opcode = (word & 0x80000000u) ? arm64_opcode::bl : arm64_opcode::b;
-        result.mnemonic = result.opcode == arm64_opcode::bl ? "bl" : "b";
-        result.immediate = arm64_sign_extend(word & 0x03ffffffu, 26) * 4;
-        result.target = static_cast<uintptr_t>(static_cast<int64_t>(address) + result.immediate);
-        result.has_target = true;
-    } else if ((word & 0xff000010u) == 0x54000000u) {
-        result.opcode = arm64_opcode::b_cond;
-        result.mnemonic = "b.cond";
-        result.condition = static_cast<uint8_t>(word & 0x0f);
-        result.immediate = arm64_sign_extend((word >> 5) & 0x7ffffu, 19) * 4;
-        result.target = static_cast<uintptr_t>(static_cast<int64_t>(address) + result.immediate);
-        result.has_target = true;
-    } else if ((word & 0x7e000000u) == 0x34000000u) {
-        result.opcode = (word & 0x01000000u) ? arm64_opcode::cbnz : arm64_opcode::cbz;
-        result.mnemonic = result.opcode == arm64_opcode::cbnz ? "cbnz" : "cbz";
-        result.immediate = arm64_sign_extend((word >> 5) & 0x7ffffu, 19) * 4;
-        result.target = static_cast<uintptr_t>(static_cast<int64_t>(address) + result.immediate);
-        result.has_target = true;
-    } else if ((word & 0x7e000000u) == 0x36000000u) {
-        result.opcode = (word & 0x01000000u) ? arm64_opcode::tbnz : arm64_opcode::tbz;
-        result.mnemonic = result.opcode == arm64_opcode::tbnz ? "tbnz" : "tbz";
-        result.shift = static_cast<uint8_t>(((word >> 19) & 0x1f) | ((word >> 26) & 0x20));
-        result.immediate = arm64_sign_extend((word >> 5) & 0x3fffu, 14) * 4;
-        result.target = static_cast<uintptr_t>(static_cast<int64_t>(address) + result.immediate);
-        result.has_target = true;
-    } else if ((word & 0x1f000000u) == 0x10000000u) {
-        result.opcode = (word & 0x80000000u) ? arm64_opcode::adrp : arm64_opcode::adr;
-        result.mnemonic = result.opcode == arm64_opcode::adrp ? "adrp" : "adr";
-        uint64_t encoded = (((word >> 5) & 0x7ffffu) << 2) | ((word >> 29) & 0x3u);
-        result.immediate = arm64_sign_extend(encoded, 21);
-        if (result.opcode == arm64_opcode::adrp) {
-            result.target = static_cast<uintptr_t>((static_cast<int64_t>(address & ~uintptr_t(0xfff)) + (result.immediate * 4096)));
-        } else {
-            result.target = static_cast<uintptr_t>(static_cast<int64_t>(address) + result.immediate);
-        }
-        result.has_target = true;
-    } else if ((word & 0x1f000000u) == 0x11000000u) {
-        result.set_flags = (word & 0x20000000u) != 0;
-        result.opcode = result.set_flags && result.rd == 31 ? ((word & 0x40000000u) ? arm64_opcode::cmp_imm : arm64_opcode::cmp_imm) : ((word & 0x40000000u) ? arm64_opcode::sub_imm : arm64_opcode::add_imm);
-        result.mnemonic = result.opcode == arm64_opcode::sub_imm ? "sub" : result.opcode == arm64_opcode::add_imm ? "add" : "cmp";
-        uint64_t immediate = (word >> 10) & 0xfffu;
-        if (word & 0x00400000u) immediate <<= 12;
-        result.immediate = static_cast<int64_t>(immediate);
-    } else if ((word & 0x1f200000u) == 0x0b000000u) {
-        result.set_flags = (word & 0x20000000u) != 0;
-        result.opcode = result.set_flags && result.rd == 31 ? arm64_opcode::cmp_reg : ((word & 0x40000000u) ? arm64_opcode::sub_reg : arm64_opcode::add_reg);
-        result.mnemonic = result.opcode == arm64_opcode::sub_reg ? "sub" : result.opcode == arm64_opcode::add_reg ? "add" : "cmp";
-        result.shift = static_cast<uint8_t>((word >> 10) & 0x3f);
-        result.shift_type = static_cast<uint8_t>((word >> 22) & 0x3);
-    } else if ((word & 0x1f800000u) == 0x12800000u) {
-        uint8_t opc = static_cast<uint8_t>((word >> 29) & 0x3);
-        result.opcode = opc == 0 ? arm64_opcode::movn : opc == 2 ? arm64_opcode::movz : opc == 3 ? arm64_opcode::movk : arm64_opcode::unknown;
-        result.mnemonic = result.opcode == arm64_opcode::movn ? "movn" : result.opcode == arm64_opcode::movz ? "movz" : result.opcode == arm64_opcode::movk ? "movk" : ".word";
-        result.shift = static_cast<uint8_t>(((word >> 21) & 0x3) * 16);
-        result.immediate = static_cast<int64_t>((word >> 5) & 0xffffu);
-        result.immediate <<= result.shift;
-    } else if ((word & 0x1f000000u) == 0x0a000000u) {
-        uint8_t opc = static_cast<uint8_t>((word >> 29) & 0x3);
-        result.opcode = opc == 0 ? arm64_opcode::and_reg : opc == 1 ? arm64_opcode::orr_reg : opc == 2 ? arm64_opcode::eor_reg : arm64_opcode::ands_reg;
-        result.mnemonic = result.opcode == arm64_opcode::and_reg ? "and" : result.opcode == arm64_opcode::orr_reg ? "orr" : result.opcode == arm64_opcode::eor_reg ? "eor" : "ands";
-        result.shift = static_cast<uint8_t>((word >> 10) & 0x3f);
-        result.shift_type = static_cast<uint8_t>((word >> 22) & 0x3);
-        if (result.opcode == arm64_opcode::orr_reg && result.rn == 31) result.mnemonic = "mov";
-    } else if ((word & 0x3b000000u) == 0x39000000u && (word & 0x04000000u) != 0 && ((word >> 30) & 0x3) >= 2) {
-        uint8_t size_shift = static_cast<uint8_t>((word >> 30) & 0x3);
-        uint8_t opc = static_cast<uint8_t>((word >> 22) & 0x3);
-        result.opcode = opc == 0 ? arm64_opcode::str_fp : arm64_opcode::ldr_fp;
-        result.mnemonic = result.opcode == arm64_opcode::str_fp ? "str" : "ldr";
-        result.width = size_shift == 3 ? 64 : 32;
-        result.immediate = static_cast<int64_t>(((word >> 10) & 0xfffu) << size_shift);
-        result.is_fp = true;
-    } else if ((word & 0x3b200000u) == 0x38000000u && (word & 0x04000000u) != 0 && ((word >> 30) & 0x3) >= 2) {
-        uint8_t size_shift = static_cast<uint8_t>((word >> 30) & 0x3);
-        uint8_t opc = static_cast<uint8_t>((word >> 22) & 0x3);
-        result.opcode = opc == 0 ? arm64_opcode::stur_fp : arm64_opcode::ldur_fp;
-        result.mnemonic = result.opcode == arm64_opcode::stur_fp ? "stur" : "ldur";
-        result.width = size_shift == 3 ? 64 : 32;
-        result.immediate = arm64_sign_extend((word >> 12) & 0x1ffu, 9);
-        result.is_fp = true;
-    } else if ((word & 0x3b000000u) == 0x39000000u && (word & 0x04000000u) == 0) {
-        uint8_t size_shift = static_cast<uint8_t>((word >> 30) & 0x3);
-        uint8_t opc = static_cast<uint8_t>((word >> 22) & 0x3);
-        result.opcode = opc == 0 ? arm64_opcode::str : arm64_opcode::ldr;
-        result.mnemonic = result.opcode == arm64_opcode::str ? "str" : (opc == 2 ? "ldrsw" : "ldr");
-        result.width = static_cast<uint8_t>(8u << size_shift);
-        result.immediate = static_cast<int64_t>(((word >> 10) & 0xfffu) << size_shift);
-        result.is_signed_load = opc == 2;
-    } else if ((word & 0x3b200000u) == 0x38000000u && (word & 0x04000000u) == 0) {
-        uint8_t size_shift = static_cast<uint8_t>((word >> 30) & 0x3);
-        uint8_t opc = static_cast<uint8_t>((word >> 22) & 0x3);
-        result.opcode = opc == 0 ? arm64_opcode::stur : arm64_opcode::ldur;
-        result.mnemonic = result.opcode == arm64_opcode::stur ? "stur" : "ldur";
-        result.width = static_cast<uint8_t>(8u << size_shift);
-        result.immediate = arm64_sign_extend((word >> 12) & 0x1ffu, 9);
-        result.is_signed_load = opc == 2;
-    } else if ((word & 0x3a000000u) == 0x28000000u && (word & 0x04000000u) == 0) {
-        uint8_t size_shift = static_cast<uint8_t>((word >> 30) & 0x3);
-        result.opcode = (word & 0x00400000u) ? arm64_opcode::ldp : arm64_opcode::stp;
-        result.mnemonic = result.opcode == arm64_opcode::ldp ? "ldp" : "stp";
-        result.width = static_cast<uint8_t>(8u << size_shift);
-        result.pair_mode = static_cast<uint8_t>((word >> 23) & 0x3);
-        result.immediate = arm64_sign_extend((word >> 15) & 0x7fu, 7) * (int64_t(1) << size_shift);
-    } else if ((word & 0x1fe00c00u) == 0x1a800000u) {
-        result.opcode = arm64_opcode::csel;
-        result.mnemonic = "csel";
-        result.condition = static_cast<uint8_t>((word >> 12) & 0x0f);
-    } else if ((word & 0x1fe00000u) == 0x1b000000u) {
-        result.opcode = (word & 0x00008000u) ? arm64_opcode::msub : arm64_opcode::madd;
-        result.mnemonic = result.opcode == arm64_opcode::msub ? "msub" : "madd";
-        result.rt2 = static_cast<uint8_t>((word >> 10) & 0x1f);
-    } else if ((word & 0xff20fc00u) == 0x1e202800u) {
-        result.opcode = arm64_opcode::fadd;
-        result.mnemonic = "fadd";
-        result.is_fp = true;
-        result.width = (word & 0x00400000u) ? 64 : 32;
-    } else if ((word & 0xff20fc00u) == 0x1e203800u) {
-        result.opcode = arm64_opcode::fsub;
-        result.mnemonic = "fsub";
-        result.is_fp = true;
-        result.width = (word & 0x00400000u) ? 64 : 32;
-    } else if ((word & 0xff20fc00u) == 0x1e200800u) {
-        result.opcode = arm64_opcode::fmul;
-        result.mnemonic = "fmul";
-        result.is_fp = true;
-        result.width = (word & 0x00400000u) ? 64 : 32;
-    } else if ((word & 0xff20fc00u) == 0x1e201800u) {
-        result.opcode = arm64_opcode::fdiv;
-        result.mnemonic = "fdiv";
-        result.is_fp = true;
-        result.width = (word & 0x00400000u) ? 64 : 32;
-    }
-    return result;
-}
-
 static inline bool arm64_is_conditional_branch(arm64_opcode opcode) {
     return opcode == arm64_opcode::b_cond || opcode == arm64_opcode::cbz || opcode == arm64_opcode::cbnz ||
            opcode == arm64_opcode::tbz || opcode == arm64_opcode::tbnz;
 }
 
-static inline bool arm64_is_terminator(arm64_opcode opcode) {
-    return opcode == arm64_opcode::ret || opcode == arm64_opcode::br || opcode == arm64_opcode::b ||
-           arm64_is_conditional_branch(opcode);
-}
-
 static inline bool arm64_target_in_window(uintptr_t target, uintptr_t entry, uintptr_t scan_end) {
     return (target & 3u) == 0 && target >= entry && target < scan_end;
-}
-
-static inline bool arm64_read_word(uintptr_t address, uint32_t& word) {
-    if ((address & 3u) != 0) return false;
-    return arm64_safe_read(reinterpret_cast<const void*>(address), &word, sizeof(word));
 }
 
 static inline std::string arm64_offset_expression(const std::string& base, int64_t offset) {
@@ -491,6 +154,9 @@ static inline std::string arm64_pseudo_method_name(const arm64_method_symbol* sy
 
 static inline arm64_method_analysis arm64_analyze_method(Il2CppClass* klass, const MethodInfo* method,
                                                           const arm64_analysis_context& context) {
+#ifdef BNM_NO_DUMMY_DLL
+    return {false, "Advanced export disabled in this build"};
+#else
     arm64_method_analysis analysis;
     if (!method || !is_valid_pointer(method) || !is_readable(method, sizeof(MethodInfo)) || !method->methodPointer) {
         analysis.status = "no_method_pointer";
@@ -516,6 +182,7 @@ static inline arm64_method_analysis arm64_analyze_method(Il2CppClass* klass, con
     constexpr uintptr_t max_function_window = 0x1000;
     uintptr_t window_end = entry > UINTPTR_MAX - max_function_window ? region_end : entry + max_function_window;
     uintptr_t scan_end = std::min<uintptr_t>(region_end, window_end);
+    if (context.end > entry) scan_end = std::min(scan_end,context.end);
     size_t code_size = static_cast<size_t>((scan_end - entry) & ~uintptr_t(3));
     if (code_size < sizeof(uint32_t)) {
         analysis.status = "empty_function_window";
@@ -552,7 +219,6 @@ static inline arm64_method_analysis arm64_analyze_method(Il2CppClass* klass, con
             if (code_offset > code_snapshot.size() || sizeof(word) > code_snapshot.size() - code_offset) break;
             memcpy(&word, code_snapshot.data() + code_offset, sizeof(word));
             arm64_instruction instruction = arm64_decode_instruction(word, pc);
-            if (instruction.has_target && instruction.target < entry) instruction.has_target = false;
             decoded.emplace(pc, instruction);
             block.instructions.push_back(instruction);
             ++analysis.instruction_count;
@@ -918,6 +584,7 @@ static inline arm64_method_analysis arm64_analyze_method(Il2CppClass* klass, con
     analysis.pseudocode = pseudo.str();
     if (analysis.pseudocode.empty()) analysis.pseudocode = "entry:\n    native_body_unclassified();\n";
     return analysis;
+#endif
 #endif
 }
 

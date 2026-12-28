@@ -293,12 +293,6 @@ struct dummy_dll_builder {
         return name;
     }
 
-    static uint16_t clamp_version(int32_t value) {
-        if (value < 0) return 0;
-        if (value > 65535) return 65535;
-        return static_cast<uint16_t>(value);
-    }
-
     uint32_t ensure_assembly_ref(const Il2CppImage* target) {
         std::string name = image_assembly_name(target);
         auto found = assembly_ref_rids.find(name);

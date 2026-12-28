@@ -2,22 +2,34 @@
 
 BNMExplorer can embed Rewind's WebAssembly engine into the ARM64 library and serve it to Explorer's browser. The recovery job runs in a dedicated browser worker, not in Unity's process. The live metadata dump and Dummy DLL export remain available independently. No separate desktop executable or server is required at runtime, and local input is processed in the browser; registered developer input transfers only over loopback.
 
+## Choose a workflow
+
+- To browse live class declarations, open **Windows**, choose **Class** and select an assembly. This works without Rewind.
+- For a local C# preview, check that the build includes Rewind, then use **Full Game Analysis** in Windows. Read [input options](#automatic-input) before starting.
+- If the browser runs low on memory, see [parallel recovery](#parallel-recovery). Check progress before starting another job.
+
+[Workspace guide](api/workspace.md) · [LuaBNM documentation](https://silenterased.github.io/BNMExplorer/)
+
 ## Build
 
-For the optional build, install the .NET 10 SDK and WebAssembly workload alongside the usual Android NDK, CMake, Ninja, and Python 3:
+For the default build with Rewind, install the .NET 10 SDK and WebAssembly workload alongside the usual Android NDK, CMake, Ninja, and Python 3:
 
 ```powershell
 dotnet workload install wasm-tools
 .\build.ps1 -with_rewind
 ```
 
-Without `-with_rewind`, the normal build does not invoke .NET. With it, the build packages compressed WebAssembly assets into the native library. It writes `libBNMExplorer-Rewind.so` and `BNMExplorer-Release-arm64-v8a-Rewind.zip` (the library inside the ZIP keeps its usual name). `-rewind_max_size_mb` controls the compressed asset budget separately.
+The default PowerShell and Python builds embed the compressed WebAssembly assets. For a build without .NET, pass `-with_rewind:$false` in PowerShell or `--without_rewind` in Python. The Rewind build uses partial trimming, reflection-based JSON and invariant globalization. Check recovery output against a matching APK before depending on identical formatting. It writes `libBNMExplorer-Rewind.so` and `BNMExplorer-Release-arm64-v8a-Rewind.zip` (the library inside the ZIP keeps its usual name). `-rewind_max_size_mb` controls the compressed asset budget separately.
 
 Python equivalent:
 
 ```sh
 python3 tools/build_android.py --with_rewind
 ```
+
+The default build includes every adapter listed in `Include/autodetect/unity_variants.inc`. The loader picks one adapter. CMake derives its IL2CPP header from that same list. Version-specific class layouts and patch boundaries still matter. The Lua and Freeze callback tables, workspace storage and page decompressor are shared.
+
+For custom CMake builds, `-DBNM_DEFAULT_HTTPS=OFF` disables HTTPS and `-DBNM_DUMMY_DLL=OFF` disables DummyDLL and advanced ARM64 export. Both features remain enabled in the distributed build. The Native preview uses the existing ARM64 decoder and remains available with either option.
 
 ## Full Game Analysis
 

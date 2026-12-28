@@ -20,6 +20,7 @@ jobs:
         uses: actions/checkout@v7
       - name: Generate and validate documentation
         run: |
+          python3 -B tools/embed.py
           python3 -B tools/docs.py
           python3 tests/docs.py
           git diff --exit-code
@@ -38,6 +39,10 @@ jobs:
           python3 tests/calls_capacity.py
           python3 tests/calls_safety.py
           python3 tests/calls_stress.py
+          python3 tests/calls_diagnostics.py
+          python3 tests/mods.py
+          python3 tests/native_view.py
+          python3 tests/compact.py
           python3 tests/rewind_parallel.py
           g++ -std=c++17 -pthread tests/rewind_input_host.cpp BNMExplorerDEBUG/app/src/main/cpp/explorer/rewind_input.cpp -o /tmp/bnm-rewind-input
           /tmp/bnm-rewind-input
@@ -81,6 +86,9 @@ jobs:
         shell: [powershell, pwsh]
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
       - name: Build ARM64 and check the package (Windows PowerShell)
         if: matrix.shell == 'powershell'
         shell: powershell

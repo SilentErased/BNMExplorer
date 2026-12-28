@@ -1,22 +1,22 @@
 # Menus and placement
 
+[Open this topic in the browser](https://silenterased.github.io/BNMExplorer/#guide/panel_layout)
+
+Start with one panel and one button. Check their positions while you turn your head, then add rows and input handling.
+
 ## Panel layout
 
 ~~~text
 localPosition grid
 ~~~
 
+### Keep one coordinate system
+
 Most broken menus mix world space and local space. Parent every button, label and icon to one `panel_root` object, set their positions with `localPosition`, and move or rotate only `panel_root` in world space. The distance from the panel to a button is then a fixed local offset.
 
-A face that reads correctly looks along local +Z, so put children at negative local Z (-0.005 and smaller) to sit between the panel and the viewer. A world-space canvas with scale 0.001 makes one canvas unit equal one millimeter, so a 300 x 80 button is 0.3 m x 0.08 m. Do sizes and gaps in the same unit.
+### Place the front face
 
-Name | Type | Formula
---- | --- | ---
-pitch_x | number | button_width + gap
-pitch_y | number | button_height + gap
-panel height | number | rows * pitch_y + 2 * padding
-panel width | number | cols * pitch_x + 2 * padding
-top_y | number | panel_height / 2 - padding - button_height / 2
+A face that reads correctly looks along local +Z, so put children at negative local Z (-0.005 and smaller) to sit between the panel and the viewer. A world-space canvas with scale 0.001 makes one canvas unit equal one millimeter, so a 300 x 80 button is 0.3 m x 0.08 m. Do sizes and gaps in the same unit.
 
 ### Example
 
@@ -35,6 +35,16 @@ local panel_w = cols * pitch_x + 2 * padding
 local panel_h = rows * pitch_y + 2 * padding
 local top_y = panel_h / 2 - padding - button_h / 2
 ~~~
+
+### Reference table
+
+Name | Type | Formula
+--- | --- | ---
+pitch_x | number | button_width + gap
+pitch_y | number | button_height + gap
+panel height | number | rows * pitch_y + 2 * padding
+panel width | number | cols * pitch_x + 2 * padding
+top_y | number | panel_height / 2 - padding - button_height / 2
 
 ## Facing the player
 
@@ -120,7 +130,7 @@ local player_class = find_class("GorillaLocomotion.Player", "Assembly-CSharp.dll
 print(player_class:dump())
 
 for _, field in ipairs(player_class:list_fields()) do
-  print(field.name, field.type)
+  print(field.name, field.type) -- Example: health  System.Int32
 end
 
 local instance = player_class.Instance

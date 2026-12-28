@@ -19,7 +19,8 @@ enum class value_kind { unsupported = 4 };
 struct MethodInfo {};
 constexpr int LUA_NOREF=-2;
 '''
-program += hooks[hooks.index('static constexpr int lua_hook_slot_count'):hooks.index('static std::mutex g_lua_hook_install_mutex')]
+program += (root / 'variant_callbacks.hpp').read_text().replace('#pragma once','')
+program += hooks[hooks.index('using namespace explorer_callbacks;'):hooks.index('static std::mutex g_lua_hook_install_mutex')]
 program += calls[calls.index('static bool calls_safe_prologue'):calls.index('static bool calls_safe_entry')]
 program += r'''
 int main(){

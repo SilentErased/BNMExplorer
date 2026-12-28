@@ -520,8 +520,6 @@ enum class freeze_kind {
     unload_internal
 };
 
-static const int freeze_slots = 48;
-using fz_fn = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 static std::atomic<fz_fn> g_fz_orig[freeze_slots] = {};
 static std::atomic<bool> g_fz_installing[freeze_slots] = {};
 static freeze_kind g_fz_kind[freeze_slots] = {};
@@ -535,12 +533,11 @@ static bool g_fz_installed = false;
 static std::string g_fz_error;
 static int g_fz_hook_count = 0;
 
-template<int N>
-static fz_fn fz_original_pointer() noexcept {
-    fz_fn original = g_fz_orig[N].load(std::memory_order_acquire);
-    while (!original && g_fz_installing[N].load(std::memory_order_acquire)) {
+static fz_fn fz_original_pointer(int slot) noexcept {
+    fz_fn original = g_fz_orig[slot].load(std::memory_order_acquire);
+    while (!original && g_fz_installing[slot].load(std::memory_order_acquire)) {
         std::this_thread::yield();
-        original = g_fz_orig[N].load(std::memory_order_acquire);
+        original = g_fz_orig[slot].load(std::memory_order_acquire);
     }
     return original;
 }
@@ -559,55 +556,53 @@ static void fz_force_no_activation(uint64_t op) {
     }
 }
 
-template <int N>
-static uint64_t fz_hook_impl(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) {
-    void* ret_addr = __builtin_return_address(0);
-    auto orig = fz_original_pointer<N>();
+static uint64_t fz_hook_impl(int slot, void* ret_addr, const uint64_t* regs) {
+    auto orig = fz_original_pointer(slot);
+    const auto a0 = regs[0], a1 = regs[1], a2 = regs[2], a3 = regs[3];
+    const auto a4 = regs[4], a5 = regs[5], a6 = regs[6], a7 = regs[7];
     if (freeze_active()) {
-        switch (g_fz_kind[N]) {
+        switch (g_fz_kind[slot]) {
             case freeze_kind::block:
                 g_freeze_blocked_scene.fetch_add(1, std::memory_order_relaxed);
-                fz_record_attempt(g_fz_name[N], ret_addr, a0, g_fz_has_obj[N]);
+                fz_record_attempt(g_fz_name[slot], ret_addr, a0, g_fz_has_obj[slot]);
                 return 0;
             case freeze_kind::block_destroy:
                 g_freeze_blocked_destroy.fetch_add(1, std::memory_order_relaxed);
-                fz_record_attempt(g_fz_name[N], ret_addr, a0, g_fz_has_obj[N]);
+                fz_record_attempt(g_fz_name[slot], ret_addr, a0, g_fz_has_obj[slot]);
                 return 0;
             case freeze_kind::ignore_true:
                 if (a1 & 1) {
                     g_freeze_blocked_scene.fetch_add(1, std::memory_order_relaxed);
-                    fz_record_attempt(g_fz_name[N], ret_addr, a0, g_fz_has_obj[N]);
+                    fz_record_attempt(g_fz_name[slot], ret_addr, a0, g_fz_has_obj[slot]);
                     return 0;
                 }
                 break;
             case freeze_kind::ignore_false:
                 if ((a1 & 1) == 0) {
                     g_freeze_blocked_destroy.fetch_add(1, std::memory_order_relaxed);
-                    fz_record_attempt(g_fz_name[N], ret_addr, a0, g_fz_has_obj[N]);
+                    fz_record_attempt(g_fz_name[slot], ret_addr, a0, g_fz_has_obj[slot]);
                     return 0;
                 }
                 break;
             case freeze_kind::scene_internal: {
-                uint64_t regs[8] = {a0, a1, a2, a3, a4, a5, a6, a7};
-                int r = g_fz_complete_reg[N];
+                int r = g_fz_complete_reg[slot];
                 g_freeze_blocked_scene.fetch_add(1, std::memory_order_relaxed);
-                fz_record_attempt(g_fz_name[N], ret_addr, 0, false);
+                fz_record_attempt(g_fz_name[slot], ret_addr, 0, false);
                 if (r >= 0 && r < 8 && (regs[r] & 1)) return 0;
                 uint64_t res = orig ? orig(a0, a1, a2, a3, a4, a5, a6, a7) : 0;
                 fz_force_no_activation(res);
                 return res;
             }
             case freeze_kind::unload_internal: {
-                uint64_t regs[8] = {a0, a1, a2, a3, a4, a5, a6, a7};
-                int r = g_fz_complete_reg[N];
+                int r = g_fz_complete_reg[slot];
                 g_freeze_blocked_scene.fetch_add(1, std::memory_order_relaxed);
-                fz_record_attempt(g_fz_name[N], ret_addr, 0, false);
+                fz_record_attempt(g_fz_name[slot], ret_addr, 0, false);
                 if (r >= 0 && r < 8 && (regs[r] & 1)) return 0;
                 return 0;
             }
             case freeze_kind::defer_async: {
                 g_freeze_blocked_scene.fetch_add(1, std::memory_order_relaxed);
-                fz_record_attempt(g_fz_name[N], ret_addr, 0, false);
+                fz_record_attempt(g_fz_name[slot], ret_addr, 0, false);
                 uint64_t res = orig ? orig(a0, a1, a2, a3, a4, a5, a6, a7) : 0;
                 fz_force_no_activation(res);
                 return res;
@@ -617,21 +612,13 @@ static uint64_t fz_hook_impl(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3,
     return orig ? orig(a0, a1, a2, a3, a4, a5, a6, a7) : 0;
 }
 
-template<int N>
-static uint64_t fz_hook(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7) noexcept {
+static uint64_t dispatch_freeze(int slot, void* caller, const uint64_t* regs) noexcept {
     try {
-        return fz_hook_impl<N>(a0, a1, a2, a3, a4, a5, a6, a7);
+        return fz_hook_impl(slot, caller, regs);
     } catch (...) {
         return 0;
     }
 }
-
-template <int... I>
-static constexpr std::array<fz_fn, sizeof...(I)> fz_make_table(std::integer_sequence<int, I...>) {
-    return {{fz_hook<I>...}};
-}
-
-static const std::array<fz_fn, freeze_slots> g_fz_fns = fz_make_table(std::make_integer_sequence<int, freeze_slots>{});
 
 static bool fz_hook_generic(BNM::IL2CPP::MethodInfo* mi, freeze_kind kind, int complete_reg, const char* label, bool has_obj = false) {
     if (!method_metadata_readable(mi) || !mi->methodPointer || mi->is_generic) return false;
@@ -843,7 +830,7 @@ static bool freeze_install(std::string& error) {
 #endif
 
 static void register_freeze_routes(httplib::Server& svr) {
-    svr.Get("/api/freeze", [](const httplib::Request&, httplib::Response& res) {
+    svr.Get("/api/freeze", +[](const httplib::Request&, httplib::Response& res) {
         nlohmann::json j;
         j["frozen"] = g_freeze.load();
         std::lock_guard<std::mutex> state_lock(g_fz_mtx);
@@ -859,7 +846,7 @@ static void register_freeze_routes(httplib::Server& svr) {
         res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
-    svr.Post("/api/freeze", [](const httplib::Request& req, httplib::Response& res) {
+    svr.Post("/api/freeze", +[](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json body = nlohmann::json::parse(req.body, nullptr, false);
         nlohmann::json j;
         bool on = !g_freeze.load();
@@ -889,7 +876,7 @@ static void register_freeze_routes(httplib::Server& svr) {
         res.set_content(j.dump(), "application/json");
     });
 
-    svr.Get("/api/freeze/tracker", [](const httplib::Request&, httplib::Response& res) {
+    svr.Get("/api/freeze/tracker", +[](const httplib::Request&, httplib::Response& res) {
         nlohmann::json j = nlohmann::json::object();
         j["frozen"] = g_freeze.load();
         nlohmann::json items = nlohmann::json::array();
@@ -912,7 +899,7 @@ static void register_freeze_routes(httplib::Server& svr) {
         res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
-    svr.Post("/api/freeze/tracker/clear", [](const httplib::Request&, httplib::Response& res) {
+    svr.Post("/api/freeze/tracker/clear", +[](const httplib::Request&, httplib::Response& res) {
         {
             std::lock_guard<std::mutex> lk(g_fz_track_mtx);
             g_fz_tracks.clear();

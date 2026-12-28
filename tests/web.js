@@ -97,9 +97,9 @@ async function exercise(){
       val:i,hex:i===0?'':'0001',search_text:'fixture field_'+i+' int32 '+i
     }]));
     scanRender();
-    check(scanEl('list').querySelectorAll('button').length===100&&!scanEl('more').hidden,'scanner bounds initial results');
-    scanEl('more').click();
-    check(scanEl('count').textContent.startsWith('101–200')&&scanEl('list').querySelectorAll('button').length===100,'scanner caps subsequent pages');
+    check(scanEl('list').querySelectorAll('.scan_row').length===100,'scanner bounds initial results');
+    scanEl('list').querySelector('.more_rows').click();
+    check(scanEl('list').querySelectorAll('.scan_row').length===200,'scanner appends a batch');
     scanEl('filter').value='field_349';
     scanEl('filter').dispatchEvent(new Event('input'));
     await new Promise(resolve=>requestAnimationFrame(resolve));
@@ -161,7 +161,8 @@ async function exercise(){
     check(document.querySelectorAll('#pnl-scene .scene-mgr>.ue').length===4,'four windows');
     const title=document.querySelector('.ue_title');
     title.querySelector('span').click();
-    check(!ue('menu').hidden,'windows menu');
+    check(ue('menu').open,'windows menu');
+    ue('menu').close();
     title.querySelector('button').click();
     check(title.parentElement.classList.contains('fold'),'minimize');
     title.querySelector('button').click();

@@ -454,28 +454,23 @@ namespace il2cpp_autodetect {
             return 1;
         }
 
-        int probe_unity_module(dl_phdr_info* info, std::size_t, void* opaque) {
-            auto* found = static_cast<bool*>(opaque);
-            const std::string path = info->dlpi_name ? info->dlpi_name : "";
-            if (!is_unity_path(path)) return 0;
-            *found = true;
-            return 1;
+        bool is_runtime_path(std::string_view path) {
+            path.remove_prefix(path.find_last_of('/') + 1);
+            return path == "libil2cpp.so" || path == "libunity.so";
         }
 
+        int probe_runtime_module(dl_phdr_info* info, std::size_t, void*) {
+            return info->dlpi_name && is_runtime_path(info->dlpi_name);
+        }
     }
 
-    bool is_unity_module_loaded() {
-#if !il2cpp_runtime_arm64
-        return false;
-#else
-        bool found = false;
-    dl_iterate_phdr(probe_unity_module, &found);
-    if (found) return true;
-    const std::vector<memory_range> ranges = read_memory_ranges();
-    return std::any_of(ranges.begin(), ranges.end(), [](const memory_range& range) {
-        return is_unity_path(range.path);
-    });
-#endif
+    bool runtime_module_loaded(bool check_maps) {
+        if (dl_iterate_phdr(probe_runtime_module, nullptr)) return true;
+        if (!check_maps) return false;
+        const auto ranges = read_memory_ranges();
+        return std::any_of(ranges.begin(), ranges.end(), [](const memory_range& range) {
+            return is_runtime_path(range.path);
+        });
     }
 
     bool detect_il2cpp_runtime(runtime_fingerprint& result) {
@@ -635,4 +630,70 @@ namespace il2cpp_autodetect {
         return !runtime_name.empty();
     }
 
+
+    namespace {
+        struct export_entry {
+            void* address;
+            std::string actual;
+        };
+        std::mutex export_mutex;
+        void* current_handle = nullptr;
+        bool attempted_scan = false;
+        export_stats stats;
+        std::unordered_map<std::string, export_entry> found_exports;
+    }
+
+    void begin_export_lookup() {
+        std::lock_guard lock(export_mutex);
+        attempted_scan = false;
+        found_exports.clear();
+        stats = {};
+        current_handle = nullptr;
+    }
+
+    export_stats export_snapshot() {
+        std::lock_guard lock(export_mutex);
+        return stats;
+    }
+
+    void* resolve_export(void* handle, const char* name, lookup_fn lookup, std::string& actual) {
+        actual.clear();
+        if (!handle || !name || !*name || !lookup) return nullptr;
+        std::lock_guard lock(export_mutex);
+        if (handle != current_handle) {
+            found_exports.clear();
+            stats.exact = stats.mapped = 0;
+            stats.missing.clear();
+            current_handle = handle;
+        }
+        auto it = found_exports.find(name);
+        if (it != found_exports.end()) {
+            actual = it->second.actual;
+            return it->second.address;
+        }
+        void* address = lookup(handle, name);
+        if (address) {
+            actual = name;
+            ++stats.exact;
+        } else {
+            if (!attempted_scan && !runtime_name_count()) {
+                attempted_scan = true;
+                ++stats.scans;
+                runtime_fingerprint info;
+                detect_il2cpp_runtime(info);
+            }
+            if (find_runtime_name(name, actual) && actual != name)
+                address = lookup(handle, actual.c_str());
+            if (address) ++stats.mapped;
+        }
+        auto missing = std::find(stats.missing.begin(), stats.missing.end(), name);
+        if (!address) {
+            if (missing == stats.missing.end() && stats.missing.size() < 256)
+                stats.missing.emplace_back(name);
+            return nullptr;
+        }
+        if (missing != stats.missing.end()) stats.missing.erase(missing);
+        found_exports.emplace(name, export_entry{address, actual});
+        return address;
+    }
 }

@@ -42,7 +42,7 @@ rows = [
     {'a':'Another.dll','ns':'Other','name':'Missing','t':'class'},
 ]
 requests = []
-status_count = 0
+status_count = 1
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -101,7 +101,7 @@ try:
         errors = []
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.goto(f'http://127.0.0.1:{server.server_port}/')
-        page.evaluate('''async encoded => {const blob=new Blob([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],{type:'application/zip'});await rewind_save_cache({blob,label:'Test APK',key:'test',assembly:'*',mode:'fast',created:Date.now()});}''', encoded)
+        page.evaluate('''async encoded => {const blob=new Blob([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],{type:'application/zip'});await rewind_save_cache({blob,input_generation:'test',input_mode:'automatic',label:'Test APK',key:'test',assembly:'*',mode:'fast',created:Date.now()});}''', encoded)
         page.reload()
         page.evaluate("load_cls(null,'Assembly-CSharp.dll','GorillaNetworking','Example')")
         page.wait_for_function("document.querySelector('#rewind-class-view pre')?.textContent.includes('namespace GorillaNetworking')")
@@ -167,6 +167,7 @@ try:
         page.evaluate("load_cls(null,'Another.dll','Other','Missing')")
         page.wait_for_timeout(800)
         assert page.evaluate('cur_cls') == 'Missing'
+        status_count = 0
         page.locator('#open').click()
         page.wait_for_function("document.querySelector('#rewind-recovery-status').textContent.startsWith('Preparing files')")
         page.get_by_role('button',name='Recover ZIP').click()

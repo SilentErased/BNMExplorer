@@ -1,5 +1,9 @@
 # Examples
 
+[Open this topic in the browser](https://silenterased.github.io/BNMExplorer/#examples/ex_freecam)
+
+Each example has its own setup. Check the camera, controller or game-specific class it expects before running the script.
+
 ## Free camera (freecamera.lua)
 
 ~~~text
@@ -9,6 +13,25 @@ examples/freecamera.lua
 Flies a detached camera with W/A/S/D and the mouse and streams it to the Signal tab. Run it from the Lua Workspace, open the Signal tab and click the picture to lock the pointer.
 
 It creates its own `signal_capture_camera` object, starts at the pose of the source camera and never touches the player camera. Input comes from `signal.keyboard` and `signal.mouse_move`. It uses the Lua JPEG path, so it needs a main-thread tick hook and does not work on URP or HDRP. It calls `cancel_all()` at start, so do not run it next to a mod menu that relies on scheduled tasks.
+
+### Check the camera before running
+
+Run the short check below on the main thread. If the list is empty, load the scene and enable its camera. Download the full script and run it in Workspace.
+
+[Download examples/freecamera.lua](https://silenterased.github.io/BNMExplorer/examples/freecamera.lua)
+
+### Example
+
+~~~lua
+local cameras = signal.cameras()
+for _, camera in ipairs(cameras) do
+  if camera.enabled then
+    print(camera.id, camera.name) -- Example: 1  Main Camera
+  end
+end
+~~~
+
+### Reference table
 
 Item | Kind | Notes
 --- | --- | ---
@@ -24,8 +47,6 @@ tick_class, tick_method | config | OVRManager, LateUpdate. Change for a game wit
 move_speed, fast_multiplier | config | 3 units per second, Shift x4
 look_sensitivity | config | 0.12 degrees per mouse pixel
 
-[Download examples/freecamera.lua](https://silenterased.github.io/BNMExplorer/examples/freecamera.lua)
-
 ## H.265 stream example (signal_stream_ws_h265.lua)
 
 ~~~text
@@ -34,7 +55,22 @@ examples/signal_stream_ws_h265.lua
 
 Mirrors the selected game camera using the same Lua-created Camera and RenderTexture sequence as the working free-camera example. It uses H.265 MediaCodec, a main-thread tick, and either direct texture input on GLES3 or RGBA buffer submission on other graphics APIs. Configure resolution, FPS, bitrate, source camera ID or source camera name at the top. There are no alternate capture modes.
 
+### Check the camera before running
+
+Run the short check below on the main thread. If the list is empty, load the scene and enable its camera. Download the full script and run it in Workspace.
+
 [Download examples/signal_stream_ws_h265.lua](https://silenterased.github.io/BNMExplorer/examples/signal_stream_ws_h265.lua)
+
+### Example
+
+~~~lua
+local cameras = signal.cameras()
+for _, camera in ipairs(cameras) do
+  if camera.enabled then
+    print(camera.id, camera.name) -- Example: 1  Main Camera
+  end
+end
+~~~
 
 ## H.265 free camera (freecamera_h265.lua)
 
@@ -44,7 +80,22 @@ examples/freecamera_h265.lua
 
 Creates a Lua Camera and RenderTexture and feeds MediaCodec without JPEG. GLES3 uses direct texture input; other graphics APIs use RGBA buffers and YUV420 conversion. Controls: W/A/S/D, Space/E, Ctrl/Q, Shift, mouse look and R to reset.
 
+### Check the camera before running
+
+Run the short check below on the main thread. If the list is empty, load the scene and enable its camera. Download the full script and run it in Workspace.
+
 [Download examples/freecamera_h265.lua](https://silenterased.github.io/BNMExplorer/examples/freecamera_h265.lua)
+
+### Example
+
+~~~lua
+local cameras = signal.cameras()
+for _, camera in ipairs(cameras) do
+  if camera.enabled then
+    print(camera.id, camera.name) -- Example: 1  Main Camera
+  end
+end
+~~~
 
 ## Read keyboard and mouse from the Signal tab
 
@@ -62,17 +113,17 @@ local held = {}
 signal.keyboard(function(key, state, event)
   local id = event.code or key
   held[id] = state == "down" or nil
-  print(id, state)
+  print(id, state) -- Key identifier and input state
 end)
 
 signal.mouse_move(function(dx, dy)
   if held["ShiftLeft"] then
-    print("look delta", dx, dy)
+    print("look delta", dx, dy) -- Example: look delta  -2  4
   end
 end)
 
 signal.mouse_wheel(function(dx, dy)
-  print("wheel", dy)
+  print("wheel", dy) -- Signed scroll amount
 end)
 ~~~
 
@@ -99,12 +150,12 @@ if not data then
 end
 
 local magic, count, pos = string.unpack("<I4H", data)
-print(hex(magic), count)
+print(hex(magic), count) -- File identifier and record count
 
 for i = 1, count do
   local id, score, name
   id, score, name, pos = string.unpack("<I4fs", data, pos)
-  print(i, id, score, name)
+  print(i, id, score, name) -- One decoded record
 end
 ~~~
 
@@ -129,7 +180,7 @@ if not raw then
 end
 
 local x, y, z = string.unpack("<fff", raw)
-print(x, y, z)
+print(x, y, z) -- Three decoded coordinates
 
 memory.write_bytes(address, string.pack("<fff", x, y + 1, z))
 ~~~
@@ -267,7 +318,7 @@ every(0.5, function()
       fast = fast + 1
     end
   end
-  print("fast bodies", fast)
+  print("fast bodies", fast) -- Example: fast bodies  4
 end)
 ~~~
 
@@ -284,7 +335,7 @@ Searches for classes by name, then prints each method with its address. Use it t
 ~~~lua
 local classes = find_classes("PlayerHealth")
 for _, class in ipairs(classes) do
-  print(class.full_name)
+  print(class.full_name) -- Namespace-qualified type name
   for _, m in ipairs(class:list_methods()) do
     print("  ", m.name, "(" .. m.params .. ")", m.type, hex(m.address))
   end

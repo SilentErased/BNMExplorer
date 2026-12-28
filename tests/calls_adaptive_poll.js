@@ -53,10 +53,16 @@ const harness=new Function('document','fetch','setTimeout','clearTimeout','get_s
   mode='row';await harness.tick();
   assert.equal(harness.state().rows,1);
   assert.equal(harness.state().interval,800);
+  status={...status,session:'fixture',generation:0,latest:310};
+  await harness.tick();
+  assert.equal(harness.state().interval,80);
+  status={...status,latest:25};
+  await harness.tick();
+  assert.equal(harness.state().interval,400);
   mode='error';await harness.tick();
   assert.equal(harness.state().interval,1600);
   assert.match(nodes['calls-feed'].textContent,/unavailable/);
-  mode='idle';document.hidden=true;visibility.visibilitychange();
+  status={...status,latest:sequence};mode='idle';document.hidden=true;visibility.visibilitychange();
   assert.equal(harness.state().scheduled,null);
   const old=requests;await harness.tick();assert.equal(requests,old);
   document.hidden=false;visibility.visibilitychange();

@@ -24,7 +24,10 @@
 #include "lua_signal.hpp"
 #include "signal_follow.hpp"
 #include "scene_tools.hpp"
+#include "mods.hpp"
 #include "lua_web.hpp"
+#include "arm64_decode.hpp"
+#include "native_view.hpp"
 
 #include "autodetect/variant_namespace.hpp"
 #ifndef BNM_APP_NAMESPACE_OPEN
@@ -100,6 +103,16 @@ static int l_luabnm_capabilities(lua_State* L) {
     lua_setfield(L, -2, "version");
     lua_pushstring(L, "arm64-il2cpp");
     lua_setfield(L, -2, "runtime");
+    lua_newtable(L);
+    for (const char* name : {"native.read","native.disasm","native.resolve","luabnm.mod","mod:on_load","mod:on_unload",
+        "mod:own","mod:unload","mod:on","luabnm.emit","mod:every","mod:after","mod:spawn","handle:cancel","luabnm.wait",
+        "luabnm.wait_frames","luabnm.wait_until","mod:prefs","prefs:entry","entry:get","entry:set","entry:on_changed",
+        "mod.log.info","mod.log.warn","mod.log.error","mod.log.once","mod:export","luabnm.import","luabnm.list",
+        "luabnm.profiler.enable","luabnm.profiler.report","luabnm.load_mods","luabnm.reload","luabnm.unload"}) {
+        lua_pushboolean(L,1);
+        lua_setfield(L,-2,name);
+    }
+    lua_setfield(L,-2,"extensions");
 
     lua_newtable(L);
     lua_pushboolean(L, 1);
@@ -200,6 +213,23 @@ static void remove_unsafe_globals(lua_State* L) {
         lua_pushnil(L);
         lua_setglobal(L, n);
     }
+}
+
+static nlohmann::json native_query(std::string query, std::string action, size_t offset);
+static int l_native_query(lua_State* L) {
+    auto* query = luaL_checkstring(L, 1);
+    auto* action = lua_tostring(L, lua_upvalueindex(1));
+    l_json_to_lua(L, native_query(query, action, luaL_optinteger(L,2,0)), 0);
+    return 1;
+}
+
+static nlohmann::json native_edit(const std::string& action, const std::string& address, const std::string& value);
+static int l_native_edit(lua_State* L) {
+    auto* action = lua_tostring(L, lua_upvalueindex(1));
+    auto* address = luaL_optstring(L, 1, "");
+    auto* value = luaL_optstring(L, 2, "");
+    l_json_to_lua(L, native_edit(action, address, value), 0);
+    return 1;
 }
 
 static int l_recorded_object(lua_State*);
@@ -317,10 +347,27 @@ static void luabnm_openlibs(lua_State* L) {
     lua_setmetatable(L, -2);
     lua_setglobal(L, "scene");
 
+    lua_newtable(L);
+    for (auto action : {"read", "disasm", "resolve", "xrefs", "pseudo"}) {
+        lua_pushstring(L, action);
+        lua_pushcclosure(L, l_native_query, 1);
+        lua_setfield(L, -2, action);
+    }
+    for (auto action : {"patch", "restore", "patches", "hook", "pause", "state", "resume", "set", "stop"}) {
+        lua_pushstring(L, action);
+        lua_pushcclosure(L, l_native_edit, 1);
+        lua_setfield(L, -2, action);
+    }
+    lua_setglobal(L, "native");
     register_xr(L);
     if (luaL_loadbuffer(L, signal_follow_lua, sizeof(signal_follow_lua)-1, "signal_follow") || lua_pcall(L,0,0,0)) lua_error(L);
     if (luaL_loadbuffer(L, scene_tools_lua, sizeof(scene_tools_lua)-1, "scene_tools") || lua_pcall(L,0,1,0)) lua_error(L);
     lua_setfield(L,LUA_REGISTRYINDEX,"bnm.scene.cleanup");
+    if (luaL_loadbuffer(L,mods_lua,sizeof(mods_lua)-1,"=mods")) lua_error(L);
+    rt_push_error_handler(L);
+    lua_pushstring(L,ws_read_package_name().c_str());
+    if (lua_pcall(L,2,1,0)) lua_error(L);
+    lua_setfield(L,LUA_REGISTRYINDEX,"bnm.mods.cleanup");
 }
 
 static int rt_register_luabnm(lua_State* L) {
@@ -368,6 +415,15 @@ struct rt_exec_job {
 static void scene_cleanup(lua_State* L) {
     if (!L || !mt_on_main_thread()) return;
     auto previous = g_rt.deadline;
+    g_rt.deadline = rt_now() + 0.25;
+    lua_getfield(L,LUA_REGISTRYINDEX,"bnm.mods.cleanup");
+    if (lua_isfunction(L,-1)) {
+        if (rt_pcall(L,0,0,0)) {
+            const char* message=lua_tostring(L,-1);
+            rt_append_output(message?message:"Mod cleanup failed");
+            lua_pop(L,1);
+        }
+    } else lua_pop(L,1);
     g_rt.deadline = rt_now() + 0.25;
     lua_getfield(L,LUA_REGISTRYINDEX,"bnm.scene.cleanup");
     if (!lua_isfunction(L,-1)) {

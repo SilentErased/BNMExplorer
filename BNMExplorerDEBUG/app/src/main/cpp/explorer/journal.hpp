@@ -14,13 +14,17 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
-namespace BNM_APP_NAMESPACE {
-static std::mutex journal_mutex;
-static std::string journal_root;
-static std::map<std::string, unsigned> journal_counts;
-static std::map<std::string, std::string> journal_blocked;
+#include <mutex>
+#include <string>
+#include "autodetect/variant_namespace.hpp"
 
-static void journal_start(const std::string& base) {
+namespace explorer_storage {
+inline std::mutex journal_mutex;
+inline std::string journal_root;
+inline std::map<std::string, unsigned> journal_counts;
+inline std::map<std::string, std::string> journal_blocked;
+
+inline void journal_start(const std::string& base) {
     std::lock_guard lock(journal_mutex);
     if (!journal_root.empty()) return;
     journal_root = base + "/.risk-";
@@ -60,4 +64,8 @@ struct journal_scope {
         if (!--journal_counts[key]) unlink((journal_root + key).c_str());
     }
 };
+}
+
+namespace BNM_APP_NAMESPACE {
+using namespace explorer_storage;
 }

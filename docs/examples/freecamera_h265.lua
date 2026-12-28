@@ -445,6 +445,10 @@ local function capture_buffer_frame()
     local restore_ok, restore_error = pcall(function() render_texture_class.active = previous end)
     if not read_ok then error("ReadPixels failed: " .. tostring(read_error)) end
     if not restore_ok then error("could not restore RenderTexture.active: " .. tostring(restore_error)) end
+    if signal.push_texture and signal.push_texture(state.readback_texture, config.width, config.height) then
+        state.submitted_frames = state.submitted_frames + 1
+        return
+    end
     local raw = state.readback_texture:GetPixels32()
     if not raw then error("could not read RGBA pixels from Texture2D") end
     if not signal.push_rgba(raw, config.width, config.height) then error("native encoder rejected the RGBA frame") end

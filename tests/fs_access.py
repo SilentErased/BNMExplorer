@@ -12,9 +12,9 @@ root=Path(__file__).resolve().parents[1]
 src=root/'BNMExplorerDEBUG/app/src/main/cpp'
 folder=src/'explorer'
 source=(folder/'fs_access.hpp').read_text()
-start=source.index('static std::vector<std::string> fs_roots()')
-end=source.index('static std::string fs_default_root()',start)
-source=source[:start]+'static std::vector<std::string> fs_roots(){return {std::filesystem::current_path().string()+"/fixture"};}\n\n'+source[end:]
+start=source.index('inline std::vector<std::string> fs_roots()')
+end=source.index('inline std::string fs_default_root()',start)
+source=source[:start]+'inline std::vector<std::string> fs_roots(){return {std::filesystem::current_path().string()+"/fixture"};}\n\n'+source[end:]
 code=r'''
 #include <cassert>
 #include <filesystem>

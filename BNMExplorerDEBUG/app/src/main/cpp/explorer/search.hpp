@@ -48,7 +48,7 @@ static nlohmann::json search_hit_json(const reflect_hit& hit) {
 
 static void register_search_routes(httplib::Server& svr) {
     try { std::thread(warm_symbol_index).detach(); } catch (...) {}
-    svr.Get("/api/search", [](const httplib::Request& req, httplib::Response& res) {
+    svr.Get("/api/search", +[](const httplib::Request& req, httplib::Response& res) {
         reflect_query query;
         query.text = req.get_param_value("q");
         query.path = req.get_param_value("path");

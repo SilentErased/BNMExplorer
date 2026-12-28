@@ -10,7 +10,8 @@ from pathlib import Path
 import re,subprocess,tempfile,sys
 root=Path(__file__).resolve().parents[1]
 src=root/'BNMExplorerDEBUG/app/src/main/cpp'
-variants=re.findall(r'^add_bnm_variant\((\w+) (\d+) (\d+)\)',(src/'CMakeLists.txt').read_text(encoding='utf8'),re.M)
+variants=re.findall(r'^bnm_variant[(](\w+),(\d+),(\d+),',(src/'Include/autodetect/unity_variants.inc').read_text(encoding='utf8'),re.M)
+assert variants
 includes=['Include','lua','explorer','extern/audio','extern/Dobby/include']
 includes.extend('extern/BNM-Android/'+name for name in ['include','external/include','external','external/utf8','src/private'])
 with tempfile.TemporaryDirectory() as work:

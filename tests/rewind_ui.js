@@ -35,6 +35,12 @@ const context=vm.createContext({Blob,DataView,TextDecoder,Uint8Array,Decompressi
 vm.runInContext(source.slice(start,end),context);
 function zip(path,text,size_override){
   const name=Buffer.from(path),data=Buffer.from(text),local=Buffer.alloc(30),central=Buffer.alloc(46),end=Buffer.alloc(22);
+  let crc=0xffffffff;
+  for(const byte of data){
+    crc^=byte;
+    for(let i=0;i<8;i++)crc=crc&1?(crc>>>1)^0xedb88320:crc>>>1;
+  }
+  local.writeUInt32LE(~crc>>>0,14);central.writeUInt32LE(~crc>>>0,16);
   local.writeUInt32LE(0x04034b50);local.writeUInt32LE(data.length,18);local.writeUInt32LE(data.length,22);local.writeUInt16LE(name.length,26);
   central.writeUInt32LE(0x02014b50);central.writeUInt32LE(data.length,20);central.writeUInt32LE(size_override??data.length,24);central.writeUInt16LE(name.length,28);
   end.writeUInt32LE(0x06054b50);end.writeUInt16LE(1,8);end.writeUInt16LE(1,10);end.writeUInt32LE(central.length+name.length,12);end.writeUInt32LE(local.length+name.length+data.length,16);
@@ -60,6 +66,17 @@ const file=(name,text,size=16)=>({name,size,webkitRelativePath:'src/'+name,text:
   context.rewind_progress('Methods',0,0);assert.equal(elements['rewind-progress'].value,undefined);
   context.rewind_progress('Methods',11,10);assert.equal(elements['rewind-progress'].value,undefined);
   context.rewind_progress('Methods',0,10);assert.equal(elements['rewind-progress'].value,0);
+  const identifiers=['\u0129','\u012a','\u012b'].map(c=>c.repeat(15)).join(' ');
+  assert(context.rewind_identifier_warning(identifiers));
+  assert.equal(context.rewind_identifier_warning(identifiers,identifiers),'');
+  assert.equal(context.rewind_identifier_warning('public int Größe;'),'');
+  const broken=new Uint8Array(await zip('src/Example.cs','safe').arrayBuffer());
+  broken[44]^=1;
+  const corrupt=await context.rewind_zip_files(new Blob([broken]));
+  await assert.rejects(corrupt[0].text(),/checksum/);
+  broken[30]^=1;
+  const renamed=await context.rewind_zip_files(new Blob([broken]));
+  await assert.rejects(renamed[0].text(),/path mismatch/);
   const bytes=zip('src/Assembly-CSharp/Example.cs','safe <script>');
   const entries=await context.rewind_zip_files(bytes);assert.equal(entries.length,1);assert.equal(await entries[0].text(),'safe <script>');
   await assert.rejects(context.rewind_zip_files(zip('../Example.cs','bad')),/Unsafe/);
@@ -107,6 +124,7 @@ const file=(name,text,size=16)=>({name,size,webkitRelativePath:'src/'+name,text:
   context.fetch=async()=>({ok:true,json:async()=>({enabled:true,auto_input:true,generation:'0123456789abcdef0123456789abcdef',unity:'2021.3.21f1'})});
   await context.rewind_check_engine();assert.match(elements['rewind-recovery-status'].textContent,/no files required/);
   await context.start_rewind_recovery();assert.equal(worker.message.input.registered,'0123456789abcdef0123456789abcdef');assert.equal(worker.message.input.unity,'2021.3.21f1');assert.equal(worker.message.input.apk,undefined);
+  assert.equal(worker.message.settings.input_generation,worker.message.input.registered);
   context.cancel_rewind_recovery();
   context.fetch=async()=>({ok:true,json:async()=>({enabled:true,auto_input:false,auto_reason:'package_path_unavailable'})});
   await context.rewind_check_engine();await context.start_rewind_recovery();

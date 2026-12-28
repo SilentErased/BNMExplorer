@@ -461,7 +461,7 @@ static bool is_readable_bytes(const void* ptr, size_t size) {
     if (!ptr || size == 0 || size > 16U * 1024U * 1024U || !address_plausible((uintptr_t)ptr)) return false;
     uintptr_t base = (uintptr_t)ptr;
     if (base > UINTPTR_MAX - size) return false;
-    uint8_t scratch[256];
+    uint8_t scratch[1024];
     size_t offset = 0;
     while (offset < size) {
         size_t chunk = size - offset;

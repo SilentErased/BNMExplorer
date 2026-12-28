@@ -92,10 +92,23 @@ asm_func_t get_closure_bridge() {
 #define REGISTER_CONTEXT_SIZE (sizeof(DobbyRegisterContext) - 24 * 16)
 #endif
   // create function arm64 call convention
+  _ Emit(0xd53b4209);
+  _ str(X(9), MEM(SP, 0));
+  _ Emit(0xd53b4409);
+  _ Emit(0xd53b442a);
+  _ Emit(0xaa0a8129);
+  _ str(X(9), MEM(SP, 16));
   _ mov(x0, SP); // arg1: register context
   // load package(closure trampoline entry reserved)
   _ ldr(x1, MEM(SP, REGISTER_CONTEXT_SIZE + 0)); // arg2: closure trampoline entry
   _ CallFunction(ExternalReference((void *)common_closure_bridge_handler));
+
+  _ ldr(X(9), MEM(SP, 16));
+  _ Emit(0xd51b4409);
+  _ Emit(0xd360fd2a);
+  _ Emit(0xd51b442a);
+  _ ldr(X(9), MEM(SP, 0));
+  _ Emit(0xd51b4209);
 
   // restore sp placeholder stack
   _ add(SP, SP, 2 * 8);

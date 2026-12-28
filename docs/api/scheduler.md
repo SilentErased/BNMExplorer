@@ -1,5 +1,9 @@
 # Scheduler
 
+[Open this topic in the browser](https://silenterased.github.io/BNMExplorer/#ref/on_update)
+
+Use after for a delay, every for intervals and on_update for frame work. Keep the returned ID so you can stop the task.
+
 ## on_update / every / after
 
 ~~~text
@@ -8,7 +12,7 @@ every(seconds, fn) -> id
 after(seconds, fn) -> id
 ~~~
 
-All timed callbacks share one task list and every task has a numeric id.
+Choose a callback by how often it should run. Save the numeric ID returned by each call so you can cancel it later.
 
 - `on_update` runs on every pump with zero interval.
 
@@ -18,8 +22,6 @@ All timed callbacks share one task list and every task has a numeric id.
 
 The background worker pumps due tasks about every 8 ms. After `set_tick_hook` succeeds, tasks pump on the Unity main thread, throttled to once per 4 ms. A callback that runs longer than 1 second raises `script timeout`.
 
-**On failure** Check the callback, task id and main thread pump.
-
 ### Example
 
 ~~~lua
@@ -28,7 +30,7 @@ local count = 0
 local id
 id = every(1, function()
   count = count + 1
-  print("tick", count)
+  print("tick", count) -- tick  1 through tick  5
   if count >= 5 then cancel(id) end
 end)
 
@@ -41,6 +43,8 @@ on_update(function()
 end)
 ~~~
 
+**On failure** Check the callback, task id and main thread pump.
+
 ## cancel / cancel_all
 
 ~~~text
@@ -49,8 +53,6 @@ cancel_all()
 ~~~
 
 `cancel` stops one task and returns whether it existed. `cancel_all` stops every task. Running code manually several times inside one chunk stacks tasks, so call `cancel_all()` at the top of a script you re-run often. Pressing Run on a new file already cancels the tasks of the previous run.
-
-**On failure** Check the callback, task id and main thread pump.
 
 ### Example
 
@@ -62,9 +64,11 @@ local blink = every(0.5, function()
 end)
 
 after(3, function()
-  print(cancel(blink))
+  print(cancel(blink)) -- true if the task was still registered
 end)
 ~~~
+
+**On failure** Check the callback, task id and main thread pump.
 
 ## on_game_start
 
@@ -74,16 +78,16 @@ on_game_start(fn) -> id
 
 Waits until Unity rendered its first frame (`Time.frameCount > 0`, checked every 0.25 s) and then runs `fn` once. Use it for anything that needs a live scene.
 
-**On failure** Check the callback, task id and main thread pump.
-
 ### Example
 
 ~~~lua
 on_game_start(function()
-  print("first frame", time.frameCount)
+  print("first frame", time.frameCount) -- Example: first frame  241
   local player = scene["Player"]
 end)
 ~~~
+
+**On failure** Check the callback, task id and main thread pump.
 
 ## main_thread
 
@@ -93,8 +97,6 @@ main_thread(fn)
 
 Queues `fn` onto the Unity main thread. The queue pumps from Unity frames once a frame hook exists. If no hook can be installed, registration fails with an explicit error and does not run the callback on a worker thread. Errors inside `fn` print `MainThreadError: ...`.
 
-**On failure** Check the callback, task id and main thread pump.
-
 ### Example
 
 ~~~lua
@@ -102,6 +104,8 @@ main_thread(function()
   scene["Main Camera"].tag = "EditorOnly"
 end)
 ~~~
+
+**On failure** Check the callback, task id and main thread pump.
 
 ## set_tick_hook / has_tick_hook
 
@@ -114,8 +118,6 @@ Installs a native hook on a zero-argument void method, for example a game `Updat
 
 Only one tick hook can exist and it cannot be removed, so guard the call with `has_tick_hook()`. Possible errors: `tick hook is already installed`, `class 'X' not found`, `method 'Y' without arguments not found`, `method 'Y' must return void` and `failed to hook 'Y'`.
 
-**On failure** Check the callback, task id and main thread pump.
-
 ### Example
 
 ~~~lua
@@ -124,6 +126,8 @@ if not has_tick_hook() then
   if not ok then print(err) end
 end
 ~~~
+
+**On failure** Check the callback, task id and main thread pump.
 
 ## Main thread status
 
@@ -135,11 +139,13 @@ luabnm_capabilities() -> table
 
 Check the thread and runtime before calling Unity. An unavailable pump can cause timeouts.
 
-**On failure** Check the callback, task id and main thread pump.
-
 ### Example
 
 ~~~lua
-print(is_main_thread(), main_thread_status(), luabnm_capabilities())
+local state = main_thread_status()
+print(is_main_thread(), state.ready) -- Example: true  true
+print(state.tick_phase) -- Current Unity phase, if available
 ~~~
+
+**On failure** Check the callback, task id and main thread pump.
 

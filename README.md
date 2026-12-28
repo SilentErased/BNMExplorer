@@ -58,6 +58,16 @@ BNM Explorer is a browser-based runtime inspector for Unity IL2CPP apps on ARM64
 - **Managed dumps:** Export `dump.cs` with method RVAs and file offsets where available. Field offsets describe the in-memory layout and are specific to the Unity build.
 - **Rewind integration:** Decompile assemblies.
 
+## Finding a window
+
+Press **Ctrl+K** or choose **Windows** to search by task. Press **F1** or select **Help** to open instructions for the current view. The bottom arrow switches to the previous window.
+
+- [Workspace guide](docs/api/workspace.md) covers the 14 windows, including keyboard and touch controls.
+- [LuaBNM quick start](docs/api/start.md) checks the runtime before the first script.
+- [Probe](docs/api/probe.md) compares snapshots of active scripts.
+- [Camera setup](docs/api/signal.md) covers the Signal viewer and encoder status.
+- [Browser documentation](https://silenterased.github.io/BNMExplorer/) includes search, examples and the reference.
+
 ## Installation
 
 Use BNM Explorer with a Unity IL2CPP app you own or have permission to debug. The native library runs inside the app. It is not a standalone Android app.

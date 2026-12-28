@@ -7,7 +7,7 @@ source = (cpp/'explorer/calls.hpp').read_text()
 limits = source[source.index('static std::atomic<size_t> calls_capacity'):source.index('static bool calls_full()')]
 start = source.index('    svr.Post("/api/calls/scene"')
 route = source[start:source.index('\n    });', start)+8]
-auto_ignore = source[source.index('static bool calls_auto_ignore'):source.index('static void calls_on_enter')]
+auto_ignore = source[source.index('static bool calls_auto_ignore'):source.index('#include "native_trace.hpp"')]
 program = r'''
 #include "json.hpp"
 #include <atomic>
@@ -27,7 +27,8 @@ std::mutex calls_control;
 struct {std::atomic<bool> on{false};} g_scene_watch;
 void calls_stop_scene_watch(){g_scene_watch.on=false;}
 int duration = 0;
-void calls_start_scene_watch(bool,const std::string&,int seconds){duration=seconds;g_scene_watch.on=true;}
+bool mute=false;
+void calls_start_scene_watch(bool,const std::string&,int seconds,bool active){mute=active;duration=seconds;g_scene_watch.on=true;}
 void calls_reply(httplib::Response& response,const nlohmann::json&,int status=200){response.status=status;}
 struct server {
     template<typename Route> void Post(const char*,Route handle){
@@ -35,7 +36,11 @@ struct server {
         handle({"{}"},response);
         assert(calls_capacity==64 && duration==0);
         handle({nlohmann::json{{"ignore_seconds",10}}.dump()},response);
-        assert(duration==10);
+        assert(duration==10&&!mute);
+        handle({nlohmann::json{{"ignore_seconds",10},{"mute_active",true}}.dump()},response);
+        assert(duration==10&&mute);
+        handle({nlohmann::json{{"mute_active",1}}.dump()},response);
+        assert(response.status==400&&duration==10&&mute);
         for(int seconds:{-1,86401}){
             handle({nlohmann::json{{"ignore_seconds",seconds}}.dump()},response);
             assert(response.status==400&&duration==10);
@@ -56,6 +61,8 @@ struct server {
 };
 int main(){
     call_entry early, late;
+    early.ignore_until=-1;
+    assert(calls_auto_ignore(early,100)&&!early.ignored);
     early.ignore_until=late.ignore_until=10000;
     assert(calls_auto_ignore(early,9999)&&early.ignored);
     assert(!calls_auto_ignore(late,10000)&&!late.ignored);

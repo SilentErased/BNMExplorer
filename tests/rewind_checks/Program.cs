@@ -8,6 +8,10 @@ static void check(bool passed, string name)
 {
     if (!passed) throw new Exception(name);
 }
+check(NameSanitizer.IsLegal("Игрок_2") && NameSanitizer.IsLegal("東京") && NameSanitizer.IsLegal("Iİıi"), "Unicode identifiers");
+check(!NameSanitizer.IsLegal("2Data") && !NameSanitizer.IsLegal("bad name"), "invalid identifiers");
+check(CSharpFormat.Constant(0.125f) == "0.125f" && CSharpFormat.Constant(-12.5) == "-12.5", "culture independent literals");
+check(CSharpFormat.Literal("a\nb").Contains("\\n"), "escaped newline");
 static void rejected(Action action, string name)
 {
     try { action(); } catch (InvalidDataException) { return; }

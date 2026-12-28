@@ -16,20 +16,33 @@
 <body>
 <a class="skip" href="#root">Skip to content</a>
 <div class="header_bar"><header><a href="#home" class="brand"><svg id="logo" role="img" aria-label="Unity" viewBox="0 0 32 32" width="30" height="30" fill="currentColor"><path d="M15 0v7l-4 2.4 5 3 5-3L17 7V0l13 7.5-14 8-14-8zM1 9l14 8v15L2 24.5l6-3.4 3.5 2v-5.8l-5-3v4.8L1 22zm30 0v13l-5.5-2.9v-4.8l-5 3v5.8l3.5-2 6 3.4L17 32V17z"/></svg>LuaBNM</a>
-<div class="query" role="search"><span class="symbol" aria-hidden="true">search</span><input id="search" type="search" aria-label="Search LuaBNM" aria-controls="search_results" placeholder="Search reference" autocomplete="off"><kbd aria-hidden="true">/</kbd><div id="search_results" aria-label="Search results" hidden></div><span id="search_status" class="visually_hidden" role="status"></span></div>
+<div class="query" role="search"><span class="symbol" aria-hidden="true">search</span><input id="search" type="search" aria-label="Search LuaBNM" aria-controls="search_results" placeholder="Search docs" autocomplete="off"><kbd aria-hidden="true">/</kbd><div id="search_results" aria-label="Search results" hidden></div><span id="search_status" class="visually_hidden" role="status"></span></div>
 <div id="remote"><a id="stars" href="https://github.com/SilentErased/BNMExplorer">★ GitHub</a><a id="release" href="https://github.com/SilentErased/BNMExplorer/releases">Releases</a><a id="license" href="https://github.com/SilentErased/BNMExplorer/blob/main/LICENSE">License</a></div>
 <button id="theme_btn" type="button" aria-label="Toggle dark theme" aria-pressed="false"><span id="theme_icon" class="symbol" aria-hidden="true">dark_mode</span></button></header>
-<nav id="tabs" aria-label="Documentation sections"><button type="button" id="menu_btn" aria-controls="side" aria-expanded="false" aria-label="Topics"><span class="symbol" aria-hidden="true">menu</span></button><a href="#home">Overview</a><a href="#guide/start">Guide</a><a href="#ref/print">Reference</a><a href="#examples/ex_freecam">Examples</a><a class="llms" href="llms.txt">llms.txt <span class="symbol" aria-hidden="true">arrow_forward</span></a></nav></div>
+<nav id="tabs" aria-label="Documentation sections"><button type="button" id="menu_btn" aria-controls="side" aria-expanded="false" aria-label="Topics"><span class="symbol" aria-hidden="true">menu</span></button><a href="#home">Overview</a><a href="#guide/start">Guide</a><a href="#workspace/scene">Workspace</a><a href="#ref/print">Reference</a><a href="#examples/ex_freecam">Examples</a><a class="llms" href="llms.txt">llms.txt <span class="symbol" aria-hidden="true">arrow_forward</span></a></nav></div>
 <div class="layout"><aside class="topics"><nav id="side" aria-label="Topics">@nav</nav></aside>
 <main id="root" tabindex="-1">
-<article id="home"><div class="hero"><small>BNMExplorer &nbsp; / &nbsp; Android &nbsp; / &nbsp; IL2CPP</small>
+<details id="mobile_outline"><summary>On this page</summary><nav aria-label="Jump to a section"></nav></details>
+<article id="home">
+<small>BNMExplorer / Unity IL2CPP / Android</small>
 <h1>LuaBNM documentation</h1>
-<p>LuaBNM runs inside your Unity game. Use the Lua tab in BNMExplorer to read objects, call methods and watch changes each frame.</p><div class="hero_actions"><a href="#guide/start">Quick start <span class="symbol" aria-hidden="true">arrow_forward</span></a><a href="#ref/print">API reference</a></div></div>
-<h2>Connect to the game</h2>
-<ol><li>Load the ARM64 library in your <a href="https://github.com/SilentErased/BNMExplorer#installation">Android debug build</a>.</li><li>On the device, open <code>127.0.0.1:4192</code> in a browser. Keep the device on a private network.</li><li>Open <strong>Lua</strong> and run this query to print the active camera and its field of view.</li></ol>
+<p>Run Lua inside a Unity debug build. Start by reading the active camera, then inspect a component or watch a field change during play.</p>
+<p class="notice"><strong>Looking for a window?</strong> Open <a href="#workspace/scene">Workspace</a> for screen-by-screen instructions. In Explorer, press <kbd>Ctrl K</kbd> to search windows or <kbd>F1</kbd> for help.</p>
+<h2>Run your first script</h2>
+<ol><li>Load BNMExplorer in your <a href="https://github.com/SilentErased/BNMExplorer#installation">ARM64 Android build</a>.</li><li>Open <code>http://127.0.0.1:4192</code> on the device and select <strong>Lua</strong>.</li><li>With the scene running on the <a href="#guide/threads">Unity main thread</a>, paste this example and press <strong>Run</strong>.</li></ol>
 @sample
-<footer><a href="#guide/start">Quick start →</a><a href="#ref/find_class">find_class →</a><a href="#guide/limits">Known limits</a></footer>
-<p class="star"><a href="llms.txt">llms.txt</a> · <a href="https://github.com/SilentErased/BNMExplorer">★ Star BNMExplorer</a></p>
+<p class="notice"><strong>No output?</strong> Check that the scene has an enabled camera tagged <code>MainCamera</code>. Run the <a href="#guide/start">startup check</a> to verify that IL2CPP is ready.</p>
+<h2>Choose a task</h2>
+<ul class="task_links">
+<li><a href="#ref/probe">Find a field with Probe</a>Compare two snapshots to see which value changed.</li>
+<li><a href="#ref/find_class">Look up a class</a>Resolve the class name and check the result.</li>
+<li><a href="#ref/to_table">Read an array</a>Convert zero-based managed indexes to Lua indexes.</li>
+<li><a href="#ref/on_update">Schedule a callback</a>Run once, on a timer or every frame.</li>
+<li><a href="#ref/native-preview">Read ARM64 instructions</a>Open the method beside its C# signature.</li>
+</ul>
+<h2>More guides</h2>
+<ul><li><a href="rewind.md">Rewind build and recovery</a></li><li><a href="unityllm.txt">World-space menus and VR layout</a></li><li><a href="skills/mcp/SKILL.md">MCP client checklist</a></li><li><a href="llms-full.txt">Full offline reference</a></li></ul>
+<footer><a href="skills/luabnm/SKILL.md">Coding conventions</a><a href="llms.txt">llms.txt</a><a href="#guide/start">Quick start →</a></footer>
 </article>
 @pages
 </main><aside id="page_outline" aria-label="On this page" hidden><div class="outline_inner"><p>On this page</p><nav id="outline_links" aria-label="Page outline"></nav></div></aside></div></body></html>

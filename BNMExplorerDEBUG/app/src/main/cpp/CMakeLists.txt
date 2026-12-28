@@ -49,7 +49,15 @@ set(CMAKE_C_FLAGS_RELEASE "${bnm_release_opt} -ffunction-sections -fdata-section
 set(CMAKE_CXX_FLAGS_RELEASE "${bnm_release_opt} -ffunction-sections -fdata-sections")
 set(CMAKE_C_FLAGS_DEBUG "-Os -gline-tables-only -fno-omit-frame-pointer -ffunction-sections -fdata-sections")
 set(CMAKE_CXX_FLAGS_DEBUG "-Os -gline-tables-only -fno-omit-frame-pointer -ffunction-sections -fdata-sections")
-add_link_options(-Wl,--gc-sections -Wl,--icf=all)
+add_link_options(-Wl,--gc-sections -Wl,--icf=all -Wl,--ignore-data-address-equality)
+if(ANDROID AND ANDROID_ABI STREQUAL "arm64-v8a")
+    add_link_options(-Wl,-z,max-page-size=16384)
+endif()
+
+option(BNM_DUMMY_DLL "Include DummyDLL and advanced ARM64 export" ON)
+if(NOT BNM_DUMMY_DLL)
+    add_compile_definitions(BNM_NO_DUMMY_DLL)
+endif()
 
 option(BNM_DEFAULT_HTTPS "Enable HTTPS support in the embedded HTTP server by default" ON)
 set(BNM_OPENSSL_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/extern/OpenSSL/${ANDROID_ABI}" CACHE PATH "OpenSSL package for the selected Android ABI")
@@ -76,6 +84,7 @@ if(bnm_enable_dobby_symbol_resolver)
 else()
     SET_OPTION(Plugin.SymbolResolver OFF)
 endif()
+set(FullFloatingPointRegisterPack ON CACHE BOOL "" FORCE)
 add_subdirectory(extern/Dobby dobby)
 
 set(BNM_SOURCES
@@ -121,12 +130,30 @@ set(LUA_SOURCES
 )
 
 set_source_files_properties(${LUA_SOURCES} PROPERTIES LANGUAGE CXX)
-set_source_files_properties(${LUA_SOURCES} PROPERTIES COMPILE_FLAGS "-fexceptions -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Os -fomit-frame-pointer")
+set_source_files_properties(${LUA_SOURCES} PROPERTIES COMPILE_FLAGS "-fexceptions -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -O3 -fomit-frame-pointer")
+
+set(explorer_page explorer/explorer_html.cpp)
+if(bnm_compact_release)
+    find_program(page_python NAMES python3 python NO_CMAKE_FIND_ROOT_PATH)
+    if(page_python)
+        set(page_generator "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../tools/pack_html.py")
+        set(packed_page "${CMAKE_CURRENT_BINARY_DIR}/packed_page.inc")
+        add_custom_command(OUTPUT "${packed_page}"
+            COMMAND "${page_python}" -B "${page_generator}" "${CMAKE_CURRENT_SOURCE_DIR}/explorer/explorer_html.cpp" "${packed_page}"
+            DEPENDS "${page_generator}" explorer/explorer_html.cpp
+            VERBATIM)
+        set(explorer_page explorer/compact_html.cpp "${packed_page}")
+    endif()
+endif()
 
 add_library(${CMAKE_PROJECT_NAME} SHARED
         unity_dispatch.cpp
-        explorer/explorer_html.cpp
+        explorer/variant_callbacks.cpp
+        ${explorer_page}
         explorer/rewind_assets.cpp
+        explorer/native_view.cpp
+        explorer/calls_capture.cpp
+        explorer/native_guard.cpp
         explorer/rewind_input.cpp
         explorer/rewind_package.cpp
         explorer/rewind_android_input.cpp
@@ -178,7 +205,7 @@ target_include_directories(${CMAKE_PROJECT_NAME}
         extern/audio
 )
 
-function(add_bnm_variant variant unity_version unity_patch)
+function(add_bnm_variant variant unity_version unity_patch unity_header)
     set(bnm_target "BNM_${variant}")
     set(native_target "BNMNative_${variant}")
     set(namespace_name "BNM_${variant}")
@@ -189,6 +216,7 @@ function(add_bnm_variant variant unity_version unity_patch)
     target_include_directories(${bnm_target} PUBLIC ${BNM_INCLUDE_DIRS})
     target_compile_definitions(${bnm_target} PRIVATE
             BNM=${namespace_name}
+            BNM_UNITY_HEADER="Il2CppHeaders/${unity_header}"
             UNITY_VER=${unity_version}
             UNITY_PATCH_VER=${unity_patch}
             BNM_TAG="BNMExplorer"
@@ -219,40 +247,52 @@ function(add_bnm_variant variant unity_version unity_patch)
     endif()
     target_compile_definitions(${native_target} PRIVATE
             BNM=${namespace_name}
+            BNM_UNITY_HEADER="Il2CppHeaders/${unity_header}"
             UNITY_VER=${unity_version}
             UNITY_PATCH_VER=${unity_patch}
             BNM_INIT_ENTRY=${entry_name}
             BNM_APP_NAMESPACE=${app_namespace}
             BNM_TAG="BNMExplorer"
     )
+    if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND bnm_compact_release)
+        target_compile_options(${native_target} PRIVATE "$<$<CONFIG:Release>:-fno-rtti>")
+    endif()
     set_target_properties(${native_target} PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE $<TARGET_OBJECTS:${native_target}>)
     target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE ${bnm_target})
 endfunction()
 
-add_bnm_variant(v171 171 0)
-add_bnm_variant(v172 172 0)
-add_bnm_variant(v181 181 0)
-add_bnm_variant(v182 182 0)
-add_bnm_variant(v183 183 0)
-add_bnm_variant(v191 191 0)
-add_bnm_variant(v193 193 0)
-add_bnm_variant(v194 194 0)
-add_bnm_variant(v201 201 0)
-add_bnm_variant(v202 202 0)
-add_bnm_variant(v203 203 0)
-add_bnm_variant(v211_pre24 211 0)
-add_bnm_variant(v211_24 211 24)
-add_bnm_variant(v212 212 0)
-add_bnm_variant(v213 213 0)
-add_bnm_variant(v221 221 0)
-add_bnm_variant(v222 222 0)
-add_bnm_variant(v231 231 0)
-add_bnm_variant(v232 232 0)
-add_bnm_variant(v600 600 0)
-add_bnm_variant(v605 605 0)
-add_bnm_variant(v606 606 0)
+set(bnm_variants "all" CACHE STRING "Unity adapters, comma separated or all")
+string(REPLACE "," ";" selected_variants "${bnm_variants}")
+list(REMOVE_DUPLICATES selected_variants)
+set(variant_file "${CMAKE_CURRENT_SOURCE_DIR}/Include/autodetect/unity_variants.inc")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${variant_file}")
+file(STRINGS "${variant_file}" variant_lines)
+set(variant_entries "")
+set(remaining_variants ${selected_variants})
+foreach(line IN LISTS variant_lines)
+    if(NOT line MATCHES "^bnm_variant[(]([a-z0-9_]+),([0-9]+),([0-9]+),")
+        message(FATAL_ERROR "Invalid Unity adapter: ${line}")
+    endif()
+    set(name "${CMAKE_MATCH_1}")
+    set(version "${CMAKE_MATCH_2}")
+    set(patch "${CMAKE_MATCH_3}")
+    string(REGEX MATCH "[0-9]+[.][0-9]+[.]h" unity_header "${line}")
+    if(NOT unity_header OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/extern/BNM-Android/include/BNM/Il2CppHeaders/${unity_header}")
+        message(FATAL_ERROR "Missing IL2CPP header for ${name}")
+    endif()
+    if(bnm_variants STREQUAL "all" OR name IN_LIST selected_variants)
+        add_bnm_variant(${name} ${version} ${patch} ${unity_header})
+        string(APPEND variant_entries "bnm_entry(${name})\n")
+        list(REMOVE_ITEM remaining_variants "${name}")
+    endif()
+endforeach()
+if(NOT variant_entries OR (NOT bnm_variants STREQUAL "all" AND NOT "${remaining_variants}" STREQUAL ""))
+    message(FATAL_ERROR "Invalid Unity adapter selection: ${bnm_variants}")
+endif()
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/bnm_entries.inc" CONTENT "${variant_entries}")
+target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 target_link_libraries(${CMAKE_PROJECT_NAME}
         PUBLIC

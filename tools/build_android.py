@@ -120,7 +120,31 @@ def find_tool(name, sdk, cmake_version):
         return path
     raise ValueError(f'Install {name} and add it to PATH, or use Android SDK CMake {cmake_version}.')
 
+def select_variants(value):
+    rows = (cpp / 'Include/autodetect/unity_variants.inc').read_text().splitlines()
+    rules = [row.removeprefix('bnm_variant(').removesuffix(')').split(',') for row in rows]
+    if value == 'all':
+        return 'all'
+    selected = []
+    for requested in value.split(','):
+        requested = requested.strip()
+        version = re.fullmatch(r'(\d+)\.(\d+)\.(\d+)(?:[abfp]\d+)?', requested)
+        match = None
+        for name, _, _, major, low, high, first, _ in rules:
+            if name == requested or (version and int(version[1]) == int(major) and
+                    int(low) <= int(version[2]) <= int(high) and int(version[3]) >= int(first)):
+                match = name
+        if not match:
+            raise ValueError(f'Unsupported Unity version or adapter: {requested}')
+        if match not in selected:
+            selected.append(match)
+    return ','.join(selected)
+
+
 def compile_android(args):
+    variants = select_variants(args.unity_version)
+    suffix = '' if variants == 'all' else '-' + variants.replace(',', '-')
+    print(f'Unity adapters: {variants}', flush=True)
     started_at = time.perf_counter()
     gradle = (root / 'BNMExplorerDEBUG/app/build.gradle').read_text(encoding='utf-8')
     cmake_version = re.search(r"cmake\s*\{[^}]*version\s+'([^']+)'", gradle)
@@ -140,7 +164,7 @@ def compile_android(args):
     for path in (toolchain, strip, openssl / 'include/openssl/ssl.h', openssl / 'lib/libssl.a', openssl / 'lib/libcrypto.a'):
         if not path.is_file():
             raise ValueError(f'Missing build input: {path}')
-    build_dir = args.build_dir or default_build_dir(args, ndk)
+    build_dir = args.build_dir or Path(str(default_build_dir(args, ndk)) + suffix)
     if args.output_folder == build_dir:
         raise ValueError('The artifact directory must differ from the build directory.')
     build_started_at = time.perf_counter()
@@ -155,20 +179,21 @@ def compile_android(args):
         from build_rewind_web import build_web
         rewind_assets = str(build_web(build_dir / 'rewind_assets', args.rewind_max_size_mb))
     print(f'Build: {build_dir} | Ninja jobs: {jobs} | native jobs: {native_jobs} | LTO jobs: {lto_jobs} | ccache: {"yes" if launcher else "no"}', flush=True)
+    call(sys.executable, '-B', root / 'tools/embed.py')
     call(sys.executable, '-B', root / 'tools/docs.py')
     call(cmake, '-S', cpp, '-B', build_dir, '-G', 'Ninja', f'-DCMAKE_MAKE_PROGRAM={ninja}',
          f'-DCMAKE_TOOLCHAIN_FILE={toolchain}', f'-DANDROID_PLATFORM=android-{android_api[1]}',
          f'-DANDROID_ABI={args.abi}', '-DANDROID_STL=c++_static', f'-DCMAKE_BUILD_TYPE={args.configuration}',
          '-Dbnm_compact_release=' + ('ON' if args.size_profile == 'compact' else 'OFF'),
          f'-Dbnm_rewind_assets={rewind_assets}',
-         f'-Dbnm_native_jobs={native_jobs}', f'-Dbnm_lto_jobs={lto_jobs}',
+         f'-Dpage_python={sys.executable}', f'-Dbnm_variants={variants}', f'-Dbnm_native_jobs={native_jobs}', f'-Dbnm_lto_jobs={lto_jobs}',
          f'-DCMAKE_C_COMPILER_LAUNCHER={launcher}', f'-DCMAKE_CXX_COMPILER_LAUNCHER={launcher}',
          environment=environment)
     call(cmake, '--build', build_dir, '--target', 'BNMExplorer', '--parallel', jobs, environment=environment)
     print(f'Configure and compile: {time.perf_counter() - build_started_at:.2f} s', flush=True)
 
     args.output_folder.mkdir(parents=True, exist_ok=True)
-    name = f'BNMExplorer-{args.configuration}-{args.abi}' + ('-Rewind.zip' if args.with_rewind else '.zip')
+    name = f'BNMExplorer-{args.configuration}-{args.abi}{suffix}' + ('-Rewind.zip' if args.with_rewind else '.zip')
     output_zip = args.output_folder / name
     with tempfile.TemporaryDirectory(prefix='.bnm-stage-', dir=args.output_folder) as stage_name:
         stage = Path(stage_name)
@@ -185,7 +210,7 @@ def compile_android(args):
             call(sys.executable, '-B', root / 'tools/size.py',
                  '--library', library, '--output', staged_zip, *package_args)
             os.replace(staged_zip, output_zip)
-        raw_output = args.output_folder / ('libBNMExplorer-Rewind.so' if args.with_rewind else library.name)
+        raw_output = args.output_folder / ('libBNMExplorer' + suffix + ('-Rewind.so' if args.with_rewind else '.so'))
         os.replace(library, raw_output)
     print(f'Stripped ARM64 library: {raw_output.stat().st_size:,} bytes')
     print(f'Total: {time.perf_counter() - started_at:.2f} s')
@@ -202,7 +227,9 @@ def main():
     parser.add_argument('--size_profile', choices=('compact', 'balanced'), default='compact')
     parser.add_argument('--native_jobs', type=int, default=0)
     parser.add_argument('--lto_jobs', type=int, default=0)
-    parser.add_argument('--with_rewind', action='store_true')
+    parser.add_argument('--unity_version', default='all', help='Unity version, adapter, comma-separated list or all')
+    parser.add_argument('--with_rewind', action='store_true', default=True)
+    parser.add_argument('--without_rewind', dest='with_rewind', action='store_false')
     parser.add_argument('--rewind_max_size_mb', type=float, default=30)
     args = parser.parse_args()
     for name in ('jobs', 'native_jobs', 'lto_jobs'):

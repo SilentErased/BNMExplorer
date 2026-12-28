@@ -44,7 +44,7 @@ bool wait_next(uint64_t id,encoded_packet& packet,int){
 using namespace BNMExplorerVariant;
 static int run_count=0;
 static std::string execute_lua_workspace(const std::string& path,bool main_thread){++run_count;return path+(main_thread?":main":":worker");}
-'''+api[api.index('static void ws_reply('):api.index('static void ws_reply_import')]+r'''
+'''+api[api.index('inline void ws_reply('):api.index('inline void ws_reply_import')]+r'''
 int main(){
     lua_State* L=luaL_newstate();luaL_openlibs(L);
     assert(!luaL_loadstring(L,signal_follow_lua));
@@ -129,7 +129,7 @@ int main(){
     g_ws_base=".";
     std::filesystem::create_directories("workspace");
     httplib::Server svr;
-'''+api[api.index('    svr.Post("/api/ws/file"'):api.index('    svr.Post("/api/ws/upload"')]+api[api.index('    svr.Post("/api/ws/run"'):api.index('    svr.Post("/api/ws/import"')]+r'''
+'''+api[api.index('    svr.Post("/api/ws/file"'):api.index('    svr.Post("/api/ws/upload"')]+api[api.index('    svr.Post("/api/ws/run"'):api.index('\n}',api.index('    svr.Post("/api/ws/run"'))]+r'''
     int port=svr.bind_to_any_port("127.0.0.1");
     assert(port>0);
     std::thread run([&]{svr.listen_after_bind();});

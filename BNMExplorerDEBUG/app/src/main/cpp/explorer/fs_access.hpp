@@ -22,21 +22,18 @@
 #include "workspace.hpp"
 
 #include "autodetect/variant_namespace.hpp"
-#ifndef BNM_APP_NAMESPACE_OPEN
-namespace BNM_APP_NAMESPACE {
-#define BNM_APP_NAMESPACE_CLOSE
-#endif
+namespace explorer_storage {
 
-static const size_t fs_max_read = 16 * 1024 * 1024;
+inline const size_t fs_max_read = 16 * 1024 * 1024;
 
-static std::string fs_package_name() {
+inline std::string fs_package_name() {
     std::string pkg = ws_read_package_name();
     size_t colon = pkg.find(':');
     if (colon != std::string::npos) pkg.resize(colon);
     return pkg;
 }
 
-static std::vector<std::string> fs_roots() {
+inline std::vector<std::string> fs_roots() {
     std::vector<std::string> out;
     const std::string pkg = fs_package_name();
     if (pkg.empty()) return out;
@@ -55,12 +52,12 @@ static std::vector<std::string> fs_roots() {
     return out;
 }
 
-static std::string fs_default_root() {
+inline std::string fs_default_root() {
     const auto roots = fs_roots();
     return roots.empty() ? "" : roots.front();
 }
 
-static bool fs_resolve(const std::string& input, std::string& resolved_out, std::string& error) {
+inline bool fs_resolve(const std::string& input, std::string& resolved_out, std::string& error) {
     const auto roots = fs_roots();
     if (roots.empty()) {
         error = "package directories are not available";
@@ -91,7 +88,7 @@ struct fs_item {
     long long mtime = 0;
 };
 
-static bool fs_list(const std::string& input, std::string& resolved, std::vector<fs_item>& items, std::string& error) {
+inline bool fs_list(const std::string& input, std::string& resolved, std::vector<fs_item>& items, std::string& error) {
     if (!fs_resolve(input, resolved, error)) return false;
     DIR* d = opendir(resolved.c_str());
     if (!d) {
@@ -119,7 +116,7 @@ static bool fs_list(const std::string& input, std::string& resolved, std::vector
     return true;
 }
 
-static bool fs_read(const std::string& input, size_t max_bytes, std::string& data, long long& total, std::string& error) {
+inline bool fs_read(const std::string& input, size_t max_bytes, std::string& data, long long& total, std::string& error) {
     std::string resolved;
     if (!fs_resolve(input, resolved, error)) return false;
     struct stat st;
@@ -152,15 +149,15 @@ static bool fs_read(const std::string& input, size_t max_bytes, std::string& dat
     return true;
 }
 
-static bool fs_looks_binary(const std::string& data) {
+inline bool fs_looks_binary(const std::string& data) {
     const size_t n = std::min<size_t>(data.size(), 4096);
     for (size_t i = 0; i < n; i++)
         if (data[i] == '\0') return true;
     return false;
 }
 
-static void register_fs_routes(httplib::Server& svr) {
-    svr.Get("/api/fs/list", [](const httplib::Request& req, httplib::Response& res) {
+inline void register_fs_routes(httplib::Server& svr) {
+    svr.Get("/api/fs/list", +[](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json j;
         std::string resolved, error;
         std::vector<fs_item> items;
@@ -178,7 +175,7 @@ static void register_fs_routes(httplib::Server& svr) {
         res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
-    svr.Get("/api/fs/read", [](const httplib::Request& req, httplib::Response& res) {
+    svr.Get("/api/fs/read", +[](const httplib::Request& req, httplib::Response& res) {
         nlohmann::json j;
         std::string data, error;
         long long total = 0;
@@ -195,7 +192,7 @@ static void register_fs_routes(httplib::Server& svr) {
         res.set_content(j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
     });
 
-    svr.Get("/api/fs/raw", [](const httplib::Request& req, httplib::Response& res) {
+    svr.Get("/api/fs/raw", +[](const httplib::Request& req, httplib::Response& res) {
         std::string data, error;
         long long total = 0;
         if (!fs_read(req.get_param_value("path"), fs_max_read, data, total, error)) {
@@ -212,7 +209,8 @@ static void register_fs_routes(httplib::Server& svr) {
     });
 }
 
-#ifdef BNM_APP_NAMESPACE_CLOSE
 }
-#undef BNM_APP_NAMESPACE_CLOSE
-#endif
+
+namespace BNM_APP_NAMESPACE {
+using namespace explorer_storage;
+}

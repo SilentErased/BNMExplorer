@@ -1,3 +1,4 @@
+#include <charconv>
 /*
 █▀▀▄ █▄  █ █▄ ▄█ █▀▀▀ ▄  ▄ ▄▄▄  █  ▄▄  ▄ ▄▄  ▄▄  ▄ ▄▄
 █▀▀▄ █ ▀▄█ █ ▀ █ █▀▀   ██  █  █ █ █  █ █▀   █▀▀▀ █▀
@@ -54,6 +55,9 @@
 
 #include "explorer/probe_match.hpp"
 #include "explorer/luabnm.hpp"
+#include "explorer/calls_diagnostics.hpp"
+#include "explorer/calls_capture.hpp"
+#include "explorer/native_guard.hpp"
 #include "explorer/workspace_api.hpp"
 #include <sys/prctl.h>
 #include "explorer/manager.hpp"
@@ -2865,6 +2869,84 @@ namespace BNM_APP_NAMESPACE {
 #include "explorer/scene_dump.hpp"
 #include "explorer/dummy_dll.hpp"
 #include "explorer/calls.hpp"
+
+static native_view::source native_source() {
+    return {
+        g_symbols.entries.size(),
+        [](size_t i) { return g_symbols.entries[i].address; },
+        [](size_t i) { return symbols_describe(g_symbols.entries[i].address); },
+        calls_safe_read, arm64_get_executable_region,
+        [](uintptr_t entry) { return native_hook_target_reserve(reinterpret_cast<void*>(entry)); },
+        [](uintptr_t entry) { native_hook_target_release(reinterpret_cast<void*>(entry)); },
+        [](size_t index, int64_t offset) -> std::string {
+            auto method = g_symbols.entries[index].method;
+            if (!method_metadata_readable(method) || (method->flags & 16)) return {};
+            auto klass = bnm_method_class(method);
+            if (!class_metadata_readable(klass) || !klass->fields || klass->field_count > 4096 ||
+                !is_readable_bytes(klass->fields, sizeof(FieldInfo) * klass->field_count)) return {};
+            for (unsigned i = 0; i < klass->field_count; ++i) {
+                auto field = klass->fields + i;
+                char name[256];
+                if (field->offset == offset && field_metadata_readable(field) && !(field->type->attrs & 16) &&
+                    safe_copy_cstring(field->name, name, sizeof(name))) return name;
+            }
+            return {};
+        }
+    };
+}
+
+static nlohmann::json native_query(std::string query, std::string action, size_t offset) {
+    symbols_ensure();
+    int state = g_symbols.state.load(std::memory_order_acquire);
+    if (state != 2) return {{"error",state == 1 ? "Indexing methods" : "Method index unavailable"},{"pending",state == 1}};
+    if (action == "pseudo") {
+        if (!rewind_enabled()) return {{"error","Pseudocode requires Rewind"}};
+        auto info = native_view::query(query,"resolve",0,native_source());
+        if (!info.contains("address")) return info;
+        auto pc = std::stoull(info["address"].get<std::string>(),nullptr,16);
+        auto symbol = symbols_find(pc);
+        if (!symbol || symbol->address != pc || !method_metadata_readable(symbol->method))
+            return {{"error","Expected indexed method entry"}};
+        arm64_analysis_context context;
+        auto next = symbol+1;
+        if (next != g_symbols.entries.data()+g_symbols.entries.size()) context.end = next->address;
+        uintptr_t begin,stop;
+        if (!arm64_get_executable_region(pc,begin,stop)) return {{"error","Mapping unavailable"}};
+        stop = std::min<uintptr_t>(stop,pc+4096);
+        if (context.end) stop = std::min(stop,context.end);
+        for (uintptr_t cursor=pc;cursor+4<=stop;) {
+            uint32_t words[128];
+            auto length = std::min<uintptr_t>(stop-cursor,sizeof(words))&~uintptr_t(3);
+            if (!calls_safe_read(cursor,words,length)) break;
+            for (size_t i=0;i<length/4;++i,cursor+=4) {
+                if ((words[i]&0xfc000000u)!=0x94000000u) continue;
+                auto dest = arm64_decode_instruction(words[i],cursor).target;
+                auto callee = symbols_find(dest);
+                if (!callee || callee->address!=dest || !method_metadata_readable(callee->method)) continue;
+                auto method = callee->method;
+                context.method_symbols.emplace(dest,arm64_method_symbol{symbols_describe(dest),method->parameters_count,
+                    bool(method->flags&16),type_metadata_readable(method->return_type) && method->return_type->type==IL2CPP_TYPE_VOID});
+            }
+        }
+        auto klass = bnm_method_class(symbol->method);
+        if (!class_metadata_readable(klass)) return {{"error","Class unavailable"}};
+        auto analysis = arm64_analyze_method(klass,symbol->method,context);
+        if (!analysis.available) return {{"error",analysis.status}};
+        return {{"text",analysis.pseudocode},{"count",analysis.instruction_count},{"blocks",analysis.basic_block_count}};
+    }
+    return native_view::query(query, action, offset, native_source());
+}
+
+#include "explorer/native_controls.hpp"
+
+static nlohmann::json native_edit(const std::string& action, const std::string& address, const std::string& value) {
+    symbols_ensure();
+    if (g_symbols.state.load(std::memory_order_acquire) != 2) return {{"error","Method index is not ready. Retry shortly."}};
+    if (action == "hook" || action == "pause" || action == "state" || action == "resume" || action == "set" || action == "stop")
+        return native_control(action,address,value);
+    return native_view::edit(action, address, value, native_source());
+}
+
 #include "explorer/freeze.hpp"
 #include "explorer/search.hpp"
 #include "explorer/mcp.hpp"
@@ -2897,8 +2979,15 @@ namespace BNM_APP_NAMESPACE {
 
     static void start_server() {
         httplib::Server svr;
+        svr.set_pre_routing_handler([](const httplib::Request& req,httplib::Response& res) {
+            if (!native_guard::reject_request(req.path,req.path == "/api/native/debug" ? req.get_param_value("action") : ""))
+                return httplib::Server::HandlerResponse::Unhandled;
+            res.status = 409;
+            res.set_content(R"({"error":"paused"})","application/json");
+            return httplib::Server::HandlerResponse::Handled;
+        });
 
-        svr.Get("/",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/",+[](const httplib::Request&, httplib::Response& res) {
             LOGI("Web: serving passive UI");
             res.set_header("Cache-Control", "no-store");
             res.set_content(get_explorer_html(0), "text/html");
@@ -2972,7 +3061,7 @@ namespace BNM_APP_NAMESPACE {
                 return true;
             });
         });
-        svr.Get(R"(/rewind/(.+))",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get(R"(/rewind/(.+))",+[](const httplib::Request& req, httplib::Response& res) {
             auto asset = rewind_get_asset(req.path);
             if (!asset.data) { res.status = 404; return; }
             res.set_header("Cache-Control", "no-store");
@@ -2984,23 +3073,23 @@ namespace BNM_APP_NAMESPACE {
             });
         });
 
-        svr.Get("/llms.txt",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/llms.txt",+[](const httplib::Request&, httplib::Response& res) {
             res.status = 302;
             res.set_header("Location", "https://silenterased.github.io/BNMExplorer/llms.txt");
             res.set_content("LuaBNM documentation moved to https://silenterased.github.io/BNMExplorer/llms.txt\n", "text/plain; charset=utf-8");
         });
 
-        svr.Get("/api/signal/status",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/signal/status",+[](const httplib::Request&, httplib::Response& res) {
             res.set_header("Cache-Control", "no-store");
             res.set_content(signal_status_json(), "application/json");
         });
 
-        svr.Get("/api/signal/capture/status",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/signal/capture/status",+[](const httplib::Request&, httplib::Response& res) {
             res.set_header("Cache-Control", "no-store");
             res.set_content(signal_capture::status_json(), "application/json");
         });
 
-        svr.Post("/api/signal/capture/start",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/signal/capture/start",+[](const httplib::Request& req, httplib::Response& res) {
             auto payload = nlohmann::json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
             if (payload.is_discarded() || !payload.is_object()) {
                 res.status = 400;
@@ -3021,7 +3110,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content("{\"ok\":true,\"pending\":true}", "application/json");
         });
 
-        svr.Post("/api/signal/capture/stop",[](const httplib::Request&, httplib::Response& res) {
+        svr.Post("/api/signal/capture/stop",+[](const httplib::Request&, httplib::Response& res) {
             std::string result;
             if (!mt_call_string([]() {
                 signal_camera_stop_native();
@@ -3035,7 +3124,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(result, "application/json");
         });
 
-        svr.Post("/api/signal/camera/stop",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/signal/camera/stop",+[](const httplib::Request& req, httplib::Response& res) {
             std::string result;
             if (!mt_call_string([viewer=req.has_param("viewer")]() {
                 if (viewer && web_attached.load()) return std::string("{\"ok\":true,\"overlay\":true}");
@@ -3050,11 +3139,11 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(result, "application/json");
         });
 
-        svr.Get("/api/signal/stream",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/signal/stream",+[](const httplib::Request&, httplib::Response& res) {
             web_stream(res, {});
         });
 
-        svr.Get("/api/signal/video",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/signal/video",+[](const httplib::Request& req, httplib::Response& res) {
             uint64_t after = req.has_param("after") ? strtoull(req.get_param_value("after").c_str(), nullptr, 10) : 0;
             signal_capture::encoded_packet packet;
             if (!signal_capture::wait_next(after, packet, 1000)) {
@@ -3074,7 +3163,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(reinterpret_cast<const char*>(packet.data->data()), packet.data->size(), "application/octet-stream");
         });
 
-        svr.Post("/api/signal/frame",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/signal/frame",+[](const httplib::Request& req, httplib::Response& res) {
             if (req.body.empty() || req.body.size() > g_signal_frame_limit) {
                 res.status = req.body.empty() ? 400 : 413;
                 res.set_content("{\"ok\":false,\"error\":\"frame must be between 1 byte and 8 MiB\"}", "application/json");
@@ -3099,7 +3188,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content("{\"ok\":true,\"frame_id\":" + std::to_string(frame_id) + "}", "application/json");
         });
 
-        svr.Get("/api/signal/frame",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/signal/frame",+[](const httplib::Request& req, httplib::Response& res) {
             uint64_t after = req.has_param("after") ? strtoull(req.get_param_value("after").c_str(), nullptr, 10) : 0;
             std::vector<uint8_t> frame;
             std::string content_type;
@@ -3126,7 +3215,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(reinterpret_cast<const char*>(frame.data()), frame.size(), content_type);
         });
 
-        svr.Post("/api/signal/input",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/signal/input",+[](const httplib::Request& req, httplib::Response& res) {
             size_t accepted = 0;
             std::string error;
             if (!signal_handle_input_payload(req.body, accepted, error)) {
@@ -3137,15 +3226,15 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(nlohmann::json{{"ok", true}, {"accepted", accepted}}.dump(), "application/json");
         });
 
-        svr.Get("/api/assemblies",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/assemblies",+[](const httplib::Request&, httplib::Response& res) {
             res.set_content(assemblies_json(), "application/json");
         });
 
-        svr.Get("/api/classes",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/classes",+[](const httplib::Request& req, httplib::Response& res) {
             res.set_content(classes_json(req.get_param_value("a")), "application/json");
         });
 
-        svr.Get("/api/allclasses",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/allclasses",+[](const httplib::Request& req, httplib::Response& res) {
             if (req.params.empty()) {
                 res.set_content(all_classes_json(),"application/json");
                 return;
@@ -3179,14 +3268,14 @@ namespace BNM_APP_NAMESPACE {
                 {"next_cursor",result.has_more ? nlohmann::json(std::to_string(result.next_cursor)) : nlohmann::json(nullptr)}});
         });
 
-        svr.Get("/api/class",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/class",+[](const httplib::Request& req, httplib::Response& res) {
             auto body = class_detail_json(req.get_param_value("a"), req.get_param_value("ns"), req.get_param_value("n"), req.get_param_value("values") != "0");
             if (body == "{}") body = R"({"error":"Class metadata unavailable. Check list_classes."})";
             if (body.starts_with(R"({"error")")) res.status = 404;
             res.set_content(body, "application/json");
         });
 
-        svr.Post("/api/scanner/batch",[](const httplib::Request& req,httplib::Response& res) {
+        svr.Post("/api/scanner/batch",+[](const httplib::Request& req,httplib::Response& res) {
             using Json=nlohmann::json;
             if(req.body.size()>1024*1024){ws_reply_error(res,"Scan batch too large");return;}
             auto payload=Json::parse(req.body,nullptr,false);
@@ -3229,7 +3318,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(batch->rows.dump(-1,' ',false,Json::error_handler_t::replace),"application/json");
         });
 
-        svr.Get("/api/scanner/scripts",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/scanner/scripts",+[](const httplib::Request&, httplib::Response& res) {
             if (!mt_on_main_thread() && !mt_install()) { ws_reply_error(res,"Main thread unavailable. Resume the game.",503); return; }
             std::string out;
             if (!mt_call_string([]() -> std::string {
@@ -3240,7 +3329,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out,"application/json");
         });
 
-        svr.Get("/api/instances",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/instances",+[](const httplib::Request& req, httplib::Response& res) {
             if (!mt_on_main_thread() && !mt_install()) {
                 res.status = 503;
                 res.set_content("{\"error\":\"main thread dispatcher unavailable\"}", "application/json");
@@ -3253,7 +3342,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Get("/api/find_instances",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/find_instances",+[](const httplib::Request& req, httplib::Response& res) {
             if (!mt_on_main_thread() && !mt_install()) {
                 res.status = 503;
                 res.set_content("{\"error\":\"main thread dispatcher unavailable\"}", "application/json");
@@ -3265,7 +3354,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Get("/api/collection",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/collection",+[](const httplib::Request& req, httplib::Response& res) {
             std::string s = req.get_param_value("addr");
             uintptr_t addr = strtoull(s.c_str(),nullptr,16);
             if (!addr) { ws_reply_error(res,"Supply the collection address from a field."); return; }
@@ -3278,7 +3367,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out,"application/json");
         });
 
-        svr.Get("/api/object/info",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/object/info",+[](const httplib::Request& req, httplib::Response& res) {
             std::string s = req.get_param_value("addr");
             if (s.empty()) { res.set_content("{\"ok\":false}", "application/json"); return; }
             if (!mt_on_main_thread() && !mt_install()) {
@@ -3309,7 +3398,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Get("/api/scene",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/scene",+[](const httplib::Request& req, httplib::Response& res) {
             if (!mt_on_main_thread() && !mt_install()) {
                 res.status = 503;
                 res.set_content("{\"error\":\"" + js_esc(mt_last_error()) + "\"}", "application/json");
@@ -3335,7 +3424,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Get("/api/scene/inspect",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/scene/inspect",+[](const httplib::Request& req, httplib::Response& res) {
             auto s = req.get_param_value("addr");
             if (s.empty()) { res.set_content("{}", "application/json"); return; }
             if (!mt_on_main_thread() && !mt_install()) {
@@ -3352,7 +3441,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Get("/api/controller/inspect",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/controller/inspect",+[](const httplib::Request& req, httplib::Response& res) {
             journal_scope operation("inspect");
             if (!operation.ok) { res.status = 409; res.set_content(R"({"error":"Paused. Check recovery and workspace storage."})", "application/json"); return; }
             attach_thread();
@@ -3437,7 +3526,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(j.str(), "application/json");
         });
 
-        svr.Post("/api/scene/update",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/scene/update",+[](const httplib::Request& req, httplib::Response& res) {
             uintptr_t addr = (uintptr_t)strtoull(json_val(req.body, "addr").c_str(), nullptr, 16);
             std::string object_type = json_val(req.body, "type");
             std::string property_name = json_val(req.body, "prop");
@@ -3603,7 +3692,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Post("/api/instance/update",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/instance/update",+[](const httplib::Request& req, httplib::Response& res) {
             attach_thread();
             uintptr_t addr = (uintptr_t)strtoull(json_val(req.body, "addr").c_str(), nullptr, 16);
             std::string a=json_val(req.body,"asm"), ns=json_val(req.body,"ns"), cn=json_val(req.body,"cls");
@@ -3627,7 +3716,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content("{\"ok\":true}", "application/json");
         });
 
-        svr.Post("/api/scene/delete",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/scene/delete",+[](const httplib::Request& req, httplib::Response& res) {
             uintptr_t addr = (uintptr_t)strtoull(json_val(req.body, "addr").c_str(), nullptr, 16);
             LOGD("[Scene] Delete request addr=%p", (void*)addr);
             if (!addr) { res.status = 400; res.set_content("{\"ok\":false,\"error\":\"missing address\"}", "application/json"); return; }
@@ -3740,7 +3829,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Post("/api/invoke",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/invoke",+[](const httplib::Request& req, httplib::Response& res) {
             std::string out;
             bool completed = mt_call_string([body=req.body]() -> std::string {
                 journal_scope scope("inspect","method invocation");
@@ -3756,7 +3845,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out,"application/json");
         });
 
-        svr.Post("/api/loop/add",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/loop/add",+[](const httplib::Request& req, httplib::Response& res) {
             auto e = std::make_shared<loop_entry>();
             e->addr         = json_val(req.body, "addr");
             e->asm_         = json_val(req.body, "asm");
@@ -3827,7 +3916,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(j.str(), "application/json");
         });
 
-        svr.Post("/api/loop/remove",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/loop/remove",+[](const httplib::Request& req, httplib::Response& res) {
             std::string id = json_val(req.body, "id");
             std::lock_guard<std::mutex> lk(g_loop_mtx);
             auto it = g_loops.find(id);
@@ -3835,28 +3924,28 @@ namespace BNM_APP_NAMESPACE {
             res.set_content("{\"ok\":true}", "application/json");
         });
 
-        svr.Post("/api/loop/removeall",[](const httplib::Request&, httplib::Response& res) {
+        svr.Post("/api/loop/removeall",+[](const httplib::Request&, httplib::Response& res) {
             std::lock_guard<std::mutex> lk(g_loop_mtx);
             for (auto& kv : g_loops) kv.second->active = false;
             g_loops.clear();
             res.set_content("{\"ok\":true}", "application/json");
         });
 
-        svr.Get("/api/loop/list",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/loop/list",+[](const httplib::Request&, httplib::Response& res) {
             res.set_content(loop_list_json(), "application/json");
         });
 
-        svr.Get("/api/logs",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/logs",+[](const httplib::Request&, httplib::Response& res) {
             res.set_content(logs_json(), "application/json");
         });
 
-        svr.Post("/api/logs/clear",[](const httplib::Request&, httplib::Response& res) {
+        svr.Post("/api/logs/clear",+[](const httplib::Request&, httplib::Response& res) {
             std::lock_guard<std::mutex> lk(g_log_mtx);
             g_log_buffer.clear();
             res.set_content("{\"ok\":true}", "application/json");
         });
 
-        svr.Post("/api/logs/add",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/logs/add",+[](const httplib::Request& req, httplib::Response& res) {
             std::string msg = json_val(req.body, "msg");
             int level = 0;
             try { level = std::stoi(json_val(req.body, "level")); } catch(...) {}
@@ -3864,7 +3953,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content("{\"ok\":true}", "application/json");
         });
 
-        svr.Get("/api/timescale",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/timescale",+[](const httplib::Request&, httplib::Response& res) {
             attach_thread();
             float ts = 1.0f;
             try {
@@ -3877,7 +3966,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content("{\"value\":" + std::to_string(ts) + "}", "application/json");
         });
 
-        svr.Post("/api/timescale",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/timescale",+[](const httplib::Request& req, httplib::Response& res) {
             attach_thread();
             float val = 1.0f;
             try { val = std::stof(json_val(req.body, "value")); } catch(...) {}
@@ -3891,7 +3980,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content("{\"ok\":true}", "application/json");
         });
 
-        svr.Post("/api/scene/destroy",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/scene/destroy",+[](const httplib::Request& req, httplib::Response& res) {
             uintptr_t addr = (uintptr_t)strtoull(json_val(req.body, "addr").c_str(), nullptr, 16);
             if (!addr) { res.status = 400; res.set_content("{\"ok\":false,\"error\":\"missing address\"}", "application/json"); return; }
             if (!mt_on_main_thread() && !mt_install()) {
@@ -3928,7 +4017,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Post("/api/scene/create",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/scene/create",+[](const httplib::Request& req, httplib::Response& res) {
             std::string name = json_val(req.body, "name");
             if (name.empty()) name = "New GameObject";
             if (!mt_on_main_thread() && !mt_install()) {
@@ -3962,7 +4051,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Post("/api/scene/addcomponent",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/scene/addcomponent",+[](const httplib::Request& req, httplib::Response& res) {
             uintptr_t addr = (uintptr_t)strtoull(json_val(req.body, "addr").c_str(), nullptr, 16);
             std::string type_name_ = json_val(req.body, "type");
             if (!addr || !is_valid_pointer((void*)addr) || type_name_.empty()) {
@@ -4012,7 +4101,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Post("/api/scene/removecomponent",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/scene/removecomponent",+[](const httplib::Request& req, httplib::Response& res) {
             uintptr_t addr = (uintptr_t)strtoull(json_val(req.body, "addr").c_str(), nullptr, 16);
             LOGD("[Scene] Remove component request addr=%p", (void*)addr);
             if (!addr) { res.status = 400; res.set_content("{\"ok\":false,\"error\":\"missing address\"}", "application/json"); return; }
@@ -4060,7 +4149,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out, "application/json");
         });
 
-        svr.Get("/api/dump/assemblies",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/dump/assemblies",+[](const httplib::Request&, httplib::Response& res) {
             attach_thread();
             nlohmann::json result = nlohmann::json::array();
             try {
@@ -4081,7 +4170,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(result.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), "application/json");
         });
 
-        svr.Get("/api/dump",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Get("/api/dump",+[](const httplib::Request& req, httplib::Response& res) {
             journal_scope operation("assembly");
             if (!operation.ok) { res.status = 409; res.set_content(R"({"error":"Paused. Check recovery and workspace storage."})", "application/json"); return; }
             il2cpp_thread_scope thread_scope;
@@ -4191,7 +4280,13 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(out.str(), "text/plain; charset=utf-8");
         });
 
-        svr.Get("/api/dump/dummy.zip",[](const httplib::Request& req, httplib::Response& res) {
+#ifdef BNM_NO_DUMMY_DLL
+        svr.Get("/api/dump/dummy.zip", +[](const httplib::Request&, httplib::Response& res) {
+            res.status = 501;
+            res.set_content("DummyDLL disabled in this build", "text/plain");
+        });
+#else
+        svr.Get("/api/dump/dummy.zip",+[](const httplib::Request& req, httplib::Response& res) {
             journal_scope operation("assembly");
             if (!operation.ok) { res.status = 409; res.set_content(R"({"error":"Paused. Check recovery and workspace storage."})", "application/json"); return; }
             il2cpp_thread_scope thread_scope;
@@ -4364,7 +4459,8 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(reinterpret_cast<const char*>(zip.data()), zip.size(), "application/zip");
         });
 
-        svr.Get("/api/scene/addable",[](const httplib::Request&, httplib::Response& res) {
+#endif
+        svr.Get("/api/scene/addable",+[](const httplib::Request&, httplib::Response& res) {
             attach_thread();
             std::ostringstream j;
             j << "{";
@@ -4420,7 +4516,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content(j.str(), "application/json");
         });
 
-        svr.Post("/api/lua/exec",[](const httplib::Request& req, httplib::Response& res) {
+        svr.Post("/api/lua/exec",+[](const httplib::Request& req, httplib::Response& res) {
             try {
                 std::string code = json_val(req.body, "code");
                 if (code.empty()) { res.set_content("{\"output\":\"Error: empty code\"}", "application/json"); return; }
@@ -4433,12 +4529,16 @@ namespace BNM_APP_NAMESPACE {
             }
         });
 
-        svr.Post("/api/lua/stop",[](const httplib::Request&, httplib::Response& res) {
+        svr.Post("/api/lua/check",+[](const httplib::Request& req, httplib::Response& res) {
+            res.set_content(native_guard::check_lua(req.body,res.status),"application/json");
+        });
+
+        svr.Post("/api/lua/stop",+[](const httplib::Request&, httplib::Response& res) {
             stop_lua_bnm();
             res.set_content("{\"ok\":true}", "application/json");
         });
 
-        svr.Post("/api/lua/reset",[](const httplib::Request&, httplib::Response& res) {
+        svr.Post("/api/lua/reset",+[](const httplib::Request&, httplib::Response& res) {
             std::string error;
             if (!reset_lua_bnm(error)) {
                 res.status = 503;
@@ -4448,7 +4548,7 @@ namespace BNM_APP_NAMESPACE {
             res.set_content("{\"ok\":true}", "application/json");
         });
 
-        svr.Get("/api/lua/poll",[](const httplib::Request&, httplib::Response& res) {
+        svr.Get("/api/lua/poll",+[](const httplib::Request&, httplib::Response& res) {
             std::ostringstream j;
             j << "{\"output\":\"" << js_esc(poll_lua_bnm_output()) << "\"}";
             res.set_content(j.str(), "application/json");
@@ -4457,6 +4557,28 @@ namespace BNM_APP_NAMESPACE {
         register_branch_routes(svr);
         register_dump_routes(svr);
         register_calls_routes(svr);
+        svr.Get("/api/native", [](const httplib::Request& req, httplib::Response& res) {
+            auto data = native_query(req.get_param_value("q"),req.get_param_value("action"),
+                strtoull(req.get_param_value("offset").c_str(), nullptr, 10));
+            if (data.contains("rows")) {
+                static const auto package = ws_read_package_name();
+                data["package"] = package;
+                data["rewind"] = rewind_enabled();
+            }
+            calls_reply(res,data);
+        });
+        svr.Post("/api/native/debug", [](const httplib::Request& req, httplib::Response& res) {
+            calls_reply(res,native_control(req.get_param_value("action"),req.get_param_value("address"),req.get_param_value("value"),req.get_param_value("confirm_main") == "1"));
+        });
+        svr.Get("/api/native/patches", [](const httplib::Request&, httplib::Response& res) {
+            calls_reply(res, native_edit("list", "", ""));
+        });
+        svr.Post("/api/native/patch", [](const httplib::Request& req, httplib::Response& res) {
+            calls_reply(res, native_edit("patch", req.get_param_value("address"), req.get_param_value("value")));
+        });
+        svr.Post("/api/native/restore", [](const httplib::Request& req, httplib::Response& res) {
+            calls_reply(res, native_edit("restore", req.get_param_value("address"), ""));
+        });
         register_freeze_routes(svr);
         register_search_routes(svr);
         register_workspace_routes(svr);
@@ -4507,30 +4629,12 @@ namespace BNM_APP_NAMESPACE {
         void* handle = BNM::Loading::GetIl2CppLibraryHandle();
         if (!handle || !name || !*name) return nullptr;
 
-        std::string runtime_name;
-        const bool has_mapping = il2cpp_autodetect::find_runtime_name(name, runtime_name);
-        if (has_mapping) {
-            void* mapped = BNM_dlsym(handle, runtime_name.c_str());
-            if (mapped) {
-                log_method_finder_resolved_once(name, runtime_name.c_str(), mapped);
-                return mapped;
-            }
-        }
-
-        // The resolver only sees the names referenced by libunity. Some runtime APIs,
-        // including il2cpp_init in some Unity builds, may not have such a reference.
-        // An exact ELF lookup is safe and must remain available for those APIs.
-        void* canonical = BNM_dlsym(handle, name);
-        if (canonical) {
-            if (has_mapping && runtime_name != name) {
-                LOGW("IL2CPP finder: mapped export %s for %s was absent; using exact canonical export.", runtime_name.c_str(), name);
-            }
-            log_method_finder_resolved_once(name, name, canonical);
-            return canonical;
-        }
-
-        log_method_finder_failure_once(name, has_mapping ? runtime_name.c_str() : nullptr);
-        return nullptr;
+        std::string actual;
+        auto lookup = [](void* library, const char* symbol) -> void* { return BNM_dlsym(library, symbol); };
+        void* result = il2cpp_autodetect::resolve_export(handle, name, lookup, actual);
+        if (result) log_method_finder_resolved_once(name, actual.c_str(), result);
+        else log_method_finder_failure_once(name, actual.empty() ? nullptr : actual.c_str());
+        return result;
     }
 
     static std::atomic<bool> bnm_loaded_flag{false};
@@ -4641,6 +4745,15 @@ namespace BNM_APP_NAMESPACE {
     extern "C" JNIEXPORT jint JNICALL BNM_INIT_ENTRY(JavaVM* vm, [[maybe_unused]] void* reserved) {
         JNIEnv* env = nullptr;
         if (!vm || vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || !env) return JNI_ERR;
+        static constexpr callback_set callbacks{
+            dispatch_word, dispatch_float, dispatch_double, dispatch_vec,
+#if defined(__aarch64__)
+            dispatch_freeze
+#else
+            nullptr
+#endif
+        };
+        if (!select_callbacks(callbacks)) return JNI_ERR;
         BNM::Loading::AddOnLoadedEvent(on_loaded);
         BNM::Loading::SetMethodFinder(il2cpp_name_map_finder, nullptr);
         BNM::Loading::AllowLateInitHook();

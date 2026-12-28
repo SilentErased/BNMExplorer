@@ -74,33 +74,26 @@ static bool parse_number(std::string_view value, std::size_t& position, int& out
     return true;
 }
 
-static int map_bnm_version(const unity_version& version) {
-    const int major = version.major;
-    const int minor = version.minor;
-    const int patch = version.patch;
+struct variant_rule {
+    const char* name;
+    int header, major, first_minor, last_minor, first_patch;
+    const char* header_file;
+};
 
-    if (major == 2017 && minor == 1) return 171;
-    if (major == 2017 && minor >= 2 && minor <= 4) return 172;
-    if (major == 2018 && minor == 1) return 181;
-    if (major == 2018 && minor == 2) return 182;
-    if (major == 2018 && minor >= 3 && minor <= 4) return 183;
-    if (major == 2019 && minor >= 1 && minor <= 2) return 191;
-    if (major == 2019 && minor == 3) return 193;
-    if (major == 2019 && minor == 4) return 194;
-    if (major == 2020 && minor == 1) return 201;
-    if (major == 2020 && minor == 2) return 202;
-    if (major == 2020 && minor == 3) return patch < 20 ? 202 : 203;
-    if (major == 2021 && minor == 1) return 211;
-    if (major == 2021 && minor == 2) return 212;
-    if (major == 2021 && minor == 3) return 213;
-    if (major == 2022 && minor == 1) return 221;
-    if (major == 2022 && minor >= 2 && minor <= 3) return 222;
-    if (major == 2023 && minor == 1) return 231;
-    if (major == 2023 && minor >= 2 && minor <= 3) return 232;
-    if (major == 6000 && minor <= 4) return 600;
-    if (major == 6000 && minor == 5) return 605;
-    if (major == 6000 && minor >= 6) return 606;
-    return 0;
+#define bnm_variant(name, code, patch, major, low, high, first, file) {#name, code, major, low, high, first, file},
+static constexpr variant_rule variant_rules[] = {
+#include "unity_variants.inc"
+};
+#undef bnm_variant
+
+static const variant_rule* select_rule(const unity_version& version) {
+    const variant_rule* match = nullptr;
+    for (const auto& rule : variant_rules) {
+        if (rule.major == version.major && version.minor >= rule.first_minor &&
+            version.minor <= rule.last_minor && version.patch >= rule.first_patch)
+            match = &rule;
+    }
+    return match;
 }
 
 bool parse_unity_version(const std::string& value, unity_version& result) {
@@ -118,7 +111,7 @@ bool parse_unity_version(const std::string& value, unity_version& result) {
     parsed.engine_version = value;
     parsed.player_version = value;
     parsed.bnm_patch_ver = parsed.patch;
-    parsed.bnm_unity_ver = map_bnm_version(parsed);
+    if (auto* rule = select_rule(parsed)) parsed.bnm_unity_ver = rule->header;
     parsed.supported_header = parsed.bnm_unity_ver != 0;
     result = std::move(parsed);
     return true;
@@ -377,57 +370,14 @@ bool detect_unity_version(const std::string& package_name, const std::string& cu
 }
 
 std::string header_name_for_version(int value) {
-    switch (value) {
-        case 171: return "2017.1.h";
-        case 172: return "2017.4.h";
-        case 181: return "2018.1.h";
-        case 182: return "2018.2.h";
-        case 183: return "2018.4.h";
-        case 191: return "2019.2.h";
-        case 193: return "2019.3.h";
-        case 194: return "2019.4.h";
-        case 201: return "2020.1.h";
-        case 202: return "2020.2.h";
-        case 203: return "2020.3.h";
-        case 211: return "2021.1.h";
-        case 212: return "2021.2.h";
-        case 213: return "2021.3.h";
-        case 221: return "2022.1.h";
-        case 222: return "2022.2.h";
-        case 231: return "2023.1.h";
-        case 232: return "2023.2.h";
-        case 600: return "6000.0.h";
-        case 605: return "6000.5.h";
-        case 606: return "6000.6.h";
-        default: return {};
-    }
+    for (const auto& rule : variant_rules)
+        if (rule.header == value) return rule.header_file;
+    return {};
 }
 
 std::string variant_name_for_version(const unity_version& version) {
-    if (version.bnm_unity_ver == 211) return version.patch >= 24 ? "v211_24" : "v211_pre24";
-    switch (version.bnm_unity_ver) {
-        case 171: return "v171";
-        case 172: return "v172";
-        case 181: return "v181";
-        case 182: return "v182";
-        case 183: return "v183";
-        case 191: return "v191";
-        case 193: return "v193";
-        case 194: return "v194";
-        case 201: return "v201";
-        case 202: return "v202";
-        case 203: return "v203";
-        case 212: return "v212";
-        case 213: return "v213";
-        case 221: return "v221";
-        case 222: return "v222";
-        case 231: return "v231";
-        case 232: return "v232";
-        case 600: return "v600";
-        case 605: return "v605";
-        case 606: return "v606";
-        default: return {};
-    }
+    auto* rule = select_rule(version);
+    return rule ? rule->name : "";
 }
 
 }

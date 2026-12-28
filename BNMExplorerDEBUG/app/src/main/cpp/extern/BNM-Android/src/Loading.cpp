@@ -16,7 +16,10 @@ void Internal::Load() {
 #endif
 
     // Load BNM
-    SetupBNM();
+    if (!SetupBNM()) {
+        BNM_LOG_ERR("BNM setup incomplete, skipping defaults and callbacks");
+        return;
+    }
 
     BNM::Internal::LoadDefaults();
 
@@ -131,27 +134,29 @@ bool Loading::TryLoadByJNI(JNIEnv *env, jobject context) {
         return false;
     }
 
-    auto cDir = std::string_view(env->GetStringUTFChars(jDir, nullptr));
+    const char* chars = env->GetStringUTFChars(jDir, nullptr);
+    if (!chars) return false;
+    auto cDir = std::string_view(chars);
     env->DeleteLocalRef(applicationInfo); env->DeleteLocalRef(applicationInfoClass);
 
-    // isLibrariesExtracted = true:   Full path to library /data/app/.../package name-.../lib/architecture/libil2cpp.so
-    // isLibrariesExtracted = false:  Full path to library in base.apk /data/app/.../package name-.../base.apk!/lib/architecture/libil2cpp.so
-    std::string file = std::string(cDir) + (isLibrariesExtracted ? BNM_OBFUSCATE_TMP("/libil2cpp.so") : BNM_OBFUSCATE_TMP("!/lib/" CURRENT_ARCH "/libil2cpp.so"));
-
-    // Try to load il2cpp using this path
-    auto handle = BNM_dlopen(file.c_str(), RTLD_LAZY);
-    if (!(result = CheckHandle(handle))) {
-        BNM_LOG_ERR_IF(isLibrariesExtracted, DBG_BNM_MSG_TryLoadByJNI_Fail);
-    } else goto FINISH;
-    if (isLibrariesExtracted) goto FINISH;
-    file.clear();
-
-    // Full path to library in split_config.architecture.apk /data/app/.../package name-.../split_config.architecture.apk!/lib/architecture/libil2cpp.so
-    file = std::string(cDir).substr(0, cDir.length() - 8) + BNM_OBFUSCATE_TMP("split_config." CURRENT_ARCH_SPLIT ".apk!/lib/" CURRENT_ARCH "/libil2cpp.so");
-    handle = BNM_dlopen(file.c_str(), RTLD_LAZY);
-    if (!(result = CheckHandle(handle))) BNM_LOG_ERR(DBG_BNM_MSG_TryLoadByJNI_Fail);
-
-    FINISH:
+    auto try_library = [&](const char* path, int mode) {
+        auto handle = BNM_dlopen(path, mode);
+        if (!handle) return false;
+        if (CheckHandle(handle)) return true;
+        BNM_dlclose(handle);
+        return false;
+    };
+    result = try_library("libil2cpp.so", RTLD_LAZY | RTLD_NOLOAD);
+    if (!result) {
+        auto path = std::string(cDir) + (isLibrariesExtracted ? "/libil2cpp.so" : "!/lib/" CURRENT_ARCH "/libil2cpp.so");
+        result = try_library(path.c_str(), RTLD_LAZY);
+    }
+    if (!result && !isLibrariesExtracted && cDir.ends_with("base.apk")) {
+        auto path = std::string(cDir.substr(0, cDir.size() - 8)) + "split_config." CURRENT_ARCH_SPLIT ".apk!/lib/" CURRENT_ARCH "/libil2cpp.so";
+        result = try_library(path.c_str(), RTLD_LAZY);
+    }
+    if (!result) result = try_library("libil2cpp.so", RTLD_LAZY);
+    if (!result) BNM_LOG_ERR(DBG_BNM_MSG_TryLoadByJNI_Fail);
     env->ReleaseStringUTFChars(jDir, cDir.data()); env->DeleteLocalRef(jDir);
 #endif
     return result;
@@ -220,7 +225,7 @@ void *Utils::OffsetInLib(void *offsetInMemory) {
 }
 #endif
 
-void Internal::SetupBNM() {
+bool Internal::SetupBNM() {
 #if defined(__ARM_ARCH_7A__) || defined(__aarch64__)
     const uint8_t count = 1;
 #elif defined(__i386__) || defined(__x86_64__)
@@ -233,12 +238,15 @@ void Internal::SetupBNM() {
     // il2cpp_array_new_specific ->
     // il2cpp::vm::Array::NewSpecific ->
     // il2cpp::vm::Class::Init
-    il2cppMethods.Class$$Init = (decltype(il2cppMethods.Class$$Init)) AssemblerUtils::FindNextJump(AssemblerUtils::FindNextJump((BNM_PTR) GetIl2CppMethod(BNM_OBFUSCATE_TMP(BNM_IL2CPP_API_il2cpp_array_new_specific)), count), count);
+    auto array_new = (BNM_PTR) GetIl2CppMethod(BNM_OBFUSCATE_TMP(BNM_IL2CPP_API_il2cpp_array_new_specific));
+    auto array_target = array_new ? AssemblerUtils::FindNextJump(array_new, count) : 0;
+    if (!array_target) return false;
+    il2cppMethods.Class$$Init = (decltype(il2cppMethods.Class$$Init)) AssemblerUtils::FindNextJump(array_target, count);
     BNM_LOG_DEBUG(DBG_BNM_MSG_SetupBNM_Class_Init, OffsetInLib((void *)il2cppMethods.Class$$Init));
     // Class$$Init is required by TryInit() across the whole public API; without it every call jumps to address 0
     if (!il2cppMethods.Class$$Init) {
         BNM_LOG_ERR(DBG_BNM_MSG_SetupBNM_Class_Init_Failed);
-        return;
+        return false;
     }
 
 
@@ -298,12 +306,27 @@ void Internal::SetupBNM() {
 
 #undef INIT_IL2CPP_API
 
+    if (!il2cppMethods.il2cpp_get_corlib || !il2cppMethods.il2cpp_class_from_name ||
+        !il2cppMethods.il2cpp_domain_get || !il2cppMethods.il2cpp_thread_current ||
+        !il2cppMethods.il2cpp_thread_attach || !il2cppMethods.il2cpp_runtime_invoke)
+        return false;
+    if (!il2cppMethods.il2cpp_object_get_class)
+        il2cppMethods.il2cpp_object_get_class = [](IL2CPP::Il2CppObject* obj) { return obj ? obj->klass : nullptr; };
+    if (!il2cppMethods.il2cpp_class_get_name)
+        il2cppMethods.il2cpp_class_get_name = [](IL2CPP::Il2CppClass* k) -> const char* { return k ? k->name : nullptr; };
+    if (!il2cppMethods.il2cpp_class_get_namespace)
+        il2cppMethods.il2cpp_class_get_namespace = [](IL2CPP::Il2CppClass* k) -> const char* { return k ? k->namespaze : nullptr; };
+    if (!il2cppMethods.il2cpp_class_get_image)
+        il2cppMethods.il2cpp_class_get_image = [](IL2CPP::Il2CppClass* k) -> const IL2CPP::Il2CppImage* { return k ? k->image : nullptr; };
+    if (!il2cppMethods.il2cpp_class_get_parent)
+        il2cppMethods.il2cpp_class_get_parent = [](IL2CPP::Il2CppClass* k) { return k ? k->parent : nullptr; };
+
     //! il2cpp::vm::Image::GetTypes
 #if UNITY_VER >= 183
     if (il2cppMethods.il2cpp_image_get_class == nullptr)
 #endif
     {
-        if (!il2cppMethods.il2cpp_get_corlib || !il2cppMethods.il2cpp_class_from_name) return;
+        if (!il2cppMethods.il2cpp_get_corlib || !il2cppMethods.il2cpp_class_from_name) return false;
         auto assemblyClass = il2cppMethods.il2cpp_class_from_name(il2cppMethods.il2cpp_get_corlib(), BNM_OBFUSCATE_TMP("System.Reflection"), BNM_OBFUSCATE_TMP("Assembly"));
         BNM_PTR GetTypesAdr = Class(assemblyClass).GetMethod(BNM_OBFUSCATE_TMP("GetTypes"), 1).GetOffset();
 
@@ -369,7 +392,7 @@ void Internal::SetupBNM() {
     // Path:
     // il2cpp_domain_assembly_open ->
     // il2cpp::vm::Assembly::Load
-    BNM_PTR AssemblyLoadOffset = AssemblerUtils::FindNextJump((BNM_PTR) BNM_dlsym(il2cppLibraryHandle, BNM_OBFUSCATE_TMP(BNM_IL2CPP_API_il2cpp_domain_assembly_open)), count);
+    BNM_PTR AssemblyLoadOffset = AssemblerUtils::FindNextJump((BNM_PTR) GetIl2CppMethod(BNM_OBFUSCATE_TMP(BNM_IL2CPP_API_il2cpp_domain_assembly_open)), count);
     ::BasicHook(AssemblyLoadOffset, ClassesManagement::Assembly$$Load, nullptr);
     BNM_LOG_DEBUG(DBG_BNM_MSG_SetupBNM_Assembly_Load, OffsetInLib((void *)AssemblyLoadOffset));
 
@@ -389,7 +412,7 @@ void Internal::SetupBNM() {
     }
     BNM_LOG_DEBUG(DBG_BNM_MSG_SetupBNM_Assembly_GetAllAssemblies, OffsetInLib((void *)il2cppMethods.Assembly$$GetAllAssemblies));
 
-    if (!il2cppMethods.il2cpp_get_corlib) return;
+    if (!il2cppMethods.il2cpp_get_corlib) return false;
     auto mscorlib = il2cppMethods.il2cpp_get_corlib();
 
     // Get MakeGenericMethod_impl. Depending on the version of Unity, it may be in different classes.
@@ -430,6 +453,7 @@ void Internal::SetupBNM() {
 
     auto listClass = vmData.System$$List = Class(BNM_OBFUSCATE_TMP("System.Collections.Generic"), BNM_OBFUSCATE_TMP("List`1"));
     auto cls = listClass._data;
+    if (!cls) return false;
     auto size = sizeof(IL2CPP::Il2CppClass) + cls->vtable_count * sizeof(IL2CPP::VirtualInvokeData);
     listClass._data = (IL2CPP::Il2CppClass *) BNM_malloc(size);
     memcpy(listClass._data, cls, size);
@@ -446,7 +470,7 @@ void Internal::SetupBNM() {
 #endif
 
     auto constructor = listClass.GetMethod(Internal::constructorName, 0)._data;
-    if (!constructor) return;
+    if (!constructor) return true;
 
     auto methodCount = Internal::SafeCount(listClass._data->method_count, listClass._data->methods);
     auto newMethods = (IL2CPP::MethodInfo **) BNM_malloc(sizeof(IL2CPP::MethodInfo *) * methodCount);
@@ -466,6 +490,7 @@ void Internal::SetupBNM() {
     }
     listClass._data->methods = (const IL2CPP::MethodInfo **) newMethods;
     customListTemplateClass = listClass;
+    return true;
 }
 
 bool Loading::IsLoaded() noexcept {

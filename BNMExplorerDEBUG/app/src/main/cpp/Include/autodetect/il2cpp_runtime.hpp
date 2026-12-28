@@ -44,7 +44,18 @@ namespace il2cpp_autodetect {
         std::vector<std::string> diagnostics;
     };
 
-    bool is_unity_module_loaded();
+    struct export_stats {
+        std::size_t exact = 0;
+        std::size_t mapped = 0;
+        std::size_t scans = 0;
+        std::vector<std::string> missing;
+    };
+
+    using lookup_fn = void* (*)(void*, const char*);
+    void begin_export_lookup();
+    void* resolve_export(void* handle, const char* name, lookup_fn lookup, std::string& actual);
+    export_stats export_snapshot();
+    bool runtime_module_loaded(bool check_maps);
     bool detect_il2cpp_runtime(runtime_fingerprint& result);
     bool find_runtime_name(const char* original_name, std::string& runtime_name);
     std::size_t runtime_name_count();

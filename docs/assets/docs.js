@@ -51,25 +51,34 @@ function close_search(){
   search_status.textContent=''
 }
 
+let outline_observer
 function set_outline(page){
+  outline_observer?.disconnect()
   const headings=[...page.querySelectorAll('h2,h3')]
-  const items=headings.map(heading=>{
-    const jump=document.createElement('button')
-    jump.type='button'
+  const mobile=by_id('mobile_outline')
+  mobile.open=false
+  mobile.hidden=!headings.length
+  const items=headings.map((heading,index)=>{
+    const jump=document.createElement('a')
+    jump.href='#'+page.id+'~'+(index+1)
     jump.textContent=heading.textContent
-    jump.addEventListener('click',()=>{
-      heading.tabIndex=-1
-      heading.scrollIntoView({block:'start'})
-      heading.focus({preventScroll:true})
-    })
     return jump
   })
   outline_links.replaceChildren(...items)
+  mobile.querySelector('nav').replaceChildren(...items.map(link=>link.cloneNode(true)))
   outline.hidden=items.length===0
+  if(!items.length)return
+  outline_observer=new IntersectionObserver(entries=>{
+    const visible=entries.find(entry=>entry.isIntersecting)
+    if(!visible)return
+    for(const button of items)button.removeAttribute('aria-current')
+    items[headings.indexOf(visible.target)].setAttribute('aria-current','location')
+  },{rootMargin:'-105px 0px -44% 0px'})
+  headings.forEach(heading=>outline_observer.observe(heading))
 }
 
 function route(event){
-  const requested=location.hash.slice(1)
+  const [requested,section]=location.hash.slice(1).split('~')
   if(requested==='root')return
   const target=by_id(requested)
   const page=target&&target.matches('article')?target:by_id('home')
@@ -97,8 +106,13 @@ function route(event){
   set_outline(page)
   close_search()
   toggle_menu(false)
-  window.scrollTo(0,0)
-  if(event){
+  const selected=page.querySelectorAll('h2,h3')[Number(section)-1]
+  if(selected){
+    selected.tabIndex=-1
+    selected.scrollIntoView({block:'start'})
+    selected.focus({preventScroll:true})
+  }else window.scrollTo(0,0)
+  if(event&&!selected){
     heading.tabIndex=-1
     heading.focus({preventScroll:true})
   }
@@ -108,7 +122,7 @@ function fallback_index(){
   return Array.from(side.querySelectorAll('a'),link=>{
     const id=link.hash.slice(1)
     const page=by_id(id)
-    return [id,link.textContent,page?.querySelector('.sig')?.textContent||'',page?.querySelector('small')?.textContent||'']
+    return [id,link.textContent,page?.querySelector('.sig')?.textContent||'',page?.querySelector('small')?.textContent||'',page?.textContent||'']
   })
 }
 
@@ -129,11 +143,25 @@ async function update_search(){
   const index=await get_index()
   if(ticket!==request)return
   const found=[]
-  for(const [[id,title,signature,group],haystack] of index){
-    if(!terms.every(term=>haystack.includes(term)))continue
+  const query=terms.join(' ')
+  const matches=index.filter(([,text])=>terms.every(term=>text.includes(term)))
+  const rank=([row])=>{
+    const title=row[1].toLowerCase()
+    if(title===query)return 0
+    if(title.startsWith(query))return 1
+    if(title.includes(query))return 2
+    if(row[2].toLowerCase().includes(query))return 3
+    return 4
+  }
+  matches.sort((a,b)=>rank(a)-rank(b))
+  for(const [[id,title,signature,group]] of matches){
     const link=document.createElement('a')
     link.href='#'+id
-    link.textContent=(group?group+' / ':'')+title
+    const name=document.createElement('strong')
+    const detail=document.createElement('span')
+    name.textContent=title
+    detail.textContent=group+' / '+signature.split('\n')[0]
+    link.append(name,detail)
     found.push(link)
     if(found.length===20)break
   }
@@ -170,6 +198,39 @@ search.addEventListener('focus',()=>{
   if(results.hidden&&search.value.trim())update_search()
 })
 document.addEventListener('click',async event=>{
+  const example=event.target.closest('[data-example]')
+  if(example){
+    const page=example.closest('article')
+    const block=page.querySelector('.snippet')
+    const heading=[...page.querySelectorAll('h2,h3')].filter(el=>el.compareDocumentPosition(block)&Node.DOCUMENT_POSITION_FOLLOWING).pop()
+    if(heading){
+      const index=[...page.querySelectorAll('h2,h3')].indexOf(heading)+1
+      location.hash=page.id+'~'+index
+    }
+    block?.scrollIntoView({block:'nearest'})
+    return
+  }
+  const copy_link=event.target.closest('[data-link]')
+  if(copy_link){
+    const href=location.protocol==='file:'?'https://silenterased.github.io/BNMExplorer/'+location.hash:location.href
+    try{
+      await navigator.clipboard.writeText(href)
+      copy_link.textContent='Copied'
+      setTimeout(()=>copy_link.textContent='Copy link',1400)
+    }catch{
+      let input=copy_link.parentElement.querySelector('input')
+      if(!input){
+        input=document.createElement('input')
+        input.readOnly=true
+        input.setAttribute('aria-label','Link to this page')
+        copy_link.parentElement.append(input)
+      }
+      input.value=href
+      input.select()
+    }
+    return
+  }
+  if(event.target.closest('#mobile_outline a'))by_id('mobile_outline').open=false
   const skip=event.target.closest('.skip')
   if(skip){
     event.preventDefault()

@@ -162,7 +162,7 @@ namespace BNM::Internal {
     extern IL2CPP::Il2CppClass *(*old_BNM_Class$$FromIl2CppType)(IL2CPP::Il2CppReflectionType*);
     IL2CPP::Il2CppClass *BNM_Class$$FromIl2CppType(IL2CPP::Il2CppReflectionType *type);
 
-    void SetupBNM();
+    bool SetupBNM();
 
     void LoadDefaults();
 
