@@ -29,7 +29,7 @@ window.fetch=async (url,options)=>{
   if(action==='pseudo')return reply({text:'return 3;',count:2,blocks:1});
   if(action==='xrefs')return reply({items:[{address:'0x1040',op:'bl',name:'Test'}],next:0,size:2048});
   return reply({package:'com.example.fixture',rewind:false,entry:'0x1000',address:'0x1000',offset:'0x100',delta:'0x0',name:'Test::Method',size:12,rows:[
-    {address:'0x1000',offset:'0x100',instruction:'bl 0x1008',bytes:'02 00 00 94',target:'0x1008',note:'Game::Test'},
+    {address:'0x1000',offset:'0x100',instruction:'bl 0x1008',bytes:entry==='0x1000'?'00 00 00 00':'02 00 00 94',target:'0x1008',note:'Game::Test'},
     {address:'0x1004',offset:'0x104',instruction:'ldr w1, [x0, #16]',field:'score',bytes:'01 10 40 B9'},
     {address:'0x1008',offset:'0x108',instruction:'adr x2, 0x1110',literal:'<img src=x>',bytes:'42 08 00 10'}]});
 };
@@ -60,11 +60,27 @@ with sync_playwright() as runtime:
         page.locator('#native_menu').get_by_text('Breakpoint & registers').click()
         page.evaluate("native_command('pause')")
         page.wait_for_function("native_paused==='0x1000'")
-        assert rows.locator('tbody tr').first.evaluate('el=>el.style.background')
+        page.wait_for_function("native_data.rows[0].bytes==='00 00 00 00'",timeout=3500)
+        assert page.locator('#native_patch_at').input_value()=='0x1004'
+        assert rows.locator('tbody tr.native_hit').count()==1
         assert '●' in rows.inner_text() and 'x1' in page.locator('#native_regs').inner_text()
+        assert page.locator('#native_regs_grid .reg_name').first.inner_text()=='x1'
+        assert page.locator('#native_regs_grid .reg_value').first.inner_text()=='0x22'
+        assert page.locator('#native_frames_list button').count()==1 and 'Game.A::B' in page.locator('#native_frames_list').inner_text()
+        assert page.locator('#native_info_state').inner_text().startswith('PAUSED 0x1000')
+        assert page.locator('#native_run').is_enabled()
+        page.keyboard.press('Control+g')
+        assert page.evaluate("document.activeElement.id")=='native_query'
+        page.locator('#native_find').focus()
+        page.keyboard.press('Escape')
         page.evaluate("native_command('resume')")
         page.wait_for_function("!native_paused")
         page.evaluate("native_command('stop')")
+        page.wait_for_function("native_el('info_state').textContent==='No breakpoint'")
+        page.wait_for_function("native_data.rows[0].bytes==='02 00 00 94'",timeout=3500)
+        assert page.locator('#native_run').is_disabled()
+        page.evaluate("native_refresh(true)")
+        assert 'unchanged' in page.locator('#native_status').text_content()
         page.evaluate("native_panel('patch')")
         page.locator('#native_asm').fill('add x0, x1, #4')
         page.evaluate('native_preview()')

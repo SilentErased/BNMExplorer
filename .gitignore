@@ -17,3 +17,7 @@ local.properties
 /BNMExplorer-*-arm64-v8a-Rewind.zip
 /tests/rewind_checks/bin/
 /tests/rewind_checks/obj/
+
+/graphify-out/
+/release/
+/extension/dist/

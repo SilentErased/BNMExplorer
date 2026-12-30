@@ -34,7 +34,6 @@ struct call_entry {
     std::string params;
     std::string assembly, owner, replay_error;
     std::vector<std::string> aliases;
-    bool observation_only=false;
     bool returns_void=false;
     nlohmann::json schema=nlohmann::json::array();
     const MethodInfo* method = nullptr;
@@ -139,8 +138,8 @@ static uint64_t g_call_seq = 0;
 static uint64_t g_call_clear_generation = 0;
 static uint64_t g_call_cleared_through = 0;
 static std::atomic<bool> g_call_paused{false};
-static std::atomic<int> g_call_rate_limit{300};
-static std::atomic<size_t> g_call_max_log{10000};
+static std::atomic<int> g_call_rate_limit{1000};
+static std::atomic<size_t> g_call_max_log{20000};
 static int g_call_next_target = 1;
 static call_job_state g_call_job;
 static std::atomic<uint64_t> g_call_callback_errors{0};
@@ -460,7 +459,7 @@ static std::string calls_format_args(const call_entry*, DobbyRegisterContext*, c
 
 static std::atomic<uint64_t> call_busy{0}, call_reentered{0};
 
-static std::atomic<int> calls_total_limit{1200};
+static std::atomic<int> calls_total_limit{6000};
 static std::atomic<uint64_t> calls_throttled{0};
 static std::atomic<int64_t> calls_next_us{0};
 
@@ -508,7 +507,7 @@ static void calls_on_enter(void* address, DobbyRegisterContext* ctx) noexcept {
             hot[index] = entry;
         }
         if (!entry || entry->dead.load(std::memory_order_acquire)) return;
-        if (!entry->observation_only) native_hit(entry,ctx);
+        native_hit(entry,ctx);
         const auto generation = entry->generation.load();
         const auto hit = entry->count.fetch_add(1, std::memory_order_relaxed);
         const int64_t now = calls_now_ms();
@@ -588,16 +587,11 @@ static std::string calls_short_type(const std::string& full) {
 static std::mutex calls_control;
 static std::atomic<uint64_t> calls_stop_epoch{0}, calls_unsafe{0}, calls_installed{0};
 
-static bool calls_safe_prologue(const uint32_t (&words)[4], unsigned* reason = nullptr) {
+static bool calls_far_safe(const uint32_t (&words)[4]) {
     const auto first = words[0];
     const bool frame = (first & 0xffc003ffu) == 0xd10003ffu && (first & 0x003ffc00u);
     const bool pair = (first & 0xffc003e0u) == 0xa98003e0u && (first & 0x00200000u);
-    if (!frame && !pair) {
-        if (reason) *reason = (first & 0x3b000000u) == 0x39000000u || (first & 0x3a000000u) == 0x28000000u ||
-            (first & 0x3b000000u) == 0x38000000u || first == 0xd65f03c0u ? 3 : 1;
-        return false;
-    }
-    if (reason) *reason = 2;
+    if (!frame && !pair) return false;
     for (auto op : words) {
         if ((op & 0x1c000000u) == 0x14000000u ||
             (op & 0x1f000000u) == 0x10000000u ||
@@ -607,17 +601,19 @@ static bool calls_safe_prologue(const uint32_t (&words)[4], unsigned* reason = n
     return true;
 }
 
-static bool calls_safe_entry(void* address, uint32_t (&words)[4], unsigned& reason) {
-    reason = 4;
+static bool calls_safe_entry(void* address, uint32_t (&words)[4], bool& far_ok) {
+    far_ok = false;
     const auto pc = reinterpret_cast<uintptr_t>(address);
-    if ((pc & 3) || (pc & 4095) > 4080) return false;
+    if (pc & 3) return false;
     static thread_local uintptr_t begin = 0, end = 0;
     Dl_info info{};
     if (!dladdr(address, &info) || !info.dli_fname || !info.dli_fbase ||
         !std::string_view(info.dli_fname).ends_with("/libil2cpp.so") ||
         ((pc < begin || pc >= end) && !arm64_get_executable_region(pc, begin, end)) ||
         end - pc < sizeof(words)) return false;
-    return calls_safe_read(pc, words, sizeof(words)) && calls_safe_prologue(words, &reason);
+    if (!calls_safe_read(pc, words, sizeof(words))) return false;
+    far_ok = (pc & 4095) <= 4080 && calls_far_safe(words);
+    return true;
 }
 
 static bool calls_name_skipped(const char*);
@@ -642,7 +638,7 @@ static bool calls_method_allowed(MethodInfo* mi, const std::string& cls, std::st
     return true;
 }
 
-static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, int& out_id, int64_t ignore_until = 0, std::string* message = nullptr, bool native_control = false) {
+static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, int& out_id, int64_t ignore_until = 0, std::string* message = nullptr) {
     out_id = -1;
     auto refuse = [&](unsigned reason, const std::string& detail) { return calls_reject(mi, cls_full, reason, detail, message); };
     if (!mt_pumping() || !BNM::CurrentIl2CppThread()) return refuse(6, "Unity thread unavailable");
@@ -663,7 +659,6 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, int& 
                 return refuse(9, "Address owned by " + prior->cls + "::" + prior->name);
             }
 
-            if (native_control && prior->observation_only) return refuse(3,"Floating-point save frame supports Calls logging only");
             prior->generation.fetch_add(1);
             prior->capture.clear();
             prior->count.store(0);
@@ -682,20 +677,13 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, int& 
         }
     }
     uint32_t words[4]{};
-    unsigned reason = 4;
+    bool far_ok = false;
     if (mt_owns_hook_target(addr)) return refuse(11, "Tick hook owns address");
-    bool observation_only = false;
-    if (!calls_safe_entry(addr, words, reason)) {
-        observation_only = reason == 3 && calls_capture::saved_register_frame(words);
-        if (!observation_only || native_control) {
-            ++calls_unsafe;
-            if (observation_only) return refuse(3,"Floating-point save frame supports Calls logging only");
-            return refuse(reason, reason == 1 ? "Unrecognized frame" : reason == 2 ? "Unsupported instruction in first four words" :
-                reason == 3 ? "Unsupported stack or leaf entry" : "Outside readable executable libil2cpp range or misaligned");
-        }
+    if (!calls_safe_entry(addr, words, far_ok)) {
+        ++calls_unsafe;
+        return refuse(4, "Outside readable executable libil2cpp range or misaligned");
     }
     auto entry = std::make_unique<call_entry>();
-    entry->observation_only = observation_only;
     entry->ignore_until.store(ignore_until);
     entry->address = addr;
     entry->cls = cls_full;
@@ -755,7 +743,6 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, int& 
         if (i) entry->params += ", ";
         entry->params += calls_short_type(full);
     }
-    if (observation_only) entry->replay_error="This entry supports observation only.";
     journal_scope marker("watch", cls_full + "." + method_name);
     uint32_t current[4]{};
     if (!marker.ok) return refuse(12, "Watch journal blocked or unavailable");
@@ -770,14 +757,16 @@ static bool calls_hook_method(MethodInfo* mi, const std::string& cls_full, int& 
         g_call_by_addr[addr] = raw;
         ++calls_active;
     }
+    dobby_set_near_only(!far_ok);
     int rc = DobbyInstrument(addr, calls_on_enter);
+    dobby_set_near_only(false);
     if (rc != RT_SUCCESS) {
         std::unique_lock<std::shared_mutex> lk(g_call_mtx);
         native_hook_target_release(addr);
         g_call_by_addr.erase(addr);
         --calls_active;
         raw->dead = true;
-        return refuse(11, "Instrument failed " + std::to_string(rc));
+        return refuse(11, far_ok ? "Instrument failed " + std::to_string(rc) : "No executable memory within branch range");
     }
     const auto installed = ++calls_installed;
     if (installed == 1 || installed % 64 == 0)
@@ -1673,7 +1662,6 @@ static void register_calls_routes(httplib::Server& svr) {
                 item["muted"] = e->muted.load();
                 item["failures"] = e->failures.load();
                 item["d"] = e->dropped.load();
-                item["observation_only"] = e->observation_only;
                 item["method_limit"] = e->capture.method_drops.load();
                 item["global_limit"] = e->capture.global_drops.load();
                 item["lock_busy"] = e->capture.lock_drops.load();
@@ -1756,7 +1744,7 @@ static void register_calls_routes(httplib::Server& svr) {
                 calls_reply(res, {{"ok",false},{"error","Invalid mute mode"}}, 400);
                 return;
             }
-            const bool mute_active = body.is_object() && body.value("mute_active",false);
+            const bool mute_active = body.is_object() && body.value("mute_active",true);
             if (g_scene_watch.on.load()) calls_stop_scene_watch();
             calls_capacity.store(capacity.get<size_t>());
             std::string filter;

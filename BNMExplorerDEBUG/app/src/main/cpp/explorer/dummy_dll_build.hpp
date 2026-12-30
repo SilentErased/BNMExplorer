@@ -511,44 +511,6 @@ namespace dummy_dll_build {
         }
         return true;
     }
-
-    static inline bool build_one(const std::string& assembly_filter, image_result& out, build_stats& st) {
-        attach_thread();
-        std::string want = strip_dll_ext(assembly_filter);
-        for (auto& img : BNM::Image::GetImages()) {
-            auto* d = img.GetInfo();
-            if (!img.IsValid() || !d || !is_valid_pointer(d) || !d->name || !is_valid_pointer(d->name)) continue;
-            std::string iname = safe_cstr(d->name);
-            if (!assembly_filter.empty() && strip_dll_ext(iname) != want && iname != want) continue;
-            Model m;
-            m.assembly.ver_major = 0;
-            if (!build_for_image(img, m, st)) continue;
-            st.assemblies++;
-            out.name = m.assembly.name;
-            out.pe = build_dll(m);
-            return true;
-        }
-        return false;
-    }
-
-    static inline void build_all(std::vector<image_result>& out, build_stats& st) {
-        attach_thread();
-        for (auto& img : BNM::Image::GetImages()) {
-            auto* d = img.GetInfo();
-            if (!img.IsValid() || !d || !is_valid_pointer(d) || !d->name || !is_valid_pointer(d->name)) continue;
-            try {
-                Model m;
-                if (!build_for_image(img, m, st)) continue;
-                st.assemblies++;
-                image_result r;
-                r.name = m.assembly.name;
-                r.pe = build_dll(m);
-                out.push_back(std::move(r));
-            } catch (...) {
-                st.skipped++;
-            }
-        }
-    }
 }
 
 #endif

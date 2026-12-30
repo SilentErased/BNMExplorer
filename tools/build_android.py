@@ -8,8 +8,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
-import zlib
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -56,33 +54,9 @@ def build_parallelism(args):
     lto_jobs = args.lto_jobs or min(jobs, max(1, native_cap * 2))
     return jobs, native_jobs, lto_jobs
 
-def same_bytes(left, right):
-    while True:
-        chunk = left.read(1 << 20)
-        if chunk != right.read(1 << 20):
-            return False
-        if not chunk:
-            return True
-
-def package_is_current(output_zip, items):
-    try:
-        with zipfile.ZipFile(output_zip) as archive:
-            if archive.namelist() != [name for _, name in items]:
-                return False
-            for source, name in items:
-                size = source.stat().st_size
-                if archive.getinfo(name).file_size != size:
-                    return False
-                with source.open('rb') as expected, archive.open(name) as packaged:
-                    if not same_bytes(expected, packaged):
-                        return False
-        return True
-    except (OSError, EOFError, RuntimeError, NotImplementedError, zipfile.BadZipFile, zlib.error):
-        return False
-
 def default_build_dir(args, ndk):
     identifier = hashlib.sha256(os.fsencode(ndk)).hexdigest()[:10]
-    return root / '.bnm-build' / f'{args.configuration.lower()}-{args.abi}-{args.size_profile}-{identifier}'
+    return root / '.bnm-build' / f'{args.configuration.lower()}-{args.abi}-{args.size_profile}{"-fold" if args.fold_variants else ""}-{identifier}'
 
 def sdk_path():
     for name in ('ANDROID_SDK_ROOT', 'ANDROID_HOME'):
@@ -185,6 +159,7 @@ def compile_android(args):
          f'-DCMAKE_TOOLCHAIN_FILE={toolchain}', f'-DANDROID_PLATFORM=android-{android_api[1]}',
          f'-DANDROID_ABI={args.abi}', '-DANDROID_STL=c++_static', f'-DCMAKE_BUILD_TYPE={args.configuration}',
          '-Dbnm_compact_release=' + ('ON' if args.size_profile == 'compact' else 'OFF'),
+         '-Dbnm_fold_variants=' + ('ON' if args.fold_variants else 'OFF'),
          f'-Dbnm_rewind_assets={rewind_assets}',
          f'-Dpage_python={sys.executable}', f'-Dbnm_variants={variants}', f'-Dbnm_native_jobs={native_jobs}', f'-Dbnm_lto_jobs={lto_jobs}',
          f'-DCMAKE_C_COMPILER_LAUNCHER={launcher}', f'-DCMAKE_CXX_COMPILER_LAUNCHER={launcher}',
@@ -193,31 +168,19 @@ def compile_android(args):
     print(f'Configure and compile: {time.perf_counter() - build_started_at:.2f} s', flush=True)
 
     args.output_folder.mkdir(parents=True, exist_ok=True)
-    name = f'BNMExplorer-{args.configuration}-{args.abi}{suffix}' + ('-Rewind.zip' if args.with_rewind else '.zip')
-    output_zip = args.output_folder / name
     with tempfile.TemporaryDirectory(prefix='.bnm-stage-', dir=args.output_folder) as stage_name:
         stage = Path(stage_name)
         library = stage / 'libBNMExplorer.so'
         shutil.copyfile(build_dir / library.name, library)
         call(strip, '--strip-unneeded', library)
-        from size import release_items
-        items = release_items(library, args.with_rewind)
-        if package_is_current(output_zip, items):
-            print(f'Unchanged package: {output_zip.name} ({output_zip.stat().st_size:,} bytes)')
-        else:
-            staged_zip = stage / name
-            package_args = ['--with_rewind'] if args.with_rewind else []
-            call(sys.executable, '-B', root / 'tools/size.py',
-                 '--library', library, '--output', staged_zip, *package_args)
-            os.replace(staged_zip, output_zip)
-        raw_output = args.output_folder / ('libBNMExplorer' + suffix + ('-Rewind.so' if args.with_rewind else '.so'))
+        raw_output = args.output_folder / library.name
         os.replace(library, raw_output)
     print(f'Stripped ARM64 library: {raw_output.stat().st_size:,} bytes')
     print(f'Total: {time.perf_counter() - started_at:.2f} s')
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Build and package the Android ARM64 release.')
+    parser = argparse.ArgumentParser(description='Build the Android ARM64 shared library.')
     parser.add_argument('--configuration', choices=('Release', 'Debug'), default='Release')
     parser.add_argument('--abi', choices=('arm64-v8a',), default='arm64-v8a')
     parser.add_argument('--output_folder', type=Path, default=root / 'dist')
@@ -225,6 +188,7 @@ def main():
     parser.add_argument('--ndk', type=Path)
     parser.add_argument('--jobs', type=int, default=0)
     parser.add_argument('--size_profile', choices=('compact', 'balanced'), default='compact')
+    parser.add_argument('--fold_variants', action='store_true')
     parser.add_argument('--native_jobs', type=int, default=0)
     parser.add_argument('--lto_jobs', type=int, default=0)
     parser.add_argument('--unity_version', default='all', help='Unity version, adapter, comma-separated list or all')

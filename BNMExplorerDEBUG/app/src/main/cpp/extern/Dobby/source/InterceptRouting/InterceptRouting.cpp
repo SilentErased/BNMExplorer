@@ -55,8 +55,14 @@ bool InterceptRouting::GenerateRelocatedCode() {
   return true;
 }
 
+thread_local bool g_dobby_near_only = false;
+
 bool InterceptRouting::GenerateTrampolineBuffer(addr_t src, addr_t dst) {
-  // if near branch trampoline plugin enabled
+  if (g_dobby_near_only) {
+    if (!RoutingPluginManager::near_branch_trampoline) dobby_enable_near_branch_trampoline();
+    auto plugin = static_cast<RoutingPluginInterface *>(RoutingPluginManager::near_branch_trampoline);
+    return plugin->GenerateTrampolineBuffer(this, src, dst);
+  }
   if (RoutingPluginManager::near_branch_trampoline) {
     auto plugin = static_cast<RoutingPluginInterface *>(RoutingPluginManager::near_branch_trampoline);
     if (plugin->GenerateTrampolineBuffer(this, src, dst) == false) {

@@ -86,6 +86,33 @@ panel_root:destroy()
 
 **On failure** Check main thread access and whether the object still exists.
 
+## Load an AssetBundle
+
+~~~text
+asset_bundle.load_from_file(path, [crc, offset]) -> AssetBundle | nil
+AssetBundle.LoadFromFile(path, [crc, offset])
+~~~
+
+Place an Android AssetBundle in the device workspace. Pass its relative path on the Unity main thread. The loader reads the file synchronously. Large bundles can stall a frame.
+
+CRC is an optional unsigned 32-bit checksum. Zero skips the check. Offset is the byte position of the bundle in the file and defaults to zero. Load dependencies first.
+
+Unity 6 and earlier players can strip unused overloads. The loader uses the longest compatible public overload available. Release the bundle with `Unload(false)` to keep loaded assets alive.
+
+### Example
+
+~~~lua
+main_thread(function()
+  local bundle = asset_bundle.load_from_file("bundles/menu.bundle")
+  if not bundle then return end
+  local ok, prefab = pcall(function() return bundle:LoadAsset("assets/ui/menu.prefab") end)
+  bundle:Unload(false)
+  if not ok then error(prefab) end
+end)
+~~~
+
+**On failure** Invalid paths, symlinks, invalid numeric arguments and missing methods raise a Lua error. Unity returns nil if it cannot load the file. Check the target platform, CRC and whether the same bundle is already loaded.
+
 ## Loaded assets
 
 ~~~text

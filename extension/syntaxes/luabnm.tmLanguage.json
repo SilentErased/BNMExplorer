@@ -1,0 +1,26 @@
+{
+  "scopeName": "source.luabnm",
+  "name": "LuaBNM",
+  "patterns": [
+    { "include": "#comment" }, { "include": "#string" }, { "include": "#number" },
+    { "include": "#keyword" }, { "include": "#constant" }, { "include": "#builtin" },
+    { "include": "#call" }, { "include": "#operator" }
+  ],
+  "repository": {
+    "comment": { "patterns": [
+      { "name": "comment.block.luabnm", "begin": "--\\[(=*)\\[", "end": "\\]\\1\\]" },
+      { "name": "comment.line.luabnm", "match": "--.*$" }
+    ] },
+    "string": { "patterns": [
+      { "name": "string.quoted.double.luabnm", "begin": "\"", "end": "\"", "patterns": [{ "match": "\\\\.", "name": "constant.character.escape.luabnm" }] },
+      { "name": "string.quoted.single.luabnm", "begin": "'", "end": "'", "patterns": [{ "match": "\\\\.", "name": "constant.character.escape.luabnm" }] },
+      { "name": "string.quoted.other.luabnm", "begin": "\\[(=*)\\[", "end": "\\]\\1\\]" }
+    ] },
+    "number": { "match": "\\b(0[xX][0-9a-fA-F]+|\\d+\\.?\\d*([eE][+-]?\\d+)?)\\b", "name": "constant.numeric.luabnm" },
+    "keyword": { "match": "\\b(and|break|do|else|elseif|end|for|function|goto|if|in|local|not|or|repeat|return|then|until|while)\\b", "name": "keyword.control.luabnm" },
+    "constant": { "match": "\\b(true|false|nil|HOOK_NULL)\\b", "name": "constant.language.luabnm" },
+    "builtin": { "match": "\\b(find_class|has_class|asset_bundle|AssetBundle|list_assemblies|list_classes|find_object|find_objects_of_type|find_classes|find_methods|find_fields|hook_method|unhook_method|unhook_all_methods|hook_original|hook_caller|on_update|on_game_start|main_thread|memory|scene|xr|audio|probe|json|fs|base64|bit|http_request|vec2|vec3|vec4|quat|color|ptr|wrap|print|dev|native|luabnm|mod)\\b", "name": "support.function.builtin.luabnm" },
+    "call": { "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=[\\(\"'{])", "name": "entity.name.function.luabnm" },
+    "operator": { "match": "(\\+|-|\\*|/|%|\\^|#|==|~=|<=|>=|<|>|=|\\.\\.\\.?|:)", "name": "keyword.operator.luabnm" }
+  }
+}

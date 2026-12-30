@@ -14,6 +14,11 @@ PUBLIC void dobby_enable_near_branch_trampoline() {
   RoutingPluginManager::near_branch_trampoline = plugin;
 }
 
+extern thread_local bool g_dobby_near_only;
+PUBLIC void dobby_set_near_only(bool enabled) {
+  g_dobby_near_only = enabled;
+}
+
 PUBLIC void dobby_disable_near_branch_trampoline() {
   NearBranchTrampolinePlugin *plugin = (NearBranchTrampolinePlugin *)RoutingPluginManager::near_branch_trampoline;
   delete plugin;

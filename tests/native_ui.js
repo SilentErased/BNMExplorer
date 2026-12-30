@@ -17,7 +17,7 @@ for(const match of src.matchAll(/id="(native_\w+)"/g)){
   assert(!elements.has(match[1]),match[1]);
   elements.set(match[1],element());
 }
-const document={getElementsByClassName(){return [element()]},getElementById(id){assert(elements.has(id),id);return elements.get(id)},createElement:element};
+const document={addEventListener(){},getElementsByClassName(){return [element()]},getElementById(id){assert(elements.has(id),id);return elements.get(id)},createElement:element};
 const context={document,innerWidth:390,innerHeight:650,URLSearchParams,setTimeout,clearTimeout,Option:class{},esc:String};
 vm.createContext(context);
 vm.runInContext(script.slice(script.indexOf('let native_history='),script.indexOf('function switch_tab(id)')),context);

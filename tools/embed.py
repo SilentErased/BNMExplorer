@@ -13,6 +13,10 @@ for name,source in [('mods','mods.lua'),('scene_tools','scene_tools.lua'),('sign
     write_changed(folder/(name+'.hpp'),('#pragma once\nstatic constexpr char '+name+'_lua[] = R"BNMAPP('+raw+')BNMAPP";\n').encode())
 page=folder/'explorer_html.cpp'
 s=page.read_text(encoding='utf8')
+infer=(root/'extension/src/infer.js').read_text(encoding='utf8')
+infer=infer[infer.index('/*infer:begin*/'):infer.index('/*infer:end*/')+len('/*infer:end*/')]
+assert ')HTML"' not in infer
+s=s[:s.index('/*infer:begin*/')]+infer+s[s.index('/*infer:end*/')+len('/*infer:end*/'):]
 start=s.index('  const code=',s.index('async function signal_copy_lua_example()'))
 end=s.index('\n',start)
 write_changed(page,(s[:start]+'  const code='+json.dumps(capture)+';'+s[end:]).encode())

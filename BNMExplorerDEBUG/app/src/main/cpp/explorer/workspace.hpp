@@ -10,6 +10,7 @@
 
 #pragma once
 #include <string>
+#include <string_view>
 #include <vector>
 #include <mutex>
 #include <algorithm>
@@ -105,6 +106,12 @@ inline bool ws_dir_writable(const std::string& dir) {
 inline std::string ws_workspace_dir() { return g_ws_base + "/workspace"; }
 inline std::string ws_zips_dir() { return g_ws_zips; }
 
+inline bool ws_is_lua_name(const std::string& name) {
+    for (const std::string_view suffix : {std::string_view(".luab"), std::string_view(".lua")})
+        if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0) return true;
+    return false;
+}
+
 inline std::string ws_sanitize_path(const std::string& input, bool require_lua) {
     std::string normalized = input;
     std::replace(normalized.begin(), normalized.end(), '\\', '/');
@@ -133,7 +140,7 @@ inline std::string ws_sanitize_path(const std::string& input, bool require_lua) 
     if (out.size() > 240) return "";
     if (require_lua) {
         const std::string& last = parts.back();
-        if (last.size() <= 4 || last.compare(last.size() - 4, 4, ".lua") != 0) return "";
+        if (!ws_is_lua_name(last)) return "";
     }
     return out;
 }
@@ -149,9 +156,6 @@ inline std::string ws_sanitize_zip_name(const std::string& input) {
     return out;
 }
 
-inline bool ws_is_lua_name(const std::string& name) {
-    return name.size() > 4 && name.compare(name.size() - 4, 4, ".lua") == 0;
-}
 
 struct ws_parent {
     int fd = -1;

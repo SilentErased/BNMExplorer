@@ -675,6 +675,14 @@
           "errors": "Check main thread access and whether the object still exists."
         },
         {
+          "id": "asset_bundle",
+          "t": "Load an AssetBundle",
+          "sig": "asset_bundle.load_from_file(path, [crc, offset]) -> AssetBundle | nil\nAssetBundle.LoadFromFile(path, [crc, offset])",
+          "d": "Place an Android AssetBundle in the device workspace. Pass its relative path on the Unity main thread. The loader reads the file synchronously. Large bundles can stall a frame.\nCRC is an optional unsigned 32-bit checksum. Zero skips the check. Offset is the byte position of the bundle in the file and defaults to zero. Load dependencies first.\nUnity 6 and earlier players can strip unused overloads. The loader uses the longest compatible public overload available. Release the bundle with {{Unload(false)}} to keep loaded assets alive.",
+          "code": "main_thread(function()\n  local bundle = asset_bundle.load_from_file(\"bundles/menu.bundle\")\n  if not bundle then return end\n  local ok, prefab = pcall(function() return bundle:LoadAsset(\"assets/ui/menu.prefab\") end)\n  bundle:Unload(false)\n  if not ok then error(prefab) end\nend)",
+          "errors": "Invalid paths, symlinks, invalid numeric arguments and missing methods raise a Lua error. Unity returns nil if it cannot load the file. Check the target platform, CRC and whether the same bundle is already loaded."
+        },
+        {
           "id": "assets",
           "t": "Loaded assets",
           "sig": "scene.find_objects_of_type_all(type) -> managed array",
@@ -1062,9 +1070,17 @@
           "id": "mem_nop",
           "t": "memory.nop",
           "sig": "memory.nop(addr, length) -> boolean",
-          "d": "Fills whole instructions with ARM64 NOPs, 1 to 1024 bytes. It makes the page writable and clears the instruction cache. The length is a multiple of 4.",
+          "d": "Fills whole instructions with ARM64 NOPs, 1 to 1024 bytes. It shares the writer used by {{memory.patch}}, but it does not remember the original bytes. Use {{memory.patch(addr, \"nop\")}} when you need to undo it. The length is a multiple of 4.",
           "code": "local ok = memory.nop(0x7ABC2000, 8)\nprint(ok)",
           "errors": "Check range and permissions. Use ptr for large addresses."
+        },
+        {
+          "id": "mem_patch",
+          "t": "memory.patch",
+          "sig": "memory.patch(addr, bytes) -> original bytes\nmemory.restore([addr | \"all\"]) -> number restored\nmemory.patches() -> { {address, original, patched}, ... }",
+          "d": "Writes instruction or data bytes into code memory and remembers the old bytes, so the change can be undone. It makes the page writable, writes, restores the page protection and clears the instruction cache.\n\n{{bytes}} can be hex text such as {{\"1F 20 03 D5\"}} or {{\"1F2003D5\"}}, a table of numbers from 0 to 255, or one of the words {{nop}}, {{ret}}, {{true}} and {{false}}. Hex is written in memory order, so no byte swapping is needed. {{true}} returns 1 and {{false}} returns 0 from an ARM64 method. Up to 4096 bytes.\n\nPatching the same address again keeps the first original. A patch that overlaps a different one raises an error. {{memory.restore}} with no argument or {{\"all\"}} undoes every patch. It returns how many were restored.\n\nUse an address from the Native tab: the Address column, or the RVA added to the {{libil2cpp.so}} base. ARM64 instructions are 4 bytes, little endian. {{MOV W0, #1}} is {{20 00 80 52}} and {{RET}} is {{C0 03 5F D6}}.",
+          "code": "local address = \"0x7D8AC30DB0\"\nlocal original = memory.patch(address, \"1F 20 03 D5\") -- NOP\nprint(#original, #memory.patches())\nmemory.patch(address, \"true\")\nmemory.restore(address)\nmemory.restore(\"all\")",
+          "errors": "memory.patch: address is not readable. Check the address in Native. overlaps a patch: restore it first. range is not inside one readable mapping: the range crosses two mappings. A bad address can still crash the game when the patched code runs."
         }
       ],
       "topic": "memory",
@@ -1537,28 +1553,13 @@
           "id": "calls-reasons",
           "t": "Skipped methods in Calls",
           "sig": "GET /api/calls/reasons?q=N10&offset=0",
-          "d": "## Look up a method\nIn Calls, expand Filters, limits & diagnostics and choose Skipped methods. Type a name to compare active hit counters with refusal details.\nDiagnostics exports up to 4000 active methods and 4096 refusals. Check detail_complete and detail_consistent.\nThe default capture rates are 300 per method and 1200 total per second. Device history defaults to 10000 rows. Methods marked observation only support Calls logging without Native control or replay. Bursts are bounded and infrequent methods get priority during contention.\nLatest per method keeps an extra sample for up to 2048 methods in this browser session. The default Ignore first duration is zero.\nSearch by code, name or detail. Totals count attempts since Clear. The most recent 40000 refusals are retained, newest first, in pages of 100. {{evicted}} counts older refusals. {{/api/calls/status}} also returns {{reasons}}. Call {{calls_reasons}} through MCP for the first page.\nUnseen types and inlined calls cannot be counted. An inlined call never reaches a separate entry.\n## Watch a scene\nScene watch starts with live components. Choose an assembly for plain classes. A name excluded by the scene filter never becomes a candidate. The watch journal applies to the whole feature. A shared entry has a single owner and additional names in {{aliases}} when another candidate reaches that entry. Its hit count cannot distinguish aliases.\n## Choose a recording mode\nIn Methods choose Full, Count or Sample. {{POST /api/calls/mode}} accepts a method id and {{stride}}. Use 0 for counting, 1 for normal capture or 2 to 100000 for one candidate per N hits. Full and Sample still obey capture limits. {{filtered}} counts hits excluded by the chosen mode. Ignore first waits before scanning or installing scene hooks. Set {{mute_active}} to true on {{POST /api/calls/scene}} or select Mute active to count during setup and then mute methods seen in the next {{ignore_seconds}} seconds until Resume. Both modes are off at zero seconds. Pause does not stop counting.\n## Read a captured call\nEntry capture has no return value or duration. It keeps one caller. Stack arguments and unknown layouts can be unavailable. A missing value does not mean zero.\n## Return values\nDesign for optional return capture. Entry instrumentation alone cannot identify a returned value. A future adapter would require a verified signature, an exact ABI match and per-thread pairing of nested entries with their exits. Only complete pairs could report elapsed time. Exceptions and missing exits would produce incomplete events. Deeper stacks would need bounded unwinding on the originating thread. These options stay disabled until a device fixture verifies each layout and failure path.",
+          "d": "## Look up a method\nIn Calls, expand Filters, limits & diagnostics and choose Skipped methods. Type a name to compare active hit counters with refusal details.\nDiagnostics exports up to 4000 active methods and 4096 refusals. Check detail_complete and detail_consistent.\nThe default capture rates are 1000 per method and 6000 total per second. Device history defaults to 20000 rows. Bursts are bounded and infrequent methods get priority during contention.\nLatest per method keeps an extra sample for up to 2048 methods in this browser session. The default Ignore first duration is zero.\nSearch by code, name or detail. Totals count attempts since Clear. The most recent 40000 refusals are retained, newest first, in pages of 100. {{evicted}} counts older refusals. {{/api/calls/status}} also returns {{reasons}}. Call {{calls_reasons}} through MCP for the first page.\nUnseen types and inlined calls cannot be counted. An inlined call never reaches a separate entry.\n## Watch a scene\nScene watch starts with live components. Choose an assembly for plain classes. A name excluded by the scene filter never becomes a candidate. The watch journal applies to the whole feature. A shared entry has a single owner and additional names in {{aliases}} when another candidate reaches that entry. Its hit count cannot distinguish aliases.\n## Choose a recording mode\nIn Methods choose Full, Count or Sample. {{POST /api/calls/mode}} accepts a method id and {{stride}}. Use 0 for counting, 1 for normal capture or 2 to 100000 for one candidate per N hits. Full and Sample still obey capture limits. {{filtered}} counts hits excluded by the chosen mode. Ignore first starts timing when scene setup finishes. A method seen during the next {{ignore_seconds}} seconds stays ignored until you resume it. Methods first seen later are recorded normally. Select Delay start or send {{mute_active: false}} to {{POST /api/calls/scene}} to wait before scanning instead. Both modes are off at zero seconds. Pause does not stop counting.\n## Read a captured call\nEntry capture has no return value or duration. It keeps one caller. Stack arguments and unknown layouts can be unavailable. A missing value does not mean zero.\n## Return values\nDesign for optional return capture. Entry instrumentation alone cannot identify a returned value. A future adapter would require a verified signature, an exact ABI match and per-thread pairing of nested entries with their exits. Only complete pairs could report elapsed time. Exceptions and missing exits would produce incomplete events. Deeper stacks would need bounded unwinding on the originating thread. These options stay disabled until a device fixture verifies each layout and failure path.",
           "code": "print(main_thread_status().ready) -- true once the main thread is ready",
           "rows": [
             [
-              "N1",
-              "Frame",
-              "No recognized stack frame"
-            ],
-            [
-              "N2",
-              "Instructions",
-              "Unsupported word in the first four"
-            ],
-            [
-              "N3",
-              "Entry",
-              "Unsupported load/store or short entry"
-            ],
-            [
               "N4",
               "Mapping",
-              "Mapping, alignment, read or changed entry"
+              "Mapping, alignment, unreadable or changed entry. N1 to N3 are retired: any readable libil2cpp entry now hooks, near or far."
             ],
             [
               "N5",

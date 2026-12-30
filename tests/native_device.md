@@ -52,11 +52,11 @@ print(native.stop().ok)
 5. Pause Calls capture, trigger the fixture, then resume. Verify the paused count changes. Repeat with Ignore and restore the method. Clear history and verify older samples are gone.
 6. Repeat a fixed workload at 200 and 1200, then 300 and 1200, for the method and total rate settings respectively. Compare recorded counts, distinct methods, frame times, memory, logcat and callback errors. Stop if the app becomes unresponsive or memory climbs continuously. Keep the lower settings on devices that struggle.
 
-## Verify observation only entries
+## Verify hooks on leaf and floating-point entries
 
-1. Use a disposable fixture method whose first four instructions save callee-saved registers in distinct aligned pairs on the stack, starting with a double-precision pair. Save its disassembly before starting Calls.
-2. Start a class watch. Verify the method shows observation only in Why missing? and observation_only in Diagnostics. Check its counter against a separate fixture counter.
-3. Confirm replay stays unavailable. Stop Calls and confirm Native refuses control on this frame. Restart the fixture before comparing code bytes. Check logcat and the fixture output during repeated calls. Other N3 refusals can still be valid.
+1. In the game open Calls and watch `GorillaLocomotion.Player`. Verify `AntiTeleportTechnology`, `CurrentHandPosition` and `NonAllocRaycast` appear in Methods with rising counters. Export Diagnostics and check that N1, N2 and N3 stay at zero.
+2. In Native open `AntiTeleportTechnology`, set a breakpoint on its first instruction and trigger a teleport. Verify the game pauses and Resume continues without a crash. Check logcat for tombstones.
+3. Repeat on a method whose first instruction is a `ldr`, `adrp` or `b`. A refusal is valid only when logcat reports no executable memory within branch range.
 
 ## Verify Rewind source identity
 

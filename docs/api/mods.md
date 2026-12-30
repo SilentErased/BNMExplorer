@@ -16,7 +16,7 @@ In Calls, expand Filters, limits & diagnostics and choose Skipped methods. Type 
 
 Diagnostics exports up to 4000 active methods and 4096 refusals. Check detail_complete and detail_consistent.
 
-The default capture rates are 300 per method and 1200 total per second. Device history defaults to 10000 rows. Methods marked observation only support Calls logging without Native control or replay. Bursts are bounded and infrequent methods get priority during contention.
+The default capture rates are 1000 per method and 6000 total per second. Device history defaults to 20000 rows. Bursts are bounded and infrequent methods get priority during contention.
 
 Latest per method keeps an extra sample for up to 2048 methods in this browser session. The default Ignore first duration is zero.
 
@@ -30,7 +30,7 @@ Scene watch starts with live components. Choose an assembly for plain classes. A
 
 ### Choose a recording mode
 
-In Methods choose Full, Count or Sample. `POST /api/calls/mode` accepts a method id and `stride`. Use 0 for counting, 1 for normal capture or 2 to 100000 for one candidate per N hits. Full and Sample still obey capture limits. `filtered` counts hits excluded by the chosen mode. Ignore first waits before scanning or installing scene hooks. Set `mute_active` to true on `POST /api/calls/scene` or select Mute active to count during setup and then mute methods seen in the next `ignore_seconds` seconds until Resume. Both modes are off at zero seconds. Pause does not stop counting.
+In Methods choose Full, Count or Sample. `POST /api/calls/mode` accepts a method id and `stride`. Use 0 for counting, 1 for normal capture or 2 to 100000 for one candidate per N hits. Full and Sample still obey capture limits. `filtered` counts hits excluded by the chosen mode. Ignore first starts timing when scene setup finishes. A method seen during the next `ignore_seconds` seconds stays ignored until you resume it. Methods first seen later are recorded normally. Select Delay start or send `mute_active: false` to `POST /api/calls/scene` to wait before scanning instead. Both modes are off at zero seconds. Pause does not stop counting.
 
 ### Read a captured call
 
@@ -50,10 +50,7 @@ print(main_thread_status().ready) -- true once the main thread is ready
 
 Name | Type | Meaning
 --- | --- | ---
-N1 | Frame | No recognized stack frame
-N2 | Instructions | Unsupported word in the first four
-N3 | Entry | Unsupported load/store or short entry
-N4 | Mapping | Mapping, alignment, read or changed entry
+N4 | Mapping | Mapping, alignment, unreadable or changed entry. N1 to N3 are retired: any readable libil2cpp entry now hooks, near or far.
 N5 | Name | Excluded callback
 N6 | Signature | Metadata, constructor, generic, abstract, P/Invoke, thread or parameter limit
 N7 | Scene | Lifecycle method excluded

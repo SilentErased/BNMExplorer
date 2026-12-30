@@ -24,6 +24,13 @@ jobs:
           python3 -B tools/docs.py
           python3 tests/docs.py
           git diff --exit-code
+          node extension/tests/check.js
+          node extension/tests/infer.js
+          node extension/tests/bridge.js
+          python3 tests/bridge_catalog.py
+          python3 tests/asset_bundle.py
+          node tests/native_ui.js
+          python3 tests/native_trace.py
           node tests/tree.js
           python3 tests/host.py
           python3 tests/docs_lua.py
@@ -89,11 +96,9 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Build ARM64 and check the package (Windows PowerShell)
-        if: matrix.shell == 'powershell'
-        shell: powershell
-        run: ./build.ps1
-      - name: Build ARM64 and check the package (PowerShell Core)
-        if: matrix.shell == 'pwsh'
-        shell: pwsh
-        run: ./build.ps1
+      - name: Build the folded ARM64 library
+        shell: ${{ matrix.shell }}
+        run: |
+          ./build.ps1
+          $files = @(Get-ChildItem -Force ./dist)
+          if ($files.Count -ne 1 -or $files[0].Name -cne 'libBNMExplorer.so' -or $files[0].Length -le 0) { throw 'Unexpected build output' }

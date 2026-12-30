@@ -202,13 +202,6 @@ static std::string mcp_lower(std::string s) {
     return s;
 }
 
-static std::string mcp_strip_dll(std::string s) {
-    s = mcp_lower(s);
-    while (!s.empty() && (s.back() == '\r' || s.back() == ' ')) s.pop_back();
-    if (s.size() > 4 && s.compare(s.size() - 4, 4, ".dll") == 0) s.resize(s.size() - 4);
-    return s;
-}
-
 static mcp_result mcp_dump_assemblies(const mcp_json& args) {
     httplib::Params params;
     if (mcp_has(args, "assembly")) params.emplace("include",mcp_arg_string(args,"assembly"));

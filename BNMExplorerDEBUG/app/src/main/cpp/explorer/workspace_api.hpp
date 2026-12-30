@@ -181,7 +181,7 @@ inline void register_storage_routes(httplib::Server& svr) {
         else if (ext == "html") type = "text/html";
         else if (ext == "css") type = "text/css";
         else if (ext == "js") type = "text/javascript";
-        else if (ext == "lua") type = "text/plain";
+        else if (ext == "lua" || ext == "luab") type = "text/plain";
         bool inline_view = req.has_param("view") && req.get_param_value("view") == "1";
         res.set_header("Content-Disposition", std::string(inline_view ? "inline" : "attachment") + "; filename=\"" + name + "\"");
         if(!st.st_size){res.set_content("",type);return;}

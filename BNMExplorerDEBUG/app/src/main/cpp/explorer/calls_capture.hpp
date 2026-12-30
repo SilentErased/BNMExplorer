@@ -4,7 +4,6 @@
 
 namespace calls_capture {
 enum class decision { accept, method_limit, total_limit };
-bool saved_register_frame(const uint32_t (&words)[4]);
 struct scene_schedule {
     int64_t delay_until;
     int64_t sample_ms;

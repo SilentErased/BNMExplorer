@@ -67,7 +67,6 @@ int main(){
     e->name="Slow";
     e->cls="Demo";
     e->id=0;
-    e->observation_only=true;
     e->count=50;
     e->recorded=5;
     e->dropped=40;
@@ -84,7 +83,6 @@ program+=route('methods')
 program+=r'''
     assert(svr.data.at("oldest")==29 && svr.data.at("generation")==4);
     auto method=svr.data.at("methods").at(0);
-    assert(method["observation_only"]==true);
     assert(method["last_seq"]==8 && method["n"]==50 && method["global_limit"]==12);
     assert(method["method_limit"]==28 && method["last_thread"]==102);
     assert(method["paused_hits"]==2 && method["ignored_hits"]==3);

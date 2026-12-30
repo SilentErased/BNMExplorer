@@ -1164,6 +1164,31 @@ body :is(button,input,textarea,select,summary,[tabindex]):focus-visible{outline:
 #pnl-lua .ws-out-hdr{height:auto;min-height:calc(var(--control) + 6px)}
 #pnl-lua #lua-output{resize:vertical;max-height:60%;min-height:48px}
 #lua-output[hidden]{display:none!important}
+#pnl-lua{--ed_bg:#1e1e1e;--ed_fg:#d4d4d4;--ed_line:#858585;--ed_sel:#264f78;--ed_bar:#252526;--ed_edge:#3c3c3c}
+#pnl-lua .ws-bar{background:var(--ed_bar);border-bottom:1px solid var(--ed_edge)}
+#pnl-lua .ws-title{font-weight:600;letter-spacing:.02em;margin:0 6px 0 2px}
+#pnl-lua .ws-pos{color:var(--ed_line);font:12px var(--mono);padding:0 8px;white-space:nowrap}
+#pnl-lua #lua-examples{width:auto;min-width:104px;flex:none}
+#pnl-lua .ws-tabs{background:var(--ed_bar);border-bottom:1px solid var(--ed_edge)}
+#pnl-lua .ws-tab{background:#2d2d2d;color:#a0a0a0;border-right:1px solid var(--ed_bg);border-bottom:0;border-top:2px solid transparent}
+#pnl-lua .ws-tab.active{background:var(--ed_bg);color:#fff;border-top-color:#3794ff}
+#pnl-lua .ws-edit,#pnl-lua .hl-wrap,#pnl-lua .ws-gutter{background:var(--ed_bg)}
+#pnl-lua .ws-gutter{color:var(--ed_line);border-right:1px solid var(--ed_edge)}
+#pnl-lua .hl-pre{color:var(--ed_fg)}
+#lua-editor{caret-color:#aeafad}
+#lua-editor::selection{background:var(--ed_sel)}
+#pnl-lua #lua-hl .c-cm{color:#6a9955;font-style:italic}
+#pnl-lua #lua-hl .c-st{color:#ce9178}
+#pnl-lua #lua-hl .c-kw{color:#c586c0}
+#pnl-lua #lua-hl .c-nm{color:#b5cea8}
+#pnl-lua #lua-hl .c-gl{color:#4ec9b0}
+#pnl-lua #lua-hl .c-fn{color:#dcdcaa}
+#pnl-lua #lua-hl .c-op{color:#d4d4d4}
+#pnl-lua .ws-out-hdr{background:var(--ed_bar);border-top:1px solid var(--ed_edge);border-bottom:1px solid var(--ed_edge);color:#cccccc;text-transform:uppercase;letter-spacing:.06em;font-size:11px}
+#pnl-lua #lua-output{background:var(--ed_bg);color:#f0f0f0;font:13px/1.5 var(--mono)}
+#pnl-lua .ac-pop{background:#252526;border:1px solid #454545;box-shadow:0 6px 18px #000a}
+#pnl-lua .ac-item.sel{background:#04395e;color:#fff}
+#pnl-lua .ac-item .k{color:#75beff}
 #pnl-mgr>div,#pnl-info>div{width:100%;max-width:1080px;margin-inline:auto;flex-shrink:0}
 #pnl-mgr>div{padding:16px!important;gap:14px!important}
 #pnl-mgr>div:nth-child(2)>div{min-height:40px}
@@ -1234,6 +1259,59 @@ body :is(button,input,textarea,select,summary,[tabindex]):focus-visible{outline:
  #pnl-scanner #scan-list{min-height:110px}
  #pnl-scene .scene-mgr{overflow-y:auto}
 }
+#pnl-native{--nv_bg:#161616;--nv_bar:#232323;--nv_edge:#3a3a3a;--nv_row:#1c1c1c;--nv_sel:#2c4a66;--nv_hit:#6b4e12;--nv_mut:#8d8d8d;--nv_ins:#e8e8e8;--nv_reg:#e05f5f;--nv_addr:#9b9b9b;--nv_call:#74c0fc;--nv_jump:#f4c06b;--nv_ret:#ff8f8f;--nv_nop:#6d6d6d;--nv_str:#7be0a0}
+#pnl-native .native_bar{background:var(--nv_bar);border-bottom:1px solid var(--nv_edge);gap:3px;padding:3px 5px}
+#pnl-native .native_bar .btn{min-height:28px;padding:2px 9px;background:transparent;border:1px solid transparent;color:var(--fg)}
+#pnl-native .native_bar .btn:hover{background:#333;border-color:var(--nv_edge)}
+#pnl-native .native_run{color:#8fe08f}
+#pnl-native .native_sep{width:1px;align-self:stretch;margin:3px 4px;background:var(--nv_edge);flex:none}
+#pnl-native .native_hex_toggle{display:inline-flex;align-items:center;gap:4px;color:var(--nv_mut);font-size:12px}
+#pnl-native .native_info{display:flex;justify-content:space-between;gap:10px;padding:3px 10px;background:#1b1b1b;border-bottom:1px solid var(--nv_edge);font:12px var(--mono);color:var(--nv_mut);white-space:nowrap;overflow:hidden}
+#pnl-native .native_info #native_info_name{color:#cfe3ff;overflow:hidden;text-overflow:ellipsis}
+#native_rows tr.native_changed td:nth-child(4){color:#ffd27a;background:#c4831926}
+#pnl-native .native_info #native_info_state.paused{color:#ffcf66}
+#pnl-native .native_info #native_info_state.armed{color:#8fe08f}
+#native_status{background:var(--nv_bar);border-top:1px solid var(--nv_edge);border-bottom:0;order:9;font:12px var(--mono);padding:3px 10px!important;color:var(--nv_mut)}
+#native_rows{background:var(--nv_bg);font:13px/1.35 var(--mono)}
+#native_rows table{border-spacing:0!important;white-space:nowrap}
+#native_rows th{background:var(--nv_bar);color:var(--nv_mut);font:11px system-ui;letter-spacing:.05em;text-transform:uppercase;line-height:2;border-bottom:1px solid var(--nv_edge);text-align:left}
+#native_rows td{padding:0 8px;height:22px;border-right:0;border-bottom:1px solid #1f1f1f;vertical-align:middle}
+#native_rows tr:nth-child(even){background:transparent}
+#native_rows tbody tr:hover{background:#26303a}
+#native_rows tr.native_selected{background:var(--nv_sel);box-shadow:none}
+#native_rows tr.native_selected td:first-child{box-shadow:inset 3px 0 #5aa7ff}
+#native_rows td:nth-child(2) .btn,#native_rows td:nth-child(3) .btn{color:var(--nv_addr)!important;min-height:0;padding:0}
+#native_rows td:nth-child(4){color:#7d7d7d!important;font-size:12px}
+#native_rows td:nth-child(5){color:var(--nv_ins);min-width:240px}
+#native_rows td:nth-child(6){color:var(--nv_mut)}
+#native_rows .native_call{background:transparent;color:var(--nv_call)}
+#native_rows .native_jump{background:transparent;color:var(--nv_jump)}
+#native_rows .native_ret{color:var(--nv_ret)}
+#native_rows .native_nop{color:var(--nv_nop)}
+#native_rows td .native_bp{width:18px;height:18px;min-height:0!important;padding:0!important;border-radius:50%;line-height:16px;text-align:center;color:#c94d4d;font-size:13px}
+#native_rows tr.native_hit td{background:var(--nv_hit)}
+#native_rows tr.native_entry td:nth-child(2){box-shadow:inset 0 1px #3d6b9a}
+#native_rows .native_flow{color:var(--nv_mut)}
+#native_layout #native_context{background:#1a1a1a;border-left:1px solid var(--nv_edge);padding:0}
+#native_layout #native_context>*{margin-left:10px;margin-right:10px}
+#native_layout #native_context h4{margin:10px 0 4px;padding:3px 8px;background:var(--nv_bar);color:var(--nv_mut);font:600 11px system-ui;letter-spacing:.06em;text-transform:uppercase}
+#native_layout #native_heading{margin:10px;color:#cfe3ff;font-size:13px;font-weight:600}
+.native_regs_grid{display:grid;grid-template-columns:auto 1fr;gap:1px 12px;font:12px var(--mono);padding:2px 4px}
+.native_regs_grid .reg_name{color:var(--nv_reg);text-align:right}
+.native_regs_grid .reg_value{color:#e8e8e8;overflow-wrap:anywhere;cursor:pointer}
+.native_regs_grid .reg_value:hover{background:#2a2a2a}
+.native_regs_grid .reg_value.changed{color:#ff6b6b}
+.native_regs_grid .reg_value.zero{color:#707070}
+.native_regs_grid .reg_note{grid-column:2;color:var(--nv_mut);font-size:11px;margin-top:-1px}
+.native_flags{display:flex;gap:10px;font:12px var(--mono);padding:2px 6px;flex-wrap:wrap}
+.native_flags span{color:#707070}.native_flags span.on{color:#ffd166}
+.native_frames{font:12px var(--mono);padding:2px 4px}
+.native_frames button{display:block;width:100%;text-align:left;background:none;border:0;color:var(--nv_call);padding:2px 4px;cursor:pointer;font:inherit}
+.native_frames button:hover{background:#2a2a2a}
+.native_frames .depth{color:var(--nv_mut);margin-right:8px}
+#pnl-native .native_tabs{background:var(--nv_bar)}
+#pnl-native .native_tabs button[aria-pressed=true]{background:var(--nv_bg);border-color:var(--nv_edge);box-shadow:inset 0 2px #5aa7ff}
+@media(max-width:900px){#pnl-native .native_bar .btn{min-height:40px}}
 #native_views{display:none}
 #pnl-native .native_tabs select{background:#242424;color:var(--fg)}
 body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19px}
@@ -1425,11 +1503,10 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
     <div class="panel active" id="pnl-scene">
       <div class="scene-mgr">
         <section class="ue hier">
-  <div class="ue_title"><span title="Windows">Object Explorer</span><button class="minimize" onclick="this.parentElement.parentElement.classList.toggle('fold')">—</button></div>
-  <div class="ue_tabs"><button class="on" onclick="ue_focus('scene-tree')">Scene Explorer</button><button onclick="ue_focus('ue_class');ue('class').focus()">Object Search</button></div>
+  <div class="ue_title"><span>Scene hierarchy</span><button class="minimize" onclick="this.parentElement.parentElement.classList.toggle('fold')">—</button></div>
   <div class="hier-hdr">
             <div class="hier-title-row">
-              <span class="hier-title">Object explorer</span>
+              <span class="hier-title">Scene explorer</span>
               <div class="hier-btns">
                 <button class="btn btn-live" id="btn-live-sync" onclick="toggle_live_sync()" title="Toggle live auto sync"><span class="pulse-dot off" id="live-dot"></span> Live</button>
                 <button class="btn btn-dump" id="btn-dump" onclick="open_dump()" title="Dump entire scene: GameObjects, components, fields"> Dump</button>
@@ -1471,8 +1548,7 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
   </section>
 </section>
 <section class="ue ue_search">
-  <div class="ue_title"><span title="Windows">Object Explorer</span><button class="minimize" onclick="this.parentElement.parentElement.classList.toggle('fold')">—</button></div>
-  <div class="ue_tabs"><button onclick="ue_focus('scene-tree')">Scene Explorer</button><button class="on" onclick="ue_focus('ue_class');ue('class').focus()">Object Search</button></div>
+  <div class="ue_title"><span>Object search</span><button class="minimize" onclick="this.parentElement.parentElement.classList.toggle('fold')">—</button></div>
   <div class="ue_line"><span>Searching for:</span><select id="ue_kind" onchange="ue_search()"><option>UnityObject</option><option>GameObject</option><option>Component</option></select></div>
   <div class="ue_line"><span>Class filter:</span><input id="ue_class" autocomplete="off"><select id="ue_tools" aria-label="Object tools" onchange="ue_tool(this.value);this.selectedIndex=0"><option value="">Tools</option><option value="pin">Bookmark search</option><option value="clear">Clear bookmarks</option><option value="snapshot">Snapshot names</option><option value="compare">Compare with snapshot</option><option value="lua">Copy Lua search</option></select></div>
   <div class="ue_line"><button onclick="ue_bounds(true)">Clear boxes</button><span>Name contains:</span><input id="ue_contains" oninput="ue_results()"></div>
@@ -1547,23 +1623,30 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
 
     <div class="panel" id="pnl-native" style="flex-direction:column;min-height:0">
       <div class="native_bar">
-        <button class="btn" aria-label="Back" onclick="native_step(-1)">←</button>
-        <button class="btn" aria-label="Forward" onclick="native_step(1)">→</button>
-        <input id="native_query" class="inp" placeholder="Class.Method or address" aria-label="Method or address" onkeydown="if(event.key==='Enter')native_open(this.value)">
+        <button class="btn" aria-label="Back" title="Back (Alt+Left)" onclick="native_step(-1)">←</button>
+        <button class="btn" aria-label="Forward" title="Forward (Alt+Right)" onclick="native_step(1)">→</button>
+        <input id="native_query" class="inp" placeholder="Go to: Class.Method, 0x address or libil2cpp.so+RVA (Ctrl+G)" aria-label="Method or address" onkeydown="if(event.key==='Enter')native_open(this.value)">
         <button class="btn" onclick="native_open(native_el('query').value)">Go</button>
+        <span class="native_sep"></span>
+        <button class="btn native_run" id="native_run" title="Resume (F9)" onclick="native_command('resume')">Run</button>
+        <button class="btn" id="native_pause_btn" title="Break on the next call (F12)" onclick="native_command('pause')">Pause</button>
+        <button class="btn" title="Read the current instructions and trace state" onclick="native_refresh(true)">Refresh</button>
+        <button class="btn" title="Trace calls without pausing (F7)" onclick="native_command('hook')">Trace</button>
+        <button class="btn" title="Remove the breakpoint (Shift+F2)" onclick="native_command('stop')">Clear</button>
+        <span class="native_sep"></span>
         <button class="btn" id="native_actions" onclick="native_menu_open()">Actions ⋮</button>
       </div>
       <div class="native_bar native_tabs">
         <select id="native_views" class="inp" aria-label="Native view" onchange="this.parentElement.querySelector('[data-view='+this.value+']').click()"></select>
         <button class="btn" data-view="cpu" onclick="native_cpu()">CPU</button>
         <button class="btn" data-view="methods" onclick="native_list(0)">Methods</button>
-        <button class="btn" data-view="analysis" onclick="native_panel('analysis')">Analysis</button>
+        <button class="btn" data-view="analysis" onclick="native_panel('analysis')">Notes</button>
         <button class="btn" data-view="game" onclick="native_game()">Game analysis</button>
         <button class="btn" data-view="strings" onclick="native_analyze('strings')">Strings</button>
         <button class="btn" data-view="xrefs" onclick="native_analyze('xrefs')">References</button>
         <button class="btn" data-view="debug" onclick="native_panel('debug')">Registers</button>
         <button class="btn" data-view="patch" onclick="native_panel('patch')">Patch</button>
-        <label><input id="native_hex" type="checkbox" onchange="native_render()"> Hex</label>
+        <label class="native_hex_toggle"><input id="native_hex" type="checkbox" onchange="native_render()"> Hex only</label>
         <input class="inp" id="native_find" placeholder="Filter loaded rows" oninput="native_filter()">
       </div>
       <dialog id="native_menu" aria-label="Instruction actions" onclick="if(event.target===this||event.target.closest('button'))this.close()">
@@ -1578,6 +1661,7 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
         <button class="btn" onclick="native_line_copy('instruction')">Copy instruction</button>
         <button class="btn">Close</button>
       </dialog>
+      <div id="native_info" class="native_info" aria-live="polite"><span id="native_info_name">No method open</span><span id="native_info_state"></span></div>
       <div id="native_status" role="status" style="padding:8px">ARM64. Select an indexed method in libil2cpp.so. Patches last until restored or the game restarts.</div>
       <div class="native_layout" id="native_layout">
         <div id="native_rows" style="overflow:auto;min-height:0;font:13px monospace"><div class="native_empty"><strong>ARM64 disassembly</strong><p>Open a method from Inspector or search by name or address.</p><button class="btn" onclick="native_list(0)">Browse methods</button></div></div>
@@ -1614,9 +1698,12 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
           <button class="btn" onclick="native_command('set')">Set while paused</button>
           </details>
           <h4>Registers</h4>
-          <pre id="native_regs"></pre>
+          <div id="native_regs_grid" class="native_regs_grid"></div>
+          <pre id="native_regs" hidden></pre>
+          <h4>Flags</h4>
+          <div id="native_flags" class="native_flags"></div>
           <details><summary>Vector registers</summary><pre style="white-space:pre-wrap" id="native_vectors"></pre></details>
-          <h4>Call stack</h4><pre id="native_frames"></pre>
+          <h4>Call stack</h4><div id="native_frames_list" class="native_frames"></div><pre id="native_frames" hidden></pre>
           </div>
           <div id="native_patch" hidden><h4>Patch</h4>
           <textarea class="inp" id="native_asm" oninput="native_preview(false)" placeholder="add x0, x1, #4" style="width:100%"></textarea>
@@ -1641,7 +1728,7 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
       <div class="calls_toolbar">
         <button class="btn btn-grn" id="calls-scene-btn" onclick="calls_toggle_scene()">Watch scene</button>
         <label title="0 = unlimited">Limit <input class="inp" id="calls-capacity" type="number" min="0" step="1" value="64" aria-label="Method limit, zero for unlimited"><small>0 = ∞</small></label>
-        <label title="Ignore first waits before scanning. Mute active learns which methods to mute after setup."><select class="inp" id="calls-start-mode" aria-label="Watch startup"><option value="delay">Ignore first</option><option value="mute">Mute active</option></select> <input class="inp" type="number" min="0" max="86400" step="1" id="calls-seconds" value="0" aria-label="Seconds to ignore"> s</label>
+        <label title="Ignore first keeps methods observed during the first seconds muted until Resume. Delay start waits before scanning."><select class="inp" id="calls-start-mode" aria-label="Watch startup"><option value="mute" selected>Ignore first</option><option value="delay">Delay start</option></select> <input class="inp" type="number" min="0" max="86400" step="1" id="calls-seconds" value="0" aria-label="Seconds to ignore"> s</label>
         <button class="btn" id="calls-pause-btn" onclick="calls_toggle_pause()">Pause</button>
         <button class="btn" id="calls-clear" onclick="calls_clear()">Clear</button>
         <button class="btn" onclick="calls_show_methods()">Methods</button>
@@ -1657,9 +1744,9 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
           <input class="inp" id="calls-cls" placeholder="Class" style="width:130px;">
           <button class="btn" onclick="calls_watch()"> Watch class</button>
         </div><div class="calls_toolbar">
-          <span>Rate/s per method</span><input class="inp" id="calls-limit" type="number" min="0" max="100000" required aria-label="Rate per method" value="300" onchange="calls_config()" style="width:70px;">
-          <span title="Total capture budget per second. Zero disables the combined limit.">Total/s</span><input class="inp" id="calls-total-limit" type="number" min="0" max="100000" required aria-label="Total rate" value="1200" onchange="calls_config()" style="width:72px;">
-          <label>Device rows <input class="inp" id="calls-retention" type="number" min="100" max="50000" required value="10000" onchange="calls_config()" style="width:82px"></label>
+          <span>Rate/s per method</span><input class="inp" id="calls-limit" type="number" min="0" max="100000" required aria-label="Rate per method" value="1000" onchange="calls_config()" style="width:70px;">
+          <span title="Total capture budget per second. Zero disables the combined limit.">Total/s</span><input class="inp" id="calls-total-limit" type="number" min="0" max="100000" required aria-label="Total rate" value="6000" onchange="calls_config()" style="width:72px;">
+          <label>Device rows <input class="inp" id="calls-retention" type="number" min="100" max="50000" required value="20000" onchange="calls_config()" style="width:82px"></label>
           <button class="btn" onclick="calls_reasons(0)">Skipped methods</button>
           <button class="btn" onclick="calls_export_details(this)">Diagnostics</button>
         </div>
@@ -1682,16 +1769,18 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
 
     <div class="panel" id="pnl-lua" style="padding:0;flex-direction:column;">
       <div class="ws-bar">
-        <button class="btn ws-toggle" title="Workspace files" data-icon="menu" onclick="ws_toggle_sidebar()">Files</button>
+        <button class="btn ws-toggle" title="Workspace files" onclick="ws_toggle_sidebar()">Files</button>
         <span class="ws-title">LuaBNM</span>
-        <button class="btn btn-grn" data-icon="play" onclick="ws_run()"> Run</button>
+        <button class="btn btn-grn" onclick="ws_run()" title="Run the open file (Ctrl+Enter)">Run</button>
         <label class="chip on" id="run-main-chip" onclick="this.classList.toggle('on');ws_run_main=this.classList.contains('on')" title="Run chunks on the game main thread so Unity calls are safe"><span class="sq"></span>Main thread</label>
-        <button class="btn btn-red" data-icon="stop" onclick="stop_lua()"> Stop</button>
-        <button class="btn btn-red" data-icon="refresh" onclick="reset_lua()"> Reset</button>
+        <button class="btn btn-red" onclick="stop_lua()">Stop</button>
+        <button class="btn btn-red" onclick="reset_lua()" title="Close the Lua state and start clean">Reset</button>
+        <select class="inp" id="lua-examples" aria-label="Insert an example" onchange="lua_example(this.value);this.selectedIndex=0"><option value="">Examples</option></select>
         <span style="flex:1;"></span>
-        <button class="btn" data-icon="upload" onclick="ws_import_click()"> Import ZIP</button>
-        <button class="btn" data-icon="dump" onclick="ws_export()"> Export ZIP</button>
-        <button class="btn btn-blu" data-icon="save" onclick="ws_save_device()">Save on device</button>
+        <span class="ws-pos" id="ws-pos" aria-live="off">Ln 1, Col 1</span>
+        <button class="btn" onclick="ws_import_click()">Import ZIP</button>
+        <button class="btn" onclick="ws_export()">Export ZIP</button>
+        <button class="btn btn-blu" onclick="ws_save_device()">Save on device</button>
         <input type="file" id="ws-file-input" accept=".zip,application/zip" style="display:none;" onchange="ws_import_selected(this)">
       </div>
       <div class="ws-body">
@@ -1763,7 +1852,7 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
           <div class="ws-out-hdr">
             <span style="flex:1;">Output</span>
             <button id="output_toggle" class="btn" onclick="toggle_output()" aria-controls="lua-output" aria-expanded="true">Hide output</button>
-            <button class="ws-ibtn" title="Clear output" onclick="clear_console()" data-ws-icon="clear" aria-label="Clear output"><span class="ws-fallback">Clear</span></button>
+            <button class="btn" onclick="clear_console()">Clear</button>
           </div>
           <pre id="lua-output"></pre>
         </div>
@@ -2037,7 +2126,7 @@ License: SIL-OFL-1.1
 <div class="modal-overlay" id="calls_reasons_modal" onclick="if(event.target===this)this.classList.remove('open')">
   <div class="modal-box" style="width:min(780px,97vw)">
     <div class="modal-hdr">Watch diagnostics<button class="btn" onclick="this.closest('.modal-overlay').classList.remove('open')">Close</button></div>
-    <div style="padding:10px">Inlined calls have no entry to observe. Scene watch starts from live components (N8). Watch an assembly to include plain classes. Ignore first delays scene scanning. Mute active starts its timer after setup and mutes observed methods until Resume.</div>
+    <div style="padding:10px">Inlined calls have no entry to observe. Scene watch starts from live components (N8). Watch an assembly to include plain classes. Ignore first starts after setup and adds every observed method to the ignore list until Resume. Delay start waits before scanning.</div>
     <div id="calls_totals" style="padding:8px;line-height:1.6"></div>
     <div class="calls_toolbar">
       <input class="inp" id="calls_reason_query" placeholder="Method, reason or code" aria-label="Filter refusals" oninput="calls_reason_search()">
@@ -4519,7 +4608,7 @@ async function calls_toggle_scene(){
   let on=!calls_scene_on;
   const capacity=document.getElementById('calls-capacity').valueAsNumber;
   const ignore_seconds=document.getElementById('calls-seconds')?.valueAsNumber??0;
-  const mute_active=document.getElementById('calls-start-mode')?.value==='mute';
+  const mute_active=document.getElementById('calls-start-mode')?.value!=='delay';
   if(on&&(!Number.isInteger(ignore_seconds)||ignore_seconds<0||ignore_seconds>86400))return notice('Enter 0–86400 seconds.');
   if(on){
     if(!Number.isSafeInteger(capacity)||capacity<0)return notice('Enter a whole number or 0 for unlimited.');
@@ -4605,7 +4694,6 @@ let calls_query_timer,calls_query_id=0;
 function calls_method_summary(m,oldest){
   const flags=[];
   if(m.i)flags.push(m.failures>=3?'disabled after errors':'ignored');
-  if(m.observation_only)flags.push('observation only');
   if(!m.n)flags.push('no observed hits');
   if(m.stride===0)flags.push('count only');
   if(m.last_seq&&m.last_seq<oldest)flags.push('last record evicted on device');
@@ -4896,7 +4984,7 @@ async function autorun_save(){
   await autorun_refresh();
 }
 async function autorun_use_open(){
-  if(!ws.active||!/\.lua$/.test(ws.active))return;
+  if(!ws.active||!/\.luab?$/.test(ws.active))return;
   document.getElementById('ar-enabled').checked=true;
   const sel=document.getElementById('ar-file');
   if(![...sel.options].some(o=>o.value===ws.active))sel.add(new Option(ws.active,ws.active));
@@ -4936,14 +5024,14 @@ function ws_build_tree(){
       if(!node.dirs[p])node.dirs[p]={dirs:Object.create(null),files:[],path:parts.slice(0,i+1).join('/')};
       node=node.dirs[p];
     }
-    if(!e.dir)node.files.push({name:parts[parts.length-1],path:e.path,lua:e.lua!==false&&/\.lua$/i.test(e.path)});
+    if(!e.dir)node.files.push({name:parts[parts.length-1],path:e.path,lua:e.lua!==false&&/\.luab?$/i.test(e.path)});
   }
   return root;
 }
 
 function ws_icon(path,folder=false){
   const ext=ws_file_ext(path),kind=ws_file_kind(path);
-  const type=folder?'folder':ext==='lua'?'lua':['json','xml','js','cs','py','html','css'].includes(ext)?'code':['zip','rar','7z','gz'].includes(ext)?'archive':kind||'file';
+  const type=folder?'folder':(ext==='lua'||ext==='luab')?'lua':['json','xml','js','cs','py','html','css'].includes(ext)?'code':['zip','rar','7z','gz'].includes(ext)?'archive':kind||'file';
   const marks={lua:'M6 14l3-3m-3 3 3 3m7-6-4 6',text:'M7 11h10M7 14h10M7 17h7',code:'M9 11l-3 3 3 3m6-6 3 3-3 3',archive:'M10 4v3h2v3h-2v3h2v4h-2v-4',audio:'M10 17v-6l6-1v6m-6 1a2 2 0 1 1-2-2h2m6 1a2 2 0 1 1-2-2h2',image:'M5 18l5-6 3 3 2-2 4 5M8 8h2'};
   const color=({folder:'#e2bc73',lua:'#79baff',text:'#ddd',code:'#c797ff',archive:'#ffad69',image:'#76d89b',audio:'#ee92c9'})[type]||'#aaa';
   const outline=folder?'M2 5h8l2 3h10v12H2zM2 10h20':'M4 2h10l6 6v14H4zM14 2v6h6';
@@ -5178,16 +5266,16 @@ function ws_child_path(name){
 }
 
 async function ws_new_file(){
-  const r=await ws_dialog({title:'New file',message:ws.sel_dir?'Folder: '+ws.sel_dir:'Folder: workspace root (any extension allowed)',input:'new_file.lua',ok:'Create'});
+  const r=await ws_dialog({title:'New file',message:ws.sel_dir?'Folder: '+ws.sel_dir:'Folder: workspace root (any extension allowed)',input:'new_file.luab',ok:'Create'});
   if(!r.ok||!r.value.trim())return;
   let name=r.value.trim();
-  if(!/\.[A-Za-z0-9]+$/.test(name))name+='.lua';
+  if(!/\.[A-Za-z0-9]+$/.test(name))name+='.luab';
   const path=ws_child_path(name);
   if(ws.entries.some(e=>e.path===path)){ws_log('File already exists: '+path);return;}
   try{
     let d=await ws_post('/api/ws/file',{path:path,content:''});
     await ws_refresh();
-    if(/\.lua$/i.test(d.path))await ws_open_file(d.path);
+    if(/\.luab?$/i.test(d.path))await ws_open_file(d.path);
   }catch(e){ws_log('Create failed: '+e.message);}
 }
 
@@ -5315,7 +5403,7 @@ async function ws_delete(path,is_dir){
 let ws_run_main=true;
 async function ws_run(path){
   path=path||ws.active||'main.lua';
-  if(!/\.lua$/i.test(path)){ws_log('Run skipped: select a .lua file.');return;}
+  if(!/\.luab?$/i.test(path)){ws_log('Run skipped: select a .lua or .luab file.');return;}
   if(!(await ws_save_all()))return;
   ws_log('> Running '+path+(ws_run_main?' (main thread)':''));
   try{
@@ -7409,12 +7497,46 @@ let native_serial=0,native_timer,native_epoch=0;
 async function native_request(action,address='',value='',confirm_main='0'){
   return fetch('/api/native/debug',{method:'POST',body:new URLSearchParams({action,address,value,confirm_main})}).then(r=>r.json()).catch(()=>({error:'Debugger unavailable'}));
 }
-async function native_refresh(){
+async function native_reload_rows(data,epoch){
+  const status=native_el('status');
+  const current=()=>epoch===native_epoch&&data===native_data;
+  try{
+    const query=new URLSearchParams({action:'disasm',q:data.address,offset:0});
+    const response=await fetch('/api/native?'+query,{cache:'no-store'});
+    if(!response.ok)throw Error('HTTP '+response.status);
+    const page=await response.json();
+    if(!current())return;
+    if(page.error||!page.rows?.length||page.entry!==data.entry||page.address!==data.address)
+      throw Error(page.error||'Method changed. Open the method again.');
+    if(page.rows.some((row,i)=>row.address!==data.rows[i]?.address))
+      throw Error('Instruction range changed. Open the method again.');
+    let changed=0;
+    for(const [index,row] of page.rows.entries()){
+      row.changed=row.bytes!==data.rows[index].bytes;
+      if(row.changed)changed++;
+      data.rows[index]=row;
+    }
+    const view=native_el('rows'),top=view.scrollTop,left=view.scrollLeft;
+    native_render();
+    view.scrollTop=top;
+    view.scrollLeft=left;
+    status.textContent='Read '+page.rows.length+' instructions at '+data.address+' · '+(changed?changed+' changed':'bytes unchanged');
+  }catch(error){
+    if(current())status.textContent='Keeping previous instructions · '+error.message;
+  }
+}
+async function native_refresh(reload=false){
   clearTimeout(native_timer);
   const epoch=++native_epoch;
   const state=await native_request('state');
   if(epoch!==native_epoch)return;
-  if(state.error){native_el('watch').textContent=state.error;return}
+  if(state.error){
+    native_el('watch').textContent=state.error;
+    native_el('info_state').textContent=state.error;
+    if(native_el('rows').getClientRects().length)native_timer=setTimeout(native_refresh,2000);
+    return;
+  }
+  const previous=native_el('watch').dataset.pc;
   const active=state.entry!=='0x0';
   native_breaks=active?{[state.entry]:true}:{};
   const paused=state.paused?state.address:'';
@@ -7424,9 +7546,9 @@ async function native_refresh(){
     native_render();
   }
   native_el('watch').textContent=(state.main_refused?'Unity pause skipped. ':'')+(active?(state.paused?'Paused ':state.armed?'Armed ':'Tracing ')+state.entry:'Stopped')+(state.serial?' · hit '+state.serial+' · thread '+state.tid:'');
+  native_draw_state(state);
   const format=values=>Object.entries(values||{}).map(([key,value])=>key+'  '+(key==='x17'?'bridge scratch':value)).join('\n');
   native_el('regs').textContent=format(state.registers)||'No register sample yet.';
-  native_el('frames').textContent=(state.frames||[]).join('\n')||'No stack sample yet.';
   native_el('vectors').textContent=format(state.vectors);
   const select=native_el('slot');
   if(select.dataset.mask!==String(state.editable)){
@@ -7435,6 +7557,10 @@ async function native_refresh(){
     for(let i=0;i<17;i++)if(state.editable&(1<<i))select.add(new Option(i<8?'x'+i:'[sp+'+8*(i-8)+']',i));
   }
   native_serial=state.serial;
+  if(native_data&&(reload||(previous&&previous!==state.entry&&(state.entry===native_data.entry||previous===native_data.entry)))){
+    await native_reload_rows(native_data,epoch);
+    if(epoch!==native_epoch)return;
+  }
   if(active&&native_el('rows').getClientRects().length)native_timer=setTimeout(native_refresh,state.paused||state.armed?180:650);
 }
 async function native_command(action){
@@ -7445,10 +7571,76 @@ async function native_command(action){
   const main=action==='pause'&&native_el('allow_main').checked;
   if(main&&!confirm('Pausing Unity can freeze rendering and the headset. Android may close the app. Continue?'))return;
   native_el('allow_main').checked=false;
+  const data=native_data;
   const result=await native_request(action,address,value,main?'1':'0');
+  if(data!==native_data)return;
   native_el('status').textContent=result.error||'Done';
-  native_refresh();
+  await native_refresh(!result.error&&['hook','pause','stop'].includes(action));
 }
+let native_previous_regs={};
+function native_draw_state(state){
+  const grid=native_el('regs_grid'),regs=state.registers||{};
+  const names=Object.keys(regs);
+  grid.replaceChildren();
+  if(!names.length){grid.textContent='No register sample yet. Set a breakpoint, then trigger the method.';}
+  const order=[...Array(31).keys()].map(i=>'x'+i).concat(['sp','nzcv','fpcr','fpsr']);
+  for(const name of order.filter(n=>n in regs)){
+    const value=regs[name]==='0x0'||/^0x0+$/.test(regs[name])?'0x0':regs[name];
+    const label=document.createElement('span');
+    label.className='reg_name';label.textContent=name==='x29'?'fp':name==='x30'?'lr':name;
+    const cell=document.createElement('span');
+    cell.className='reg_value'+(value==='0x0'?' zero':'')+(native_previous_regs[name]!==undefined&&native_previous_regs[name]!==value?' changed':'');
+    cell.textContent=name==='x17'?'(bridge scratch)':value;
+    cell.title='Click to copy';
+    cell.onclick=()=>native_copy({textContent:value});
+    grid.append(label,cell);
+  }
+  native_previous_regs=Object.fromEntries(names.map(n=>[n,regs[n]]));
+  const flags=native_el('flags');
+  flags.replaceChildren();
+  if(regs.nzcv!==undefined){
+    const word=Number(BigInt(regs.nzcv)&0xffffffffn);
+    for(const [letter,bit] of [['N',31],['Z',30],['C',29],['V',28]]){
+      const item=document.createElement('span');
+      item.textContent=letter+' '+((word>>>bit)&1);
+      if((word>>>bit)&1)item.className='on';
+      flags.append(item);
+    }
+  }
+  const frames=native_el('frames_list');
+  frames.replaceChildren();
+  (state.frames||[]).forEach((frame,index)=>{
+    const [address,...rest]=frame.split(' ');
+    const row=document.createElement('button');
+    row.title='Open in CPU';
+    const depth=document.createElement('span');depth.className='depth';depth.textContent='#'+index;
+    row.append(depth,document.createTextNode(address+' '+rest.join(' ')));
+    row.onclick=()=>native_open(address);
+    frames.append(row);
+  });
+  native_el('frames').textContent=(state.frames||[]).join('\n');
+  const active=state.entry&&state.entry!=='0x0';
+  const info=native_el('info_state');
+  info.className=state.paused?'paused':active?'armed':'';
+  info.textContent=(state.main_refused?'Unity pause skipped · ':'')+(active?(state.paused?'PAUSED':state.armed?'ARMED':'TRACING')+' '+state.entry+(state.serial?' · sample #'+state.serial+' · thread '+state.tid:' · waiting for a call'):'No breakpoint');
+  native_el('run').disabled=!state.paused;
+}
+function native_title(){
+  native_el('info_name').textContent=native_data?native_data.name+'+'+native_data.delta+' · '+native_data.size+' bytes':'No method open';
+}
+document.addEventListener('keydown',event=>{
+  if(!document.getElementById('pnl-native')?.classList.contains('active')||event.target.closest('input,textarea,select'))return;
+  const key=event.key;
+  if(event.ctrlKey&&key.toLowerCase()==='g'){event.preventDefault();native_el('query').focus();native_el('query').select();return;}
+  if(event.altKey&&key==='ArrowLeft'){event.preventDefault();native_step(-1);return;}
+  if(event.altKey&&key==='ArrowRight'){event.preventDefault();native_step(1);return;}
+  if(key==='F2'&&event.shiftKey){event.preventDefault();native_command('stop');return;}
+  if(key==='F2'&&native_data){event.preventDefault();native_toggle();return;}
+  if(key==='F9'){event.preventDefault();native_command('resume');return;}
+  if(key==='F12'){event.preventDefault();native_command('pause');return;}
+  if(key==='F7'){event.preventDefault();native_command('hook');return;}
+  if(key===' '&&native_data){event.preventDefault();native_panel('patch');}
+});
 function native_toggle(){
   native_command(native_breaks[native_data.entry]?'stop':'hook');
 }
@@ -7621,19 +7813,22 @@ function native_render(extra_rows){
   if(!data)return;
   const hex=native_el('hex').checked;
   native_el('rows').classList.toggle('native_dump',hex);
-  const copy=value=>'<button class="btn" style="color:#72d5d0" title="Copy" onclick="native_copy(this)">'+esc(value)+'</button>';
+  const copy=value=>'<button class="btn" title="Click to copy" onclick="native_copy(this)">'+esc(value)+'</button>';
   const page=(address,label)=>address?'<button class="btn" onclick="native_open(\''+address+'\')">'+label+'</button>':'';
   const rows=extra_rows||data.rows;
   const notes=native_read_notes(rows);
   const pages=data.previous?page(data.entry,'↑ Method entry'):'';
-  const header=pages+'<table style="white-space:nowrap;text-align:left;border-spacing:6px 2px"><thead><tr><th>BP</th><th>Address</th><th>RVA</th><th>Bytes</th>'+(hex?'':'<th>Instruction</th><th>Target / annotation</th>')+'</tr></thead><tbody>';
+  const header=pages+'<table style="white-space:nowrap;text-align:left;border-spacing:6px 2px"><thead><tr><th></th><th>Address</th><th>RVA</th><th>Bytes</th>'+(hex?'':'<th>Instruction</th><th>Comment</th>')+'</tr></thead><tbody>';
   const body=rows.map(r=>{
     const target=r.target?page(r.target,'<span style="color:var(--mth)">'+(BigInt(r.target)<BigInt(r.address)?'↑ ':'↓ ')+esc(r.note)+'</span>'):'';
     const note=r.field?'<span style="color:#efcc83" title="Possible receiver field">this.'+esc(r.field)+'?</span>':r.literal?native_paint(JSON.stringify(r.literal)):target;
-    const dot=r.address===data.entry?'<button class="btn" title="Toggle entry trace" onclick="native_toggle()" style="color:#ff7373">'+(native_breaks[r.address]?'●':'○')+'</button>':'';
-    const kind=/^bl[r]?\s/.test(r.instruction)?'native_call':r.target?'native_jump':'';
-    const selected=r.address===native_el('patch_at').value?'native_selected':'';
-    return '<tr class="'+selected+'" data-address="'+r.address+'"'+(r.address===native_paused?' style="background:#775119"':'')+'><td>'+dot+'</td><td>'+copy(r.address)+'</td><td>'+copy(r.offset)+'</td><td style="color:var(--str)">'+esc(r.bytes)+'</td>'+(hex?'':'<td class="'+kind+'">'+native_paint(r.instruction)+'</td><td style="color:var(--mth)">'+note+' '+esc(notes[r.offset]||'')+'</td>')+'</tr>';
+    const dot=r.address===data.entry?'<button class="btn native_bp" title="Toggle entry breakpoint (F2)" onclick="native_toggle()">'+(native_breaks[r.address]?'●':'○')+'</button>':'';
+    const op=(r.instruction||'').split(/\s/)[0];
+    const kind=/^bl[r]?$/.test(op)?'native_call':/^(ret|retaa|retab)$/.test(op)?'native_ret':op==='nop'?'native_nop':r.target||/^(b|br|cbz|cbnz|tbz|tbnz|b\.\w+)$/.test(op)?'native_jump':'';
+    const selected=r.address===native_el('patch_at').value?' native_selected':'';
+    const hit=r.address===native_paused?' native_hit':'';
+    const first=r.address===data.entry?' native_entry':'';
+    return '<tr class="'+(selected+hit+first+(r.changed?' native_changed':'')).trim()+'" data-address="'+r.address+'"><td>'+dot+'</td><td>'+copy(r.address)+'</td><td>'+copy(r.offset)+'</td><td>'+esc(r.bytes)+'</td>'+(hex?'':'<td class="'+kind+'">'+native_paint(r.instruction)+'</td><td>'+note+' '+esc(notes[r.offset]||'')+'</td>')+'</tr>';
   }).join('');
   if(extra_rows)native_el('rows').querySelector('tbody').insertAdjacentHTML('beforeend',body);
   else native_el('rows').innerHTML=header+body+'</tbody></table>';
@@ -7677,6 +7872,8 @@ async function native_copy(button){
   try{await navigator.clipboard.writeText(button.textContent)}catch{manual_copy('Copy',button.textContent)}
 }
 async function native_fetch(q,action,offset){
+  clearTimeout(native_timer);
+  ++native_epoch;
   const id=++native_id,status=document.getElementById('native_status');
   native_abort();
   native_panel('');
@@ -7719,7 +7916,8 @@ async function native_open(value,index=-1){
   native_preview(false);
   native_el('patch_hex').value='';
   document.getElementById('native_name').textContent=data.name+'+'+data.delta;
-  document.getElementById('native_status').textContent=data.name+'+'+data.delta+' · '+data.size+' bytes to next entry or mapping end';
+  document.getElementById('native_status').textContent=data.name+'+'+data.delta+' · '+data.address+' · RVA '+data.offset+' · '+data.size+' bytes to next entry or mapping end';
+  native_title();
   native_render();
   native_refresh();
 }
@@ -7866,6 +8064,7 @@ async function native_snippet(button){
 function switch_tab(id){
   if(id!=='native'&&document.getElementById('pnl-native')?.classList.contains('active')){native_abort();native_panel('')}
   if(!select_tab(id))return;
+  if(id==='native'&&native_data)native_refresh(true);
   if(id==='code'||id==='inst'||id==='ctrl')init();
   if(id==='signal')signal_enter();
   else if(signal_active)signal_exit(true);
@@ -7982,8 +8181,8 @@ async function calls_export_details(button){
     const [active,reasons]=await Promise.all([calls_read_detail('/api/calls/methods'),calls_read_detail('/api/calls/reasons?export=1')]);
     const end=await calls_read_detail('/api/calls/status');
     const consistent=!!end&&[start,active].every(s=>s&&s.session===end.session&&s.generation===end.generation);
-    const methods=active?.methods?.map(({id,c,f,n,recorded,filtered,stride,muted,d,i,observation_only,method_limit,global_limit,lock_busy,slow,errors,last_seq,last_hit_ms,last_thread,ignored_hits,paused_hits,stale_hits})=>({
-      id,method:c+'::'+f,hits:n,recorded,filtered,stride,muted,dropped:d,ignored:i,observation_only,method_limit,global_limit,lock_busy,slow,errors,last_seq,last_hit_ms,last_thread,ignored_hits,paused_hits,stale_hits
+    const methods=active?.methods?.map(({id,c,f,n,recorded,filtered,stride,muted,d,i,method_limit,global_limit,lock_busy,slow,errors,last_seq,last_hit_ms,last_thread,ignored_hits,paused_hits,stale_hits})=>({
+      id,method:c+'::'+f,hits:n,recorded,filtered,stride,muted,dropped:d,ignored:i,method_limit,global_limit,lock_busy,slow,errors,last_seq,last_hit_ms,last_thread,ignored_hits,paused_hits,stale_hits
     }));
     calls_download_diagnostics({
       capture_status:end||calls_last_status,capture_status_stale:!end,
@@ -8376,7 +8575,7 @@ const lua_api_list=[
   ['to_table','(array_or_list)','core'],['make_array','(class, table)','core'],['make_byte_array','(string)','core'],
   ['make_float_array','(table_or_string)','core'],['array_set','(arr, table [, offset])','core'],['array_set_floats','(arr, values [, offset])','core'],
   ['array_to_string','(arr)','core'],
-  ['hex','(number)','core'],['parse_hex','(string)','core'],['set_timescale','(value)','core'],['get_timescale','()','core'],
+  ['hex','(number)','core'],['memory.patch','(addr, bytes)','core'],['memory.restore','([addr|"all"])','core'],['memory.patches','()','core'],['memory.nop','(addr, length)','core'],['parse_hex','(string)','core'],['set_timescale','(value)','core'],['get_timescale','()','core'],
   ['log_info','(...)','core'],['log_warn','(...)','core'],['log_error','(...)','core'],['il2cpp_loaded','()','core'],
   ['scene','','core'],['xr','','core']
 ];
@@ -8562,6 +8761,163 @@ async function ac_class_members(full){
   return items;
 }
 
+/*infer:begin*/
+const infer_vector_members = {
+    'UnityEngine.Vector2': [['x', 'field', 'number'], ['y', 'field', 'number'], ['length', 'method', 'number'], ['normalized', 'method', 'UnityEngine.Vector2'], ['dot', 'method', 'number'], ['distance', 'method', 'number']],
+    'UnityEngine.Vector3': [['x', 'field', 'number'], ['y', 'field', 'number'], ['z', 'field', 'number'], ['length', 'method', 'number'], ['normalized', 'method', 'UnityEngine.Vector3'], ['dot', 'method', 'number'], ['distance', 'method', 'number']],
+    'UnityEngine.Vector4': [['x', 'field', 'number'], ['y', 'field', 'number'], ['z', 'field', 'number'], ['w', 'field', 'number'], ['length', 'method', 'number'], ['normalized', 'method', 'UnityEngine.Vector4'], ['dot', 'method', 'number'], ['distance', 'method', 'number']],
+    'UnityEngine.Quaternion': [['x', 'field', 'number'], ['y', 'field', 'number'], ['z', 'field', 'number'], ['w', 'field', 'number']],
+    'UnityEngine.Color': [['r', 'field', 'number'], ['g', 'field', 'number'], ['b', 'field', 'number'], ['a', 'field', 'number']]
+};
+
+const infer_component_calls = new Set(['get_component', 'add_component', 'get_component_in_children', 'GetComponent', 'AddComponent', 'GetComponentInChildren', 'GetComponentInParent']);
+const infer_sugar = ['get_component', 'add_component', 'get_component_in_children', 'get_field', 'set_field', 'get_method', 'get_generic_method', 'get_class', 'is_valid', 'list_methods', 'list_fields', 'list_properties', 'list_members', 'dump', 'debug_info'];
+
+function infer_string_arg(text) {
+    const m = /^\s*(?:"([^"]*)"|'([^']*)')/.exec(text);
+    return m ? (m[1] !== undefined ? m[1] : m[2]) : null;
+}
+
+function infer_split_chain(text) {
+    const head = /^\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(text);
+    if (!head) return null;
+    const parts = [];
+    let at = head[0].length;
+    while (at < text.length) {
+        const rest = text.slice(at);
+        let m;
+        if ((m = /^\s*\(((?:[^()"']|"[^"]*"|'[^']*')*)\)/.exec(rest))) parts.push({ call: m[1] });
+        else if ((m = /^\s*\[((?:[^\]"']|"[^"]*"|'[^']*')*)\]/.exec(rest))) parts.push({ index: m[1] });
+        else if ((m = /^\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(rest))) parts.push({ dot: m[1] });
+        else if ((m = /^\s*:\s*([A-Za-z_][A-Za-z0-9_]*)/.exec(rest))) parts.push({ colon: m[1] });
+        else break;
+        at += m[0].length;
+    }
+    return at >= text.trim().length ? { head: head[1], parts } : null;
+}
+
+function infer_element(type) {
+    return type && type.array ? { name: type.name } : null;
+}
+
+async function infer_member_type(type, name, call_args, members_of) {
+    if (infer_vector_members[type.name]) {
+        const hit = infer_vector_members[type.name].find(row => row[0] === name);
+        return hit && hit[2].includes('.') ? { name: hit[2] } : null;
+    }
+    if (infer_component_calls.has(name)) {
+        const wanted = infer_string_arg(call_args || '');
+        return wanted ? { name: wanted } : null;
+    }
+    if (name === 'get_class') return { ...type, class_ref: true };
+    const rows = await members_of(type.name, type.assembly);
+    const hit = rows.find(row => row.name === name && (row.kind !== 'method' || call_args !== undefined)) || rows.find(row => row.name === name);
+    if (!hit || !hit.type || hit.type === '?') return null;
+    const array = /\[\]$/.test(hit.type);
+    return { name: array ? hit.type.slice(0, -2) : hit.type, array };
+}
+
+async function infer_chain(text, source, members_of, depth) {
+    if (depth > 8) return null;
+    const chain = infer_split_chain(text);
+    if (!chain) return null;
+    let type = null;
+    let parts = chain.parts;
+    const head = chain.head;
+    if (head === 'find_class' && parts[0] && parts[0].call !== undefined) {
+        const name = infer_string_arg(parts[0].call);
+        if (!name) return null;
+        const second = /^\s*(?:"[^"]*"|'[^']*')\s*,\s*["']([^"']+)["']/.exec(parts[0].call);
+        type = { name, class_ref: true };
+        if (second) type.assembly = second[1];
+        parts = parts.slice(1);
+    } else if (((head === 'asset_bundle' && parts[0]?.dot === 'load_from_file') || (head === 'AssetBundle' && parts[0]?.dot === 'LoadFromFile')) && parts[1]?.call !== undefined) {
+        type = { name: 'UnityEngine.AssetBundle' };
+        parts = parts.slice(2);
+    } else if (head === 'find_object' && parts[0] && parts[0].call !== undefined) {
+        type = { name: 'UnityEngine.GameObject' };
+        parts = parts.slice(1);
+    } else if (head === 'find_objects_of_type' && parts[0] && parts[0].call !== undefined) {
+        const name = infer_string_arg(parts[0].call);
+        if (!name) return null;
+        type = { name, array: true };
+        parts = parts.slice(1);
+    } else if (/^(vec2|vec3|vec4|quat|color)$/.test(head) && parts[0] && parts[0].call !== undefined) {
+        type = { name: { vec2: 'UnityEngine.Vector2', vec3: 'UnityEngine.Vector3', vec4: 'UnityEngine.Vector4', quat: 'UnityEngine.Quaternion', color: 'UnityEngine.Color' }[head] };
+        parts = parts.slice(1);
+    } else if (head === 'scene') {
+        const first = parts[0];
+        if (first && first.dot === 'find_objects_of_type' && parts[1] && parts[1].call !== undefined) {
+            const name = infer_string_arg(parts[1].call);
+            if (!name) return null;
+            type = { name, array: true };
+            parts = parts.slice(2);
+        } else if (first && first.dot === 'get_objects') {
+            type = { name: 'UnityEngine.GameObject', array: true };
+            parts = parts.slice(first && parts[1] && parts[1].call !== undefined ? 2 : 1);
+        } else if (first && (first.dot === 'find_object' || first.index !== undefined || first.dot)) {
+            type = { name: 'UnityEngine.GameObject' };
+            parts = parts.slice(first.dot === 'find_object' && parts[1] && parts[1].call !== undefined ? 2 : 1);
+        } else return null;
+    } else {
+        type = await infer_variable(head, source, members_of, depth + 1);
+        if (!type) return null;
+    }
+    for (let i = 0; i < parts.length && type; ++i) {
+        const part = parts[i];
+        if (part.index !== undefined) {
+            type = infer_element(type);
+        } else if (part.call !== undefined) {
+            continue;
+        } else {
+            const name = part.dot || part.colon;
+            const next = parts[i + 1];
+            const args = next && next.call !== undefined ? next.call : (part.colon ? '' : undefined);
+            if (type.array) return null;
+            type = await infer_member_type(type, name, args, members_of);
+        }
+    }
+    return type;
+}
+
+async function infer_variable(name, source, members_of, depth) {
+    const self_hook = new RegExp('hook_method\\(\\s*["\']([^"\']+)["\']\\s*,[^\\n]*?function\\s*\\(\\s*' + name + '\\b').exec(source);
+    if (self_hook) return { name: self_hook[1] };
+    const loop = new RegExp('for\\s+[A-Za-z_][\\w]*\\s*,\\s*' + name + '\\s+in\\s+ipairs\\s*\\((.*)\\)\\s*do').exec(source);
+    if (loop) {
+        const list = await infer_chain(loop[1], source, members_of, depth + 1);
+        if (list && list.array) return { name: list.name };
+    }
+    const pattern = new RegExp('(?:^|\\n)[ \\t]*(?:local\\s+)?' + name + '\\s*=\\s*([^\\n]+)', 'g');
+    let last = null;
+    let m;
+    while ((m = pattern.exec(source))) last = m[1].replace(/\s*--.*$/, '').replace(/;\s*$/, '');
+    return last ? infer_chain(last, source, members_of, depth + 1) : null;
+}
+
+async function infer_members(source_before, members_of) {
+    const line = source_before.slice(source_before.lastIndexOf('\n') + 1);
+    const m = /((?:[A-Za-z_][A-Za-z0-9_]*)(?:\s*(?:\((?:[^()"']|"[^"]*"|'[^']*')*\)|\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|\.\s*[A-Za-z_][A-Za-z0-9_]*|:\s*[A-Za-z_][A-Za-z0-9_]*))*)\s*([.:])\s*([A-Za-z0-9_]*)$/.exec(line);
+    if (!m) return null;
+    const type = await infer_chain(m[1], source_before.slice(0, source_before.length - line.length), members_of, 0);
+    if (!type || type.array) return null;
+    let rows;
+    if (infer_vector_members[type.name]) rows = infer_vector_members[type.name].map(row => ({ name: row[0], kind: row[1], type: row[2], static: false, params: '' }));
+    else rows = await members_of(type.name, type.assembly);
+    const typed = m[3].toLowerCase();
+    const wanted = rows.filter(row => row.name.toLowerCase().startsWith(typed) || (typed.length > 1 && row.name.toLowerCase().includes(typed)));
+    const colon = m[2] === ':';
+    let pick = wanted.filter(row => colon ? row.kind === 'method' : row.kind !== 'method' || type.class_ref);
+    if (!pick.length) pick = wanted;
+    const items = pick.map(row => ({ name: row.name, kind: row.kind, type: row.type, params: row.params, static: row.static }));
+    if (colon && !infer_vector_members[type.name]) for (const name of infer_sugar) if (name.startsWith(typed)) items.push({ name, kind: 'sugar', type: '', params: '', static: false });
+    return { start: m[3].length, type: type.name, items };
+}
+/*infer:end*/
+async function ac_members_of(name,assembly=''){
+  const rows=await fetch('/api/bridge/members?'+new URLSearchParams({class:name,a:assembly})).then(r=>r.json()).catch(()=>({items:[]}));
+  return rows.items||[];
+}
 function ac_vars(text){
   let vars={},re=/(?:local\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*find_class\(\s*["']([^"']+)["']/g,m;
   while((m=re.exec(text)))vars[m[1]]=m[2];
@@ -8572,7 +8928,7 @@ async function ac_collect(text,pos){
   let before=text.slice(0,pos);
   let line=before.slice(before.lastIndexOf('\n')+1);
   let m;
-  if((m=/(?:find_class|find_object|find_objects_of_type|dump_class)\(\s*["']([^"']*)$/.exec(line))){
+  if((m=/\b(?:find_class|has_class|find_object|find_objects_of_type|dump_class|enum_values|enum_name|make_array|new_struct)\(\s*["']([^"']*)$/.exec(line))){
     all_cls_cache=await class_page_search({q:m[1]},60).catch(()=>[]);
     let q=m[1].toLowerCase(),out=[];
     for(let c of all_cls_cache){
@@ -8581,9 +8937,32 @@ async function ac_collect(text,pos){
     }
     return {start:pos-m[1].length,items:out};
   }
+  if((m=/\b(?:find_class|has_class)\(\s*["'][^"']*["']\s*,\s*["']([^"']*)$/.exec(line))){
+    const q=m[1].toLowerCase(),rows=await fetch('/api/assemblies').then(r=>r.json()).catch(()=>[]);
+    return {start:pos-m[1].length,items:rows.filter(a=>a.toLowerCase().includes(q)).slice(0,60).map(a=>({t:a,k:'asm',d:'assembly'}))};
+  }
+  if((m=/\b(?:assembly|list_classes)\(\s*["']([^"']*)$/.exec(line))){
+    const q=m[1].toLowerCase(),rows=await fetch('/api/assemblies').then(r=>r.json()).catch(()=>[]);
+    return {start:pos-m[1].length,items:rows.filter(a=>a.toLowerCase().includes(q)).slice(0,60).map(a=>({t:a,k:'asm',d:'assembly'}))};
+  }
+  if((m=/\bhook_method\(\s*["']([^"']*)$/.exec(line))){
+    all_cls_cache=await class_page_search({q:m[1]},60).catch(()=>[]);
+    const q=m[1].toLowerCase(),out=[];
+    for(const c of all_cls_cache){const full=(c.ns?c.ns+'.':'')+c.name;if(full.toLowerCase().includes(q)){out.push({t:full,k:'cls',d:c.a});if(out.length>=60)break;}}
+    return {start:pos-m[1].length,items:out};
+  }
+  if((m=/(?:["']([\w.]+)["']\s*\)\s*[:.]\s*(?:get_method|get_field|set_field|get_generic_method)\(\s*["']([^"']*)$)/.exec(line))){
+    const q=m[2].toLowerCase(),want=/get_method|get_generic/.test(line)?'fn':'fld';
+    const items=(await ac_class_members(m[1])).filter(i=>(want==='fn'?i.k==='fn':i.k!=='fn')&&i.t.toLowerCase().includes(q));
+    return {start:pos-m[2].length,items:items.slice(0,60)};
+  }
   if((m=/hook_method\(\s*["']([^"']+)["']\s*,\s*["']([^"']*)$/.exec(line))){
     let items=(await ac_class_members(m[1])).filter(i=>i.k==='fn'&&i.t.toLowerCase().includes(m[2].toLowerCase()));
     return {start:pos-m[2].length,items:items.slice(0,60)};
+  }
+  {
+    const found=await infer_members(before,ac_members_of).catch(()=>null);
+    if(found&&found.items.length)return {start:pos-found.start,items:found.items.slice(0,80).map(i=>({t:i.name,k:i.kind==='method'||i.kind==='sugar'?'fn':i.kind==='property'?'prop':'fld',d:(i.kind==='method'&&i.params!==undefined?'('+i.params+') ':'')+(i.type?': '+i.type:'')}))};
   }
   if((m=/([A-Za-z_][A-Za-z0-9_]*)\s*[.:]([A-Za-z0-9_]*)$/.exec(line))){
     let vars=ac_vars(text),q=m[2].toLowerCase(),items=[];
@@ -8673,6 +9052,33 @@ function ac_accept(i){
 })();
 
 setup_controls();
+const lua_examples={
+  'Hello world':'print("hello from LuaBNM")\n',
+  'Find a class':'local cls = find_class("UnityEngine.Camera")\nprint(cls:is_valid())\nfor _, hit in ipairs(find_classes("Player", nil, 20)) do\n  print(hit.name)\nend\n',
+  'Hook a method':'hook_method("Namespace.Player", "TakeDamage", 1, function(self, amount)\n  print("damage", amount)\n  return hook_original(self, amount)\nend)\n',
+  'Run every frame':'on_update(function(dt)\n  -- runs on the Unity main thread\nend)\n',
+  'Patch bytes':'local address = "0x7D00000000"\nlocal original = memory.patch(address, "1F 20 03 D5")\nprint(#original, #memory.patches())\nmemory.restore(address)\n',
+  'Live objects':'for _, obj in ipairs(find_objects_of_type("UnityEngine.Camera")) do\n  print(obj.name)\nend\n'
+};
+(function(){
+  const select=document.getElementById('lua-examples');
+  for(const name of Object.keys(lua_examples))select.add(new Option(name,name));
+  const ed=document.getElementById('lua-editor'),pos=document.getElementById('ws-pos');
+  const report=()=>{
+    const before=ed.value.slice(0,ed.selectionStart),line=before.split('\n');
+    pos.textContent='Ln '+line.length+', Col '+(line[line.length-1].length+1);
+  };
+  for(const name of ['keyup','click','input','focus'])ed.addEventListener(name,report);
+  ed.addEventListener('keydown',e=>{
+    if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){e.preventDefault();ws_run();}
+  });
+})();
+function lua_example(name){
+  const code=lua_examples[name];
+  const ed=document.getElementById('lua-editor');
+  if(!code||!ws.active)return ws_log('Open a file first, then pick an example.');
+  lua_editor_insert(ed,code,ed.selectionStart,ed.selectionEnd);
+}
 const ue=id=>document.getElementById('ue_'+id);
 const ue_tabs=new Map();
 let ue_active=null,ue_scope='Instance',ue_items=[],ue_target=null,ue_hits=[],ue_request=0;

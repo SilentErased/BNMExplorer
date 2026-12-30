@@ -77,18 +77,26 @@ static bool l_http_parse_url(const std::string& url, bool& https, std::string& h
     std::string userinfo_less = authority;
     size_t at = authority.rfind('@');
     if (at != std::string::npos) userinfo_less = authority.substr(at + 1);
-    size_t colon = userinfo_less.rfind(':');
-    if (colon != std::string::npos && colon + 1 < userinfo_less.size()) {
+    const size_t bracket = userinfo_less.find(']');
+    const size_t colon = userinfo_less.rfind(':');
+    const bool ipv6 = !userinfo_less.empty() && userinfo_less[0] == '[';
+    if (ipv6 && bracket == std::string::npos) return false;
+    if (colon != std::string::npos && (!ipv6 || colon > bracket)) {
         host = userinfo_less.substr(0, colon);
-        port = atoi(userinfo_less.c_str() + colon + 1);
+        const std::string digits = userinfo_less.substr(colon + 1);
+        if (digits.empty() || digits.size() > 5 || digits.find_first_not_of("0123456789") != std::string::npos) return false;
+        port = atoi(digits.c_str());
     } else {
         host = userinfo_less;
         port = https ? 443 : 80;
     }
+    if (ipv6) host = host.substr(1, host.size() - 2);
     if (host.empty() || port <= 0 || port > 65535) return false;
     if (path.empty()) path = "/";
     return true;
 }
+
+static constexpr size_t l_http_max_response = 128u * 1024u * 1024u;
 
 struct l_http_options {
     std::string url;
@@ -211,7 +219,7 @@ static l_http_result l_http_perform(const l_http_options& o) {
     std::string host, path;
     int port = 0;
     l_http_parse_url(o.url, https, host, port, path);
-    std::string scheme_host = (https ? "https://" : "http://") + host + ":" + std::to_string(port);
+    std::string scheme_host = (https ? "https://" : "http://") + (host.find(':') != std::string::npos ? "[" + host + "]" : host) + ":" + std::to_string(port);
     httplib::Headers headers;
     for (auto& h : o.headers) headers.emplace(h.first, h.second);
     try {
@@ -230,9 +238,20 @@ static l_http_result l_http_perform(const l_http_options& o) {
         httplib::Response r;
         httplib::Error err = httplib::Error::Success;
         if (o.method == "GET") {
-            auto result = cli.Get(path, headers);
+            std::string received;
+            bool too_large = false;
+            auto result = cli.Get(path, headers, [&](const char* data, size_t length) {
+                if (received.size() + length > l_http_max_response) { too_large = true; return false; }
+                received.append(data, length);
+                return true;
+            });
+            if (too_large) {
+                out.error = "response larger than 128 MiB";
+                out.error_code = static_cast<long>(httplib::Error::Canceled);
+                return out;
+            }
             if (!result) err = result.error();
-            else r = std::move(*result);
+            else { r = std::move(*result); r.body = std::move(received); }
         } else if (o.method == "POST") {
             auto result = cli.Post(path, headers, o.body, ct);
             if (!result) err = result.error();
@@ -343,7 +362,7 @@ static bool l_http_start_async(lua_State* L, std::shared_ptr<l_http_options> opt
         return true;
     } catch (...) {
         rt_release_registry_ref(ref, generation);
-        throw;
+        return false;
     }
 }
 
@@ -708,6 +727,50 @@ static int l_fs_write(lua_State* L) {
     return 1;
 }
 
+static int l_asset_bundle_load_from_file(lua_State* L) {
+    if (!mt_on_main_thread()) return luaL_error(L, "LoadFromFile requires the Unity main thread");
+    const char* input = fs_path_arg(L, 1);
+    if (!*input || *input == '/' || *input == '\\') return luaL_error(L, "Use a workspace-relative bundle path");
+    const double crc_value = luaL_optnumber(L, 2, 0);
+    const double offset_value = luaL_optnumber(L, 3, 0);
+    if (!(crc_value >= 0 && crc_value <= UINT32_MAX && std::floor(crc_value) == crc_value))
+        return luaL_error(L, "CRC must be an unsigned 32-bit integer");
+    if (!(offset_value >= 0 && offset_value <= 9007199254740991.0 && std::floor(offset_value) == offset_value))
+        return luaL_error(L, "Offset must be an exact non-negative integer");
+    uint32_t crc = static_cast<uint32_t>(crc_value);
+    uint64_t offset = static_cast<uint64_t>(offset_value);
+    char path[PATH_MAX]{};
+    {
+        const auto full = ws_absolute(ws_sanitize_path(input, false));
+        if (!full.empty() && full.size() < sizeof(path)) std::memcpy(path, full.c_str(), full.size());
+    }
+    struct stat status{};
+    if (!path[0] || stat(path, &status) || !S_ISREG(status.st_mode))
+        return luaL_error(L, "Bundle must be an existing workspace file without symlinks");
+    if (status.st_size <= 0 || offset >= static_cast<uint64_t>(status.st_size))
+        return luaL_error(L, "Bundle is empty or offset is outside the file");
+    auto* klass = find_class_cached("UnityEngine.AssetBundle", "");
+    if (!klass) return luaL_error(L, "UnityEngine.AssetBundle is unavailable in this player");
+    for (int count = 3; count >= 1; --count) {
+        if ((count < 3 && offset) || (count < 2 && crc)) continue;
+        for (auto* method : find_candidates(klass, "LoadFromFile", count)) {
+            if (!(method->flags & 0x10) || method->is_generic || !method->methodPointer ||
+                type_full_name(bnm_method_parameter_type(method, 0)) != "System.String" ||
+                (count >= 2 && type_full_name(bnm_method_parameter_type(method, 1)) != "System.UInt32") ||
+                (count >= 3 && type_full_name(bnm_method_parameter_type(method, 2)) != "System.UInt64")) continue;
+            void* args[] = {CreateMonoString(path), &crc, &offset};
+            if (!args[0]) return luaL_error(L, "Could not allocate the bundle path");
+            char error[384]{};
+            auto* result = static_cast<Il2CppObject*>(invoke_raw(method, nullptr, args, error, sizeof(error)));
+            if (error[0]) return luaL_error(L, "LoadFromFile: %s", error);
+            if (result) push_object(L, result);
+            else lua_pushnil(L);
+            return 1;
+        }
+    }
+    return luaL_error(L, "No compatible AssetBundle.LoadFromFile overload in this player");
+}
+
 static int l_fs_absolute(lua_State* L) {
     auto path = ws_absolute(ws_sanitize_path(fs_path_arg(L, 1), false));
     if (path.empty()) return luaL_error(L, "fs.absolute: use an existing workspace path without symlinks");
@@ -881,6 +944,13 @@ static int l_b64_decode_fn(lua_State* L) {
     return 1;
 }
 
+static size_t l_mem_count_arg(lua_State* L, int idx, const char* who, size_t limit) {
+    const lua_Number value = luaL_checknumber(L, idx);
+    if (!(value >= 0) || std::floor(value) != value || value > static_cast<lua_Number>(limit))
+        luaL_error(L, "%s: expected an integer from 0 to %d", who, static_cast<int>(limit));
+    return static_cast<size_t>(value);
+}
+
 static int l_mem_read_int(lua_State* L, int size, bool floating, bool is_signed) {
     uintptr_t addr = lua_check_address(L, 1);
     if (!address_plausible(addr)) {
@@ -929,16 +999,15 @@ static int l_mem_read_double(lua_State* L) { return l_mem_read_int(L, 8, true, f
 
 static int l_mem_read_bytes(lua_State* L) {
     uintptr_t addr = lua_check_address(L, 1);
-    lua_Integer len = (lua_Integer)luaL_checknumber(L, 2);
-    if (len < 0 || (size_t)len > 65536) return luaL_error(L, "memory.read_bytes: length must be 0..65536");
-    if (!address_plausible(addr) || addr > UINTPTR_MAX - static_cast<size_t>(len)) {
+    const size_t len = l_mem_count_arg(L, 2, "memory.read_bytes: length", 65536);
+    if (!address_plausible(addr) || addr > UINTPTR_MAX - len) {
         lua_pushnil(L);
         return 1;
     }
-    std::string data(static_cast<size_t>(len), '\0');
+    std::string data(len, '\0');
     size_t offset = 0;
     while (offset < data.size()) {
-        size_t chunk = std::min<size_t>(256, data.size() - offset);
+        size_t chunk = std::min<size_t>(4096, data.size() - offset);
         if (!safe_copy_bytes(reinterpret_cast<const void*>(addr + offset), data.data() + offset, chunk)) {
             lua_pushnil(L);
             return 1;
@@ -951,18 +1020,17 @@ static int l_mem_read_bytes(lua_State* L) {
 
 static int l_mem_read_string(lua_State* L) {
     uintptr_t addr = lua_check_address(L, 1);
-    lua_Integer max_len = (lua_Integer)luaL_optnumber(L, 2, 256);
-    if (max_len < 0 || (size_t)max_len > 65536) max_len = 65536;
-    if (!address_plausible(addr) || addr > UINTPTR_MAX - static_cast<size_t>(max_len)) {
+    const size_t limit = lua_isnoneornil(L, 2) ? 256 : std::min<size_t>(l_mem_count_arg(L, 2, "memory.read_string: max", 1u << 30), 65536);
+    if (!address_plausible(addr) || addr > UINTPTR_MAX - limit) {
         lua_pushnil(L);
         return 1;
     }
     std::string out;
-    char buffer[256];
+    char buffer[4096];
     size_t offset = 0;
-    size_t limit = static_cast<size_t>(max_len);
     while (offset < limit) {
-        size_t chunk = std::min(sizeof(buffer), limit - offset);
+        const size_t to_page_end = 4096 - ((addr + offset) & 4095);
+        size_t chunk = std::min({sizeof(buffer), limit - offset, to_page_end});
         if (!safe_copy_bytes(reinterpret_cast<const void*>(addr + offset), buffer, chunk)) break;
         const void* terminator = memchr(buffer, '\0', chunk);
         size_t count = terminator ? static_cast<const char*>(terminator) - buffer : chunk;
@@ -1026,7 +1094,15 @@ static int l_mem_write_int(lua_State* L, int size, bool floating) {
         l_mem_write_raw(L, addr, &value, sizeof(value));
         return 0;
     }
-    int64_t n = (int64_t)luaL_checknumber(L, 2);
+    const lua_Number number = luaL_checknumber(L, 2);
+    const lua_Number low = -std::ldexp(1.0, size * 8 - 1), high = std::ldexp(1.0, size * 8);
+    if (!(number >= low && number < high) || std::floor(number) != number)
+    {
+        char text[160];
+        snprintf(text, sizeof(text), "memory.write%d: value must be an integer from %.0f to %.0f", size * 8, low, high - 1);
+        return luaL_error(L, "%s", text);
+    }
+    const int64_t n = static_cast<int64_t>(number);
     l_mem_write_raw(L, addr, &n, (size_t)size);
     return 0;
 }
@@ -1057,7 +1133,8 @@ static int l_mem_write_floats(lua_State* L) {
         values.resize(count);
         for (size_t i = 0; i < count; ++i) {
             lua_rawgeti(L, 2, static_cast<int>(i + 1));
-            values[i] = lua_isnumber(L, -1) ? static_cast<float>(lua_tonumber(L, -1)) : 0.0f;
+            if (lua_type(L, -1) != LUA_TNUMBER) return luaL_error(L, "memory.write_floats: expected a number at index %d", static_cast<int>(i + 1));
+            values[i] = static_cast<float>(lua_tonumber(L, -1));
             lua_pop(L, 1);
         }
     } else if (lua_isstring(L, 2)) {
@@ -1084,10 +1161,9 @@ static int l_mem_write_floats(lua_State* L) {
 
 static int l_mem_read_floats(lua_State* L) {
     uintptr_t addr = lua_check_address(L, 1);
-    lua_Integer count = static_cast<lua_Integer>(luaL_checknumber(L, 2));
-    if (count < 0 || static_cast<size_t>(count) > 1000000) return luaL_error(L, "memory.read_floats: count must be 0..1000000");
-    size_t byte_count = static_cast<size_t>(count) * sizeof(float);
-    std::vector<float> values(static_cast<size_t>(count));
+    const size_t count = l_mem_count_arg(L, 2, "memory.read_floats: count", 1000000);
+    size_t byte_count = count * sizeof(float);
+    std::vector<float> values(count);
     if (count > 0) {
         if (!address_plausible(addr) || addr > UINTPTR_MAX - byte_count) {
             lua_pushnil(L);
@@ -1095,7 +1171,7 @@ static int l_mem_read_floats(lua_State* L) {
         }
         size_t offset = 0;
         while (offset < byte_count) {
-            size_t chunk = std::min<size_t>(256, byte_count - offset);
+            size_t chunk = std::min<size_t>(4096, byte_count - offset);
             if (!safe_copy_bytes(reinterpret_cast<const void*>(addr + offset), reinterpret_cast<uint8_t*>(values.data()) + offset, chunk)) {
                 lua_pushnil(L);
                 return 1;
@@ -1104,8 +1180,8 @@ static int l_mem_read_floats(lua_State* L) {
         }
     }
     lua_newtable(L);
-    for (lua_Integer i = 0; i < count; ++i) {
-        lua_pushnumber(L, values[static_cast<size_t>(i)]);
+    for (size_t i = 0; i < count; ++i) {
+        lua_pushnumber(L, values[i]);
         lua_rawseti(L, -2, static_cast<int>(i + 1));
     }
     return 1;
@@ -1126,45 +1202,143 @@ static bool l_mem_query_mapping(uintptr_t range_start, uintptr_t range_end, int&
         if (permissions[0] == 'r') protection |= PROT_READ;
         if (permissions[1] == 'w') protection |= PROT_WRITE;
         if (permissions[2] == 'x') protection |= PROT_EXEC;
-        found = (protection & PROT_EXEC) != 0;
+        found = (protection & PROT_READ) != 0;
         break;
     }
     fclose(maps);
     return found;
 }
 
+static const char* l_mem_write_code(uintptr_t addr, const uint8_t* data, size_t size, bool need_exec) {
+    if (!size || size > 4096 || !address_plausible(addr) || addr > UINTPTR_MAX - size) return "invalid address range";
+    const uintptr_t page_mask = static_cast<uintptr_t>(getpagesize()) - 1;
+    const uintptr_t page_start = addr & ~page_mask;
+    const uintptr_t range_end = addr + size;
+    if (range_end > UINTPTR_MAX - page_mask) return "address range overflow";
+    const uintptr_t page_end = (range_end + page_mask) & ~page_mask;
+    int original_protection = 0;
+    if (!l_mem_query_mapping(page_start, page_end, original_protection)) return "range is not inside one readable mapping";
+    if (need_exec && !(original_protection & PROT_EXEC)) return "range is not inside one executable mapping";
+    const size_t span = static_cast<size_t>(page_end - page_start);
+    if (mprotect(reinterpret_cast<void*>(page_start), span, original_protection | PROT_WRITE) != 0) return "mprotect failed";
+    const bool write_ok = safe_write_bytes(reinterpret_cast<void*>(addr), data, size);
+    const int restore_status = mprotect(reinterpret_cast<void*>(page_start), span, original_protection);
+    __builtin___clear_cache(reinterpret_cast<char*>(addr), reinterpret_cast<char*>(range_end));
+    return write_ok && restore_status == 0 ? nullptr : "write or protection restore failed";
+}
+
 static int l_mem_nop(lua_State* L) {
     uintptr_t addr = lua_check_address(L, 1);
     lua_Integer len = static_cast<lua_Integer>(luaL_checknumber(L, 2));
     if (len <= 0 || len > 1024 || len % 4 != 0) return luaL_error(L, "memory.nop: length must be a multiple of 4 within 1..1024");
-    size_t byte_count = static_cast<size_t>(len);
-    if (!address_plausible(addr) || addr % 4 != 0 || addr > UINTPTR_MAX - byte_count) return luaL_error(L, "memory.nop: invalid address range or alignment");
-    long page_size = getpagesize();
-    if (page_size <= 0) return luaL_error(L, "memory.nop: page size unavailable");
-    uintptr_t page_mask = static_cast<uintptr_t>(page_size) - 1;
-    uintptr_t page_start = addr & ~page_mask;
-    uintptr_t range_end = addr + byte_count;
-    if (range_end > UINTPTR_MAX - page_mask) return luaL_error(L, "memory.nop: address range overflow");
-    uintptr_t page_end = (range_end + page_mask) & ~page_mask;
-    if (page_end <= page_start) return luaL_error(L, "memory.nop: invalid page range");
-    int original_protection = 0;
-    if (!l_mem_query_mapping(page_start, page_end, original_protection)) return luaL_error(L, "memory.nop: range is not inside one executable mapping");
-    size_t span = static_cast<size_t>(page_end - page_start);
-    int writable_executable_protection = original_protection | PROT_WRITE;
-    if (mprotect(reinterpret_cast<void*>(page_start), span, writable_executable_protection) != 0)
-        return luaL_error(L, "memory.nop: mprotect failed");
-    static const uint8_t arm64_nop[4] = {0x1F, 0x20, 0x03, 0xD5};
-    bool write_ok = true;
-    for (size_t offset = 0; offset < byte_count; offset += sizeof(arm64_nop)) {
-        if (!safe_write_bytes(reinterpret_cast<void*>(addr + offset), arm64_nop, sizeof(arm64_nop))) {
-            write_ok = false;
-            break;
+    if (addr % 4 != 0) return luaL_error(L, "memory.nop: address must be 4-byte aligned");
+    std::string code;
+    for (lua_Integer i = 0; i < len; i += 4) code.append("\x1F\x20\x03\xD5", 4);
+    if (const char* error = l_mem_write_code(addr, reinterpret_cast<const uint8_t*>(code.data()), code.size(), true))
+        return luaL_error(L, "memory.nop: %s", error);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+struct l_patch_record {
+    uintptr_t address;
+    std::string original, patched;
+};
+static std::mutex g_patch_mutex;
+static std::vector<l_patch_record> g_patches;
+
+static bool l_patch_parse(lua_State* L, int idx, std::string& out) {
+    if (lua_type(L, idx) == LUA_TTABLE) {
+        const int count = static_cast<int>(lua_objlen(L, idx));
+        for (int i = 1; i <= count; ++i) {
+            lua_rawgeti(L, idx, i);
+            const lua_Number value = lua_isnumber(L, -1) ? lua_tonumber(L, -1) : -1;
+            lua_pop(L, 1);
+            if (value < 0 || value > 255 || std::floor(value) != value) return false;
+            out.push_back(static_cast<char>(static_cast<int>(value)));
+        }
+        return !out.empty();
+    }
+    size_t size = 0;
+    const char* text = luaL_checklstring(L, idx, &size);
+    std::string_view view(text, size);
+    if (view == "nop") { out.assign("\x1F\x20\x03\xD5", 4); return true; }
+    if (view == "ret") { out.assign("\xC0\x03\x5F\xD6", 4); return true; }
+    if (view == "true") { out.assign("\x20\x00\x80\x52\xC0\x03\x5F\xD6", 8); return true; }
+    if (view == "false") { out.assign("\x00\x00\x80\x52\xC0\x03\x5F\xD6", 8); return true; }
+    int high = -1;
+    for (size_t i = 0; i < size; ++i) {
+        const char c = text[i];
+        if (c == ' ' || c == ',' || c == '\t' || c == '\n' || c == '\r') { if (high >= 0) return false; continue; }
+        if (c == '0' && i + 1 < size && (text[i + 1] == 'x' || text[i + 1] == 'X') && high < 0) { ++i; continue; }
+        if (c == '\\' && i + 1 < size && text[i + 1] == 'x' && high < 0) { ++i; continue; }
+        const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (digit < 0) return false;
+        if (high < 0) high = digit;
+        else { out.push_back(static_cast<char>(high * 16 + digit)); high = -1; }
+    }
+    return high < 0 && !out.empty();
+}
+
+static int l_mem_patch(lua_State* L) {
+    const uintptr_t addr = lua_check_address(L, 1);
+    std::string data;
+    if (!l_patch_parse(L, 2, data)) return luaL_error(L, "memory.patch: bytes must be hex text like \"1F 20 03 D5\", a table of 0..255, or nop/ret/true/false");
+    if (data.size() > 4096) return luaL_error(L, "memory.patch: at most 4096 bytes");
+    std::string original(data.size(), '\0');
+    if (!safe_copy_bytes(reinterpret_cast<const void*>(addr), original.data(), original.size())) return luaL_error(L, "memory.patch: address is not readable");
+    std::lock_guard<std::mutex> lock(g_patch_mutex);
+    l_patch_record* existing = nullptr;
+    for (auto& record : g_patches) {
+        if (record.address == addr && record.patched.size() == data.size()) existing = &record;
+        else if (addr < record.address + record.patched.size() && record.address < addr + data.size())
+        {
+            char text[96];
+            snprintf(text, sizeof(text), "memory.patch: overlaps a patch at 0x%llX, restore it first", static_cast<unsigned long long>(record.address));
+            return luaL_error(L, "%s", text);
         }
     }
-    int restore_status = mprotect(reinterpret_cast<void*>(page_start), span, original_protection);
-    __builtin___clear_cache(reinterpret_cast<char*>(addr), reinterpret_cast<char*>(range_end));
-    if (!write_ok || restore_status != 0) return luaL_error(L, "memory.nop: patch or protection restoration failed");
-    lua_pushboolean(L, 1);
+    if (const char* error = l_mem_write_code(addr, reinterpret_cast<const uint8_t*>(data.data()), data.size(), false))
+        return luaL_error(L, "memory.patch: %s", error);
+    if (existing) existing->patched = data;
+    else g_patches.push_back({addr, std::move(original), data});
+    const auto& kept = existing ? *existing : g_patches.back();
+    lua_pushlstring(L, kept.original.data(), kept.original.size());
+    return 1;
+}
+
+static int l_mem_restore(lua_State* L) {
+    const bool all = lua_isnoneornil(L, 1) || (lua_type(L, 1) == LUA_TSTRING && !strcmp(lua_tostring(L, 1), "all"));
+    const uintptr_t addr = all ? 0 : lua_check_address(L, 1);
+    std::lock_guard<std::mutex> lock(g_patch_mutex);
+    lua_Integer restored = 0;
+    for (size_t i = g_patches.size(); i-- > 0;) {
+        if (!all && g_patches[i].address != addr) continue;
+        const auto& record = g_patches[i];
+        if (l_mem_write_code(record.address, reinterpret_cast<const uint8_t*>(record.original.data()), record.original.size(), false)) continue;
+        g_patches.erase(g_patches.begin() + static_cast<std::ptrdiff_t>(i));
+        ++restored;
+    }
+    lua_pushinteger(L, restored);
+    return 1;
+}
+
+static int l_mem_patches(lua_State* L) {
+    std::lock_guard<std::mutex> lock(g_patch_mutex);
+    lua_createtable(L, static_cast<int>(g_patches.size()), 0);
+    int index = 1;
+    for (const auto& record : g_patches) {
+        lua_createtable(L, 0, 3);
+        char text[24];
+        snprintf(text, sizeof(text), "0x%llX", static_cast<unsigned long long>(record.address));
+        lua_pushstring(L, text);
+        lua_setfield(L, -2, "address");
+        lua_pushlstring(L, record.original.data(), record.original.size());
+        lua_setfield(L, -2, "original");
+        lua_pushlstring(L, record.patched.data(), record.patched.size());
+        lua_setfield(L, -2, "patched");
+        lua_rawseti(L, -2, index++);
+    }
     return 1;
 }
 
@@ -1181,6 +1355,7 @@ static int l_mem_index(lua_State* L) {
             {"write8", l_mem_write8}, {"write16", l_mem_write16}, {"write32", l_mem_write32}, {"write64", l_mem_write64},
             {"write_float", l_mem_write_float}, {"write_double", l_mem_write_double},
             {"write_bytes", l_mem_write_bytes}, {"write_floats", l_mem_write_floats}, {"read_floats", l_mem_read_floats}, {"nop", l_mem_nop},
+            {"patch", l_mem_patch}, {"restore", l_mem_restore}, {"patches", l_mem_patches},
             {nullptr, nullptr}
     };
     for (const entry* e = table; e->name; e++) {
@@ -2221,6 +2396,15 @@ static void l_register_stdlib(lua_State* L) {
     lua_pushcfunction(L, l_fs_mkdir);
     lua_setfield(L, -2, "mkdir");
     lua_setglobal(L, "fs");
+
+    lua_newtable(L);
+    lua_pushcfunction(L, l_asset_bundle_load_from_file);
+    lua_setfield(L, -2, "load_from_file");
+    lua_pushcfunction(L, l_asset_bundle_load_from_file);
+    lua_setfield(L, -2, "LoadFromFile");
+    lua_pushvalue(L, -1);
+    lua_setglobal(L, "asset_bundle");
+    lua_setglobal(L, "AssetBundle");
 
     lua_newtable(L);
     lua_pushcfunction(L, l_bit_band);

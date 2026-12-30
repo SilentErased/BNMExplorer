@@ -1,0 +1,10 @@
+{
+  "Find class": { "prefix": "fc", "body": ["local ${1:cls} = find_class(\"${2:UnityEngine.GameObject}\")"], "description": "Resolve a managed class" },
+  "Hook method": { "prefix": "hook", "body": ["hook_method(\"${1:Namespace.Class}\", \"${2:Method}\", ${3:0}, function(self${4})", "\t$0", "\treturn hook_original()", "end)"], "description": "Hook a managed method" },
+  "On update": { "prefix": "upd", "body": ["on_update(function(dt)", "\t$0", "end)"], "description": "Run every frame on the main thread" },
+  "Main thread": { "prefix": "mt", "body": ["main_thread(function()", "\t$0", "end)"], "description": "Run once on the Unity main thread" },
+  "Patch bytes": { "prefix": "patch", "body": ["memory.patch(\"${1:0x7D00000000}\", \"${2:1F 20 03 D5}\")"], "description": "Write instruction bytes and keep the original" },
+  "Restore patches": { "prefix": "restore", "body": ["memory.restore(${1:\"all\"})"], "description": "Undo memory.patch" },
+  "Find objects": { "prefix": "fo", "body": ["for _, obj in ipairs(find_objects_of_type(\"${1:UnityEngine.Camera}\")) do", "\t$0", "end"], "description": "Loop over live objects" },
+  "Module": { "prefix": "mod", "body": ["local ${1:module} = {}", "", "function ${1:module}.${2:run}()", "\t$0", "end", "", "return ${1:module}"], "description": "Workspace module" }
+}

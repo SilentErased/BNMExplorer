@@ -173,6 +173,7 @@ int DobbyImportTableReplace(char *image_name, char *symbol_name, dobby_dummy_fun
 #if defined(__arm__) || defined(__arm64__) || defined(__aarch64__) || defined(_M_X64) || defined(__x86_64__)
 void dobby_enable_near_branch_trampoline();
 void dobby_disable_near_branch_trampoline();
+void dobby_set_near_only(bool enabled);
 #endif
 
 #ifdef __cplusplus

@@ -100,7 +100,7 @@ static nlohmann::json native_control(const std::string& action,const std::string
         if (!method_metadata_readable(method)) return "Unreadable method";
         int id = -1;
         std::string error;
-        if (!calls_hook_method(method,symbol_class_name(bnm_method_class(method)),id,0,&error,true))
+        if (!calls_hook_method(method,symbol_class_name(bnm_method_class(method)),id,0,&error))
             return error.empty() ? "Unsupported method" : error;
         int target = calls_new_target("Native "+symbols_describe(pc));
         calls_target_add(target,id);

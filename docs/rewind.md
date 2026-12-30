@@ -61,7 +61,7 @@ For smaller embedded assets, install the optional Python package `zopfli` and se
 
 ## Inspector and Calls in this private build
 
-Set **Limit** before **Watch scene**. The default is 64. Use 0 for unlimited. Larger watches can slow or crash the game. **Ignore first** mutes methods observed in the first 10 seconds for the rest of the watch. Set 0 seconds to disable it. Restore individual methods under **Ignored**.
+Set **Limit** before **Watch scene**. The default is 64. Use 0 for unlimited. Larger watches can slow or crash the game. **Ignore first** adds methods observed in the first N seconds after setup to the ignore list. Set 10 to learn for 10 seconds. The default is 0, which disables learning. **Delay start** waits before scanning. Restore individual methods under **Ignored**.
 
 Inspector and Assemblies embed 22 unique PNGs from the supplied dnSpy.Images archive, credited there to Microsoft Visual Studio Image Library. The archive includes no separate license. Verify Microsoft terms before redistribution.
 

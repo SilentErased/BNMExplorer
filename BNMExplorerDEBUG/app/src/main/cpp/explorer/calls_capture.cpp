@@ -19,38 +19,6 @@ int64_t scene_schedule::finish_setup(int64_t now) {
     return sample_ms ? now + sample_ms : 0;
 }
 
-bool saved_register_frame(const uint32_t (&words)[4]) {
-    const bool single = (words[0] & 0xffe00fe0u) == 0xfc000fe0u;
-    if (!single && (words[0] & 0xffc003e0u) != 0x6d8003e0u) return false;
-    const unsigned bytes = single ? 512 - ((words[0] >> 12) & 511) : 8 * (128 - ((words[0] >> 15) & 127));
-    if (bytes < 64 || bytes > (single ? 256u : 512u) || bytes % 16) return false;
-    const unsigned slots = bytes / 8;
-    uint64_t saved = 0, occupied = 0;
-    if (single) {
-        const auto reg = words[0] & 31u;
-        if (reg < 8 || reg > 15) return false;
-        saved = 1ull << (reg + 32);
-        occupied = 1;
-    }
-    for (unsigned i = single ? 1 : 0; i < 4; ++i) {
-        const auto word = words[i];
-        const auto form = word & 0xffc003e0u;
-        const bool fp = i == 0 || form == 0x6d0003e0u;
-        if (!fp && form != 0xa90003e0u) return false;
-        const auto index = i == 0 ? 0u : (word >> 15) & 127u;
-        if (single && (!fp || index != 2 * i - 1)) return false;
-        if (index + 2 > slots || (!single && index % 2) || (occupied & (3ull << index))) return false;
-        occupied |= 3ull << index;
-        for (auto reg : {word & 31u, (word >> 10) & 31u}) {
-            if (fp ? reg < 8 || reg > 15 : reg < 19 || reg > 30) return false;
-            const auto bit = 1ull << (reg + (fp ? 32 : 0));
-            if (saved & bit) return false;
-            saved |= bit;
-        }
-    }
-    return true;
-}
-
 void meter::clear() {
     last_thread = 0;
     last_hit_ms = 0;

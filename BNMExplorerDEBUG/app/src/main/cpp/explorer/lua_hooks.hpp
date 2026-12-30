@@ -681,7 +681,10 @@ static bool lua_hook_assign_registers(MethodInfo* method, lua_hook_entry& entry,
 static MethodInfo* lua_hook_pick_method(lua_State* L, Il2CppClass* klass, const char* name, int selector_index) {
     int type = lua_type(L, selector_index);
     if (type == LUA_TNUMBER) {
-        int count = (int)lua_tointeger(L, selector_index);
+        const lua_Number requested = lua_tonumber(L, selector_index);
+        if (!(requested >= -1 && requested <= 255) || std::floor(requested) != requested)
+            luaL_error(L, "hook_method: the parameter count must be an integer from 0 to 255");
+        const int count = static_cast<int>(requested);
         const auto& found = find_candidates(klass, name, count);
         if (found.empty()) luaL_error(L, "method '%s' with %d parameters not found", name, count);
         if (found.size() > 1) {

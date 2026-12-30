@@ -36,6 +36,8 @@ struct server {
         handle({"{}"},response);
         assert(calls_capacity==64 && duration==0);
         handle({nlohmann::json{{"ignore_seconds",10}}.dump()},response);
+        assert(duration==10&&mute);
+        handle({nlohmann::json{{"ignore_seconds",10},{"mute_active",false}}.dump()},response);
         assert(duration==10&&!mute);
         handle({nlohmann::json{{"ignore_seconds",10},{"mute_active",true}}.dump()},response);
         assert(duration==10&&mute);

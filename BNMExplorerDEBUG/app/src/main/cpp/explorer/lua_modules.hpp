@@ -27,9 +27,12 @@ static std::string module_key_from_name(const char* name) {
     std::string n = name;
     std::replace(n.begin(), n.end(), '\\', '/');
     if (n.find('/') != std::string::npos && ws_sanitize_path(n, false).empty()) return {};
-    bool has_suffix = n.size() >= 4 && n.compare(n.size() - 4, 4, ".lua") == 0;
-    if (has_suffix) n.erase(n.size() - 4);
-    else std::replace(n.begin(), n.end(), '.', '/');
+    for (const std::string_view suffix : {std::string_view(".luab"), std::string_view(".lua")})
+        if (n.size() >= suffix.size() && n.compare(n.size() - suffix.size(), suffix.size(), suffix) == 0) {
+            n.erase(n.size() - suffix.size());
+            return n;
+        }
+    std::replace(n.begin(), n.end(), '.', '/');
     return n;
 }
 
@@ -48,11 +51,13 @@ static bool require_module(lua_State* L, const char* name, char* error, size_t e
         lua_getfield(L, LUA_REGISTRYINDEX, module_cache_key);
     }
     int cache = lua_gettop(L);
-    std::string candidates[2] = {
+    std::string candidates[4] = {
+        ws_sanitize_path(key + ".luab", true),
         ws_sanitize_path(key + ".lua", true),
+        ws_sanitize_path(key + "/init.luab", true),
         ws_sanitize_path(key + "/init.lua", true)
     };
-    if (key.empty() || (candidates[0].empty() && candidates[1].empty())) {
+    if (key.empty() || (candidates[0].empty() && candidates[1].empty() && candidates[2].empty() && candidates[3].empty())) {
         snprintf(error, error_size, "invalid workspace module name '%s'", name);
         lua_settop(L, cache - 1);
         return false;
@@ -62,6 +67,8 @@ static bool require_module(lua_State* L, const char* name, char* error, size_t e
     if (const char* alias = lua_tostring(L, -1)) {
         candidates[0] = alias;
         candidates[1].clear();
+        candidates[2].clear();
+        candidates[3].clear();
     }
     lua_pop(L, 1);
     std::string path;
@@ -88,8 +95,8 @@ static bool require_module(lua_State* L, const char* name, char* error, size_t e
         }
     }
     if (path.empty()) {
-        snprintf(error, error_size, "module '%s' not found in workspace (looked for %s and %s)", name,
-                 candidates[0].c_str(), candidates[1].c_str());
+        snprintf(error, error_size, "module '%s' not found in workspace (looked for %s, %s, %s and %s)", name,
+                 candidates[0].c_str(), candidates[1].c_str(), candidates[2].c_str(), candidates[3].c_str());
         lua_settop(L, cache - 1);
         return false;
     }

@@ -44,25 +44,6 @@ int main(){
     assert(!mute.entry_timer()&&!mute.finish_setup(30000));
     scene_schedule immediate(30,0,true);
     assert(!immediate.waiting(30)&&!immediate.entry_timer());
-    uint32_t single[]{0xfc180fee,0x6d00b3ed,0x6d01abeb,0x6d02a3e9};
-    assert(saved_register_frame(single));
-    for(auto invalid:{0xfc1803eeu,0xfc1807eeu,0xfc180fedu,0xfc180fe0u,0xfc580feeu,0xfc188feeu,0xfc000feeu}){
-        single[0]=invalid;
-        assert(!saved_register_frame(single));
-    }
-    single[0]=0xfc180fee;
-    single[1]=0x6d0033ed;
-    assert(!saved_register_frame(single));
-    uint32_t frame[]{0x6dbb3bef,0x6d0133ed,0x6d022beb,0xa90353f5};
-    assert(saved_register_frame(frame));
-    for (auto& word : frame) {
-        auto original = word;
-        for (uint32_t bad : {0xd65f03c0u,0x14000000u,0x6d002bebu,0x6d0033edu,0x6d8033edu,0x6dbf3befu,0x6d042108u,0x6d4233edu,0x6d3f33edu,0x6d012801u}) {
-            word = bad;
-            assert(!saved_register_frame(frame));
-        }
-        word = original;
-    }
     auto sample_rate=[](int limit){
         meter busy;
         std::atomic<int64_t> clock{};

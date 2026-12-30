@@ -1,0 +1,50 @@
+{
+  "name": "luabnm",
+  "displayName": "LuaBNM",
+  "description": "Write, sync and run LuaBNM scripts on a headset running BNM Explorer.",
+  "version": "1.1.0",
+  "publisher": "bnmexplorer",
+  "license": "GPL-3.0-or-later",
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Snippets", "Other"],
+  "main": "./src/extension.js",
+  "activationEvents": ["onLanguage:luabnm", "onLanguage:lua", "onCommand:luabnm.connect"],
+  "contributes": {
+    "configurationDefaults": { "[luabnm]": { "editor.quickSuggestions": { "other": "on", "comments": "off", "strings": "on" } } },
+    "languages": [{
+      "id": "luabnm",
+      "aliases": ["LuaBNM", "luabnm"],
+      "extensions": [".luab", ".lua"],
+      "configuration": "./language-configuration.json"
+    }],
+    "grammars": [{ "language": "luabnm", "scopeName": "source.luabnm", "path": "./syntaxes/luabnm.tmLanguage.json" }],
+    "snippets": [{ "language": "luabnm", "path": "./snippets/luabnm.json" }],
+    "commands": [
+      { "command": "luabnm.connect", "title": "LuaBNM: Connect to device" },
+      { "command": "luabnm.disconnect", "title": "LuaBNM: Disconnect" },
+      { "command": "luabnm.run", "title": "LuaBNM: Run current file", "icon": "$(play)" },
+      { "command": "luabnm.stop", "title": "LuaBNM: Stop running scripts", "icon": "$(debug-stop)" },
+      { "command": "luabnm.sync", "title": "LuaBNM: Sync workspace to device" },
+      { "command": "luabnm.showOutput", "title": "LuaBNM: Show output" }
+    ],
+    "menus": {
+      "editor/title": [
+        { "command": "luabnm.run", "when": "resourceLangId == luabnm || resourceLangId == lua", "group": "navigation" },
+        { "command": "luabnm.stop", "when": "resourceLangId == luabnm || resourceLangId == lua", "group": "navigation" }
+      ]
+    },
+    "keybindings": [{ "command": "luabnm.run", "key": "ctrl+alt+r", "when": "editorLangId == luabnm || editorLangId == lua" }],
+    "configuration": {
+      "title": "LuaBNM",
+      "properties": {
+        "luabnm.host": { "type": "string", "default": "", "description": "Headset IP address or host name. Leave empty to be asked on connect." },
+        "luabnm.port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 4192, "description": "BNM Explorer HTTP port." },
+        "luabnm.syncOnSave": { "type": "boolean", "default": true, "description": "Upload a script to the device workspace every time it is saved." },
+        "luabnm.runOnSave": { "type": "boolean", "default": false, "description": "Run the file after each save." },
+        "luabnm.runOnMainThread": { "type": "boolean", "default": true, "description": "Run scripts on the Unity main thread." },
+        "luabnm.syncGlob": { "type": "string", "default": "**/*.{luab,lua}", "description": "Files that are mirrored into the device workspace." },
+        "luabnm.pollInterval": { "type": "number", "default": 400, "minimum": 100, "description": "Milliseconds between output polls." }
+      }
+    }
+  }
+}

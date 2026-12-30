@@ -56,7 +56,7 @@ memory.write_bytes(0x7ABC1250, string.pack("<fff", 1, 2, 3))
 memory.nop(addr, length) -> boolean
 ~~~
 
-Fills whole instructions with ARM64 NOPs, 1 to 1024 bytes. It makes the page writable and clears the instruction cache. The length is a multiple of 4.
+Fills whole instructions with ARM64 NOPs, 1 to 1024 bytes. It shares the writer used by `memory.patch`, but it does not remember the original bytes. Use `memory.patch(addr, "nop")` when you need to undo it. The length is a multiple of 4.
 
 ### Example
 
@@ -66,4 +66,33 @@ print(ok)
 ~~~
 
 **On failure** Check range and permissions. Use ptr for large addresses.
+
+## memory.patch
+
+~~~text
+memory.patch(addr, bytes) -> original bytes
+memory.restore([addr | "all"]) -> number restored
+memory.patches() -> { {address, original, patched}, ... }
+~~~
+
+Writes instruction or data bytes into code memory and remembers the old bytes, so the change can be undone. It makes the page writable, writes, restores the page protection and clears the instruction cache.
+
+`bytes` can be hex text such as `"1F 20 03 D5"` or `"1F2003D5"`, a table of numbers from 0 to 255, or one of the words `nop`, `ret`, `true` and `false`. Hex is written in memory order, so no byte swapping is needed. `true` returns 1 and `false` returns 0 from an ARM64 method. Up to 4096 bytes.
+
+Patching the same address again keeps the first original. A patch that overlaps a different one raises an error. `memory.restore` with no argument or `"all"` undoes every patch. It returns how many were restored.
+
+Use an address from the Native tab: the Address column, or the RVA added to the `libil2cpp.so` base. ARM64 instructions are 4 bytes, little endian. `MOV W0, #1` is `20 00 80 52` and `RET` is `C0 03 5F D6`.
+
+### Example
+
+~~~lua
+local address = "0x7D8AC30DB0"
+local original = memory.patch(address, "1F 20 03 D5") -- NOP
+print(#original, #memory.patches())
+memory.patch(address, "true")
+memory.restore(address)
+memory.restore("all")
+~~~
+
+**On failure** memory.patch: address is not readable. Check the address in Native. overlaps a patch: restore it first. range is not inside one readable mapping: the range crosses two mappings. A bad address can still crash the game when the patched code runs.
 

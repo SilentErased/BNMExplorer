@@ -61,7 +61,7 @@ std::string symbols_describe(uintptr_t){ return "Test::Hit"; }
 std::string symbol_class_name(int){ return "Test"; }
 int bnm_method_class(int){ return 1; }
 bool method_metadata_readable(int){ return true; }
-bool calls_hook_method(int,std::string,int& id,int,std::string*,bool native_control){ assert(native_control); id=3; return true; }
+bool calls_hook_method(int,std::string,int& id,int,std::string*){ id=3; return true; }
 int calls_new_target(std::string){ return 5; }
 void calls_target_add(int target,int id){ assert(target==5 && id==3); }
 void calls_unwatch(int target){ assert(target==5); native_debug.pc=0; }

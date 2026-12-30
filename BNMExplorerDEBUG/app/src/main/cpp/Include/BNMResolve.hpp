@@ -1107,30 +1107,6 @@ struct Time{
         static Class mclass = Class("UnityEngine", "Time");
         return mclass;
     }
-    static float GetDeltaTime(){
-        static auto get_deltaTime = (float(*)())GetExternMethod("UnityEngine.Time::get_deltaTime");
-        return get_deltaTime();
-    }
-    static float GetTimeScale(){
-        static auto get_timeScale = (float(*)())GetExternMethod("UnityEngine.Time::get_timeScale");
-        return get_timeScale();
-    }
-    static void SetTimeScale(float scale){
-        static auto set_timeScale = (void(*)(float))GetExternMethod("UnityEngine.Time::set_timeScale");
-        set_timeScale(scale);
-    }
-    static int GetFrameCount(){
-        static auto get_frameCount = (int(*)())GetExternMethod("UnityEngine.Time::get_frameCount");
-        return get_frameCount();
-    }
-    static float GetTime() {
-        static auto get_time = (float(*)())GetExternMethod("UnityEngine.Time::get_time");
-        return get_time();
-    }
-    static float GetUnscaledDeltaTime() {
-        static auto get_time = (float(*)())GetExternMethod("UnityEngine.Time::get_unscaledDeltaTime");
-        return get_time();
-    }
 };
 struct Collider : Component{
     static MonoType* GetType(){
@@ -1348,15 +1324,6 @@ struct Physics{
         static Method<bool> Raycast = GetClass().GetMethod("Raycast", {"origin","direction","hitInfo", "maxDistance", "layerMask"});
         return Raycast(origin, direction, &hitInfo, maxDistance, layerMask);
     }
-
-    static void SetGravity(Vector3 gravity){
-        static Method<void> set_gravity = GetClass().GetMethod("set_gravity");
-        set_gravity(gravity);
-    }
-    static Vector3 GetGravity(){
-        static Method<Vector3> get_gravity = GetClass().GetMethod("get_gravity");
-        return get_gravity();
-    }
 };
 
 struct Texture2D : NamedObject {
@@ -1429,16 +1396,6 @@ struct LightmapSettings {
     static Class GetClass(){
         static Class mclass = Class("UnityEngine", "LightmapSettings");
         return mclass;
-    }
-
-    static Array<LightmapData*>* GetLightmaps() {
-        static Method<Array<LightmapData*>*> get_lightmaps = GetClass().GetMethod("get_lightmaps");
-        return get_lightmaps();
-    }
-
-    static void SetLightmaps(Array<LightmapData*>* lightmaps) {
-        static Method<void> set_lightmaps = GetClass().GetMethod("set_lightmaps");
-        set_lightmaps(lightmaps);
     }
 };
 

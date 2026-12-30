@@ -2949,6 +2949,7 @@ static nlohmann::json native_edit(const std::string& action, const std::string& 
 
 #include "explorer/freeze.hpp"
 #include "explorer/search.hpp"
+#include "explorer/bridge.hpp"
 #include "explorer/mcp.hpp"
 #undef BNM_APP_NAMESPACE_OPEN
 
@@ -4581,6 +4582,7 @@ static nlohmann::json native_edit(const std::string& action, const std::string& 
         });
         register_freeze_routes(svr);
         register_search_routes(svr);
+        register_bridge_routes(svr);
         register_workspace_routes(svr);
         register_manager_routes(svr);
         register_fs_routes(svr);
