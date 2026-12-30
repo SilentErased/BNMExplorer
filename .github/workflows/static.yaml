@@ -96,9 +96,16 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
-      - name: Build the folded ARM64 library
-        shell: ${{ matrix.shell }}
+      - name: Build the folded ARM64 library with Windows PowerShell
+        if: matrix.shell == 'powershell'
+        shell: powershell
+        run: ./build.ps1
+      - name: Build the folded ARM64 library with PowerShell Core
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: ./build.ps1
+      - name: Verify the build output
+        shell: pwsh
         run: |
-          ./build.ps1
           $files = @(Get-ChildItem -Force ./dist)
           if ($files.Count -ne 1 -or $files[0].Name -cne 'libBNMExplorer.so' -or $files[0].Length -le 0) { throw 'Unexpected build output' }
