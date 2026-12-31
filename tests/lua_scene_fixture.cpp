@@ -72,6 +72,10 @@ static Il2CppClass* find_class_cached(const char* name,const char*) {
 static MethodInfo legacy_wrong{0x10,false,&first,{{"System.Int32"}},"wrong legacy"};
 static MethodInfo legacy{0x10,false,&first,{{"System.Type"}},"legacy"};
 static MethodInfo by_type_wrong{0x10,false,&first,{{"System.Type"},{"System.Boolean"}},"wrong newer"};
+static int inactive_overload=0;
+static bool expected_inactive=false;
+static MethodInfo by_inactive{0x10,false,&first,{{"System.Type"},{"UnityEngine.FindObjectsInactive"}},"inactive"};
+static MethodInfo by_both{0x10,false,&first,{{"System.Type"},{"UnityEngine.FindObjectsInactive"},{"UnityEngine.FindObjectsSortMode"}},"both"};
 static MethodInfo by_type{0x10,false,&first,{{"System.Type"},{"UnityEngine.FindObjectsSortMode"}},"newer"};
 static MethodInfo legacy_extra{0x10,false,&first,{{"System.Type"},{"System.Boolean"}},"legacy extra"};
 static MethodInfo find_wrong{0x10,false,&first,{{"System.Int32"}},"wrong find"};
@@ -84,6 +88,11 @@ static auto find_candidates(Il2CppClass*,const char* name,int argc) {
             if (primary) methods.push_back(&legacy);
         } else if (secondary) methods.push_back(&legacy_extra);
     } else if (std::string(name)=="FindObjectsByType") {
+        if (inactive_overload && argc==inactive_overload) {
+            methods.push_back(argc==3?&by_both:&by_inactive);
+            return methods;
+        }
+        if (argc!=2 || inactive_overload) return methods;
         methods={&by_type_wrong};
         if (!secondary) methods.push_back(&by_type);
     } else if (std::string(name)=="Find") {
@@ -112,6 +121,11 @@ static void* invoke_raw(MethodInfo* method,void* inst,void** args,char* err,size
     }
     ++query_count;
     assert(args[0]==&type_object);
+    if (method==&by_inactive || method==&by_both) {
+        assert(*static_cast<int32_t*>(args[1])==int(expected_inactive));
+        if (method==&by_both) assert(*static_cast<int32_t*>(args[2])==0);
+        return no_array ? nullptr : &source;
+    }
     assert(method==&legacy || method==&legacy_extra || method==&by_type);
     if (method==&legacy_extra) assert(!*static_cast<bool*>(args[1]));
     if (method==&by_type) assert(*static_cast<int32_t*>(args[1])==1);
@@ -145,6 +159,19 @@ static int run(lua_State* state,const char* code) {
     return lua_pcall(state,0,LUA_MULTRET,0);
 }
 int main() {
+    char error[192]{};
+    for (int count : {2,3}) {
+        inactive_overload=count;
+        expected_inactive=true;
+        assert(scene_find_by_type(&object_type,&type_object,true,error,sizeof(error))==&source);
+        no_array=true;
+        assert(!scene_find_by_type(&object_type,&type_object,true,error,sizeof(error)));
+        no_array=false;
+        expected_inactive=false;
+        assert(find_objects_array(&game_object_type,error,sizeof(error))==&source);
+    }
+    inactive_overload=0;
+    query_count=0;
     auto* state=luaL_newstate();
     assert(state);
     luaL_openlibs(state);

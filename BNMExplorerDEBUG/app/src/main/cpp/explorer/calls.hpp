@@ -989,6 +989,7 @@ static bool calls_start_watch(const std::string& asm_name, const std::string& ns
 
 
 struct scene_watch_state {
+    std::atomic<bool> enumeration_failed{false};
     std::atomic<bool> on{false};
     std::atomic<int64_t> ignore_until{0};
     std::atomic<bool> auto_new{true};
@@ -1018,6 +1019,10 @@ static Array<Il2CppObject*>* calls_scene_array() {
         } catch (...) {
             arr = nullptr;
         }
+    }
+    if (!arr) {
+        char error[192]{};
+        arr = scene_find_by_type(find_class_cached("UnityEngine.Object", ""), mono_type, true, error, sizeof(error));
     }
     if (!arr) {
         auto plain = find_objs_method();
@@ -1051,6 +1056,7 @@ struct calls_scene_cursor {
         };
         auto& api = BNM::Internal::il2cppMethods;
         auto* arr = handle ? reinterpret_cast<Array<Il2CppObject*>*>(api.il2cpp_gchandle_get_target(handle)) : calls_scene_array();
+        g_scene_watch.enumeration_failed.store(!arr);
         if (arr && !handle) {
             cursor = 0;
             if (api.il2cpp_gchandle_get_target && api.il2cpp_gchandle_free)
@@ -1130,6 +1136,7 @@ static void calls_start_scene_watch(bool auto_new, std::string filter, int secon
     int gen = g_scene_watch.generation.fetch_add(1) + 1;
     g_scene_watch.on.store(true);
     g_scene_watch.auto_new.store(auto_new);
+    g_scene_watch.enumeration_failed.store(false);
     g_scene_watch.classes.store(0);
     g_scene_watch.queued.store(0);
     g_scene_watch.hooked.store(0);
@@ -1393,6 +1400,7 @@ static void register_calls_routes(httplib::Server& svr) {
             nlohmann::json sc;
             sc["on"] = g_scene_watch.on.load();
             sc["auto"] = g_scene_watch.auto_new.load();
+            sc["enumeration_failed"] = g_scene_watch.enumeration_failed.load();
             sc["classes"] = g_scene_watch.classes.load();
             sc["matched"] = g_scene_watch.matched.load();
             sc["excluded"] = g_scene_watch.excluded.load();

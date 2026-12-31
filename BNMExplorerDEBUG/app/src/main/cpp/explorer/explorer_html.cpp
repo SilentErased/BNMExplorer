@@ -4648,6 +4648,7 @@ async function calls_poll_status(signal){
   if(s.throttled)st+=' · '+s.throttled+' over total limit';
   if(s.capacity&&s.hooked>=s.capacity)st+=' · Limit reached.';
   if(s.scene&&s.scene.on)st+=` | scene: ${s.scene.matched??s.scene.classes} of ${s.scene.classes} classes matched, ${s.scene.excluded||0} lifecycle/constructor exclusions, ${s.scene.queued} queued, ${s.scene.failed} skipped`;
+  if(s.scene?.on&&s.scene.enumeration_failed)st+=' | Unity did not return a MonoBehaviour array. Retry after the scene loads.';
 
   if(s.targets&&s.targets.length)st+=' | '+s.targets.map(t=>`${esc(t.label)} (${t.count}) <a href="#" style="color:var(--mth)" onclick="calls_unwatch(${t.id});return false;">x</a>`).join(', ');
   st+='</span>';

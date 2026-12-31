@@ -15,7 +15,7 @@ Use lua_api_docs with a topic id or read the Markdown below.
 - [probe](https://silenterased.github.io/BNMExplorer/api/probe.md) - Probe - inspect active scripts
 - [core](https://silenterased.github.io/BNMExplorer/api/core.md) - Core and values
 - [vectors](https://silenterased.github.io/BNMExplorer/api/vectors.md) - Vectors and colors
-- [classes](https://silenterased.github.io/BNMExplorer/api/classes.md) - Classes and members
+- [classes](https://silenterased.github.io/BNMExplorer/api/classes.md) - Classes and members - properties and accessors
 - [scene](https://silenterased.github.io/BNMExplorer/api/scene.md) - Scene
 - [scheduler](https://silenterased.github.io/BNMExplorer/api/scheduler.md) - Scheduler
 - [hooks](https://silenterased.github.io/BNMExplorer/api/hooks.md) - Hooks
@@ -41,6 +41,7 @@ Use lua_api_docs with a topic id or read the Markdown below.
 
 [LuaBNM coding conventions](https://silenterased.github.io/BNMExplorer/skills/luabnm/SKILL.md)
 [Probe walkthrough](https://silenterased.github.io/BNMExplorer/index.html#ref/probe) - scan active scripts, compare snapshots and read a field.
+[Calls scene diagnostics](https://silenterased.github.io/BNMExplorer/api/scene.md) - Unity 6 component discovery and enumeration_failed.
 [Native workspace](https://silenterased.github.io/BNMExplorer/index.html#ref/native-preview) - C# dump, dummy DLLs, metadata versions, recovery, Full Game Analysis, Turbo assembly scope, Unity 6000.5 layout, CPU, Strings and ARM64 previews.
 
 Sample projects

@@ -10,7 +10,7 @@ Use a name when you know the GameObject. Use a component type when several objec
 scene.get_objects() -> table
 ~~~
 
-Every live `UnityEngine.GameObject`. It can be thousands of objects, so cache the result and refresh it at most every 2 seconds. Never call it per frame.
+Returns active `UnityEngine.GameObject` instances. On Unity 6, the lookup can use FindObjectsByType. Calls in Scene mode also requests inactive MonoBehaviours when supported. In Calls diagnostics, enumeration_failed means Unity returned no array. An empty array is a successful query. It can be thousands of objects, so cache the result and refresh it at most every 2 seconds. Never call it per frame.
 
 ### Example
 

@@ -1,4 +1,4 @@
-# Classes and members
+# Classes and members - properties and accessors
 
 [Open this topic in the browser](https://silenterased.github.io/BNMExplorer/#ref/find_class)
 
@@ -89,7 +89,7 @@ ref:get_field(name) -> value   ref:set_field(name, value)
 
 Explicit field access. Fields and properties also read and write as `ref.name`, which is shorter and usually what you want. Use `get_field` and `set_field` when the name collides with a method or a Lua keyword.
 
-A property without a getter falls back to a `get_name` method, and a missing setter falls back to `set_name`. A property that only has a setter raises `property 'X' has no getter` on read. get_field also checks properties and compiler backing fields. Check suggested names when lookup fails.
+For a static property, use `player_class.Instance`. For an instance property, use `player.transform`. If property metadata is missing, LuaBNM looks for a compiled `get_X()` or `set_X(value)` on the same declaring class. This also applies to inherited properties. Exact field and method names take priority over inferred properties. Names are case-sensitive.\n\nAn absent member raises an error. A getter returning nil means the lookup succeeded and the value is null. A read-only property rejects assignments. For indexers or ambiguous setters, call the method explicitly. `get_field` also checks properties and backing fields. `set_field` only writes fields.
 
 ### Example
 

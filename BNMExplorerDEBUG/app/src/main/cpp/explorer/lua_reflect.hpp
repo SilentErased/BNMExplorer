@@ -132,8 +132,8 @@ namespace BNM_APP_NAMESPACE {
                 }
             }
             if (what & reflect_property) {
-                for (auto& p : cls.GetProperties(false)) {
-                    const PropertyInfo* pi = p._data;
+                for (const auto& property : lua_properties(cls.GetClass())) {
+                    const PropertyInfo* pi = &property;
                     if (!reflect_property_readable(pi)) continue;
                     PropertyInfo property_copy{};
                     if (!safe_copy_bytes(pi, &property_copy, sizeof(property_copy))) continue;

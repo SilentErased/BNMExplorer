@@ -997,7 +997,7 @@ renderer.material.color = half_red
 **On failure** Pass numeric components in the order shown.
 
 )BNM";
-    if (topic == "classes" || topic == "find_class" || topic == "has_class" || topic == "assembly" || topic == "ref_basic" || topic == "get_set_field" || topic == "get_method" || topic == "ref_new" || topic == "components" || topic == "ref_misc" || topic == "builtin_resource" || topic == "generic" || topic == "new_struct") return R"BNM(# Classes and members
+    if (topic == "classes" || topic == "find_class" || topic == "has_class" || topic == "assembly" || topic == "ref_basic" || topic == "get_set_field" || topic == "get_method" || topic == "ref_new" || topic == "components" || topic == "ref_misc" || topic == "builtin_resource" || topic == "generic" || topic == "new_struct") return R"BNM(# Classes and members - properties and accessors
 
 [Open this topic in the browser](https://silenterased.github.io/BNMExplorer/#ref/find_class)
 
@@ -1088,7 +1088,7 @@ ref:get_field(name) -> value   ref:set_field(name, value)
 
 Explicit field access. Fields and properties also read and write as `ref.name`, which is shorter and usually what you want. Use `get_field` and `set_field` when the name collides with a method or a Lua keyword.
 
-A property without a getter falls back to a `get_name` method, and a missing setter falls back to `set_name`. A property that only has a setter raises `property 'X' has no getter` on read. get_field also checks properties and compiler backing fields. Check suggested names when lookup fails.
+For a static property, use `player_class.Instance`. For an instance property, use `player.transform`. If property metadata is missing, LuaBNM looks for a compiled `get_X()` or `set_X(value)` on the same declaring class. This also applies to inherited properties. Exact field and method names take priority over inferred properties. Names are case-sensitive.\n\nAn absent member raises an error. A getter returning nil means the lookup succeeded and the value is null. A read-only property rejects assignments. For indexers or ambiguous setters, call the method explicitly. `get_field` also checks properties and backing fields. `set_field` only writes fields.
 
 ### Example
 
@@ -1260,7 +1260,7 @@ Use a name when you know the GameObject. Use a component type when several objec
 scene.get_objects() -> table
 ~~~
 
-Every live `UnityEngine.GameObject`. It can be thousands of objects, so cache the result and refresh it at most every 2 seconds. Never call it per frame.
+Returns active `UnityEngine.GameObject` instances. On Unity 6, the lookup can use FindObjectsByType. Calls in Scene mode also requests inactive MonoBehaviours when supported. In Calls diagnostics, enumeration_failed means Unity returned no array. An empty array is a successful query. It can be thousands of objects, so cache the result and refresh it at most every 2 seconds. Never call it per frame.
 
 ### Example
 
@@ -3944,7 +3944,7 @@ Use lua_api_docs with a topic id or read the Markdown below.
 - [probe](https://silenterased.github.io/BNMExplorer/api/probe.md) - Probe - inspect active scripts
 - [core](https://silenterased.github.io/BNMExplorer/api/core.md) - Core and values
 - [vectors](https://silenterased.github.io/BNMExplorer/api/vectors.md) - Vectors and colors
-- [classes](https://silenterased.github.io/BNMExplorer/api/classes.md) - Classes and members
+- [classes](https://silenterased.github.io/BNMExplorer/api/classes.md) - Classes and members - properties and accessors
 - [scene](https://silenterased.github.io/BNMExplorer/api/scene.md) - Scene
 - [scheduler](https://silenterased.github.io/BNMExplorer/api/scheduler.md) - Scheduler
 - [hooks](https://silenterased.github.io/BNMExplorer/api/hooks.md) - Hooks

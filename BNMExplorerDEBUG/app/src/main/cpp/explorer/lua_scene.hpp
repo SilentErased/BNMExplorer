@@ -27,6 +27,25 @@ namespace BNM_APP_NAMESPACE {
 #define BNM_APP_NAMESPACE_CLOSE
 #endif
 
+static Array<Il2CppObject*>* scene_find_by_type(Il2CppClass* object_class, Il2CppObject* type_object, bool include_inactive, char* error, size_t error_size) {
+    if (!object_class || !type_object) return nullptr;
+    for (int count : {3, 2}) {
+        for (auto* method : find_candidates(object_class, "FindObjectsByType", count)) {
+            if (!method || !(method->flags & 0x10) || method->is_generic || !method->methodPointer ||
+                type_full_name(bnm_method_parameter_type(method, 0)) != "System.Type" ||
+                type_full_name(bnm_method_parameter_type(method, 1)) != "UnityEngine.FindObjectsInactive" ||
+                (count == 3 && type_full_name(bnm_method_parameter_type(method, 2)) != "UnityEngine.FindObjectsSortMode")) continue;
+            int32_t inactive = include_inactive ? 1 : 0;
+            int32_t sort_mode = 0;
+            void* args[] = {type_object, &inactive, &sort_mode};
+            error[0] = 0;
+            auto* result = static_cast<Array<Il2CppObject*>*>(invoke_raw(method, nullptr, args, error, error_size));
+            if (result) return result;
+        }
+    }
+    return nullptr;
+}
+
 static Array<Il2CppObject*>* find_objects_array(Il2CppClass* klass, char* err, size_t err_size) {
     err[0] = '\0';
     Il2CppClass* uo = find_class_cached("UnityEngine.Object", "");
@@ -64,7 +83,8 @@ static Array<Il2CppObject*>* find_objects_array(Il2CppClass* klass, char* err, s
             return result;
         }
     }
-    snprintf(err, err_size, "FindObjectsOfType not found");
+    if (auto* result = scene_find_by_type(uo, type_obj, false, err, err_size)) return result;
+    if (!err[0]) snprintf(err, err_size, "No array from FindObjectsOfType or FindObjectsByType");
     return nullptr;
 }
 

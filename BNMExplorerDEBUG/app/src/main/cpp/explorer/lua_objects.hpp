@@ -10,6 +10,7 @@
 
 #pragma once
 #include <algorithm>
+#include <span>
 #include <vector>
 #include <type_traits>
 #include "lua_values.hpp"
@@ -468,6 +469,7 @@ static const std::vector<MethodInfo*>& find_candidates(Il2CppClass* klass, const
         }
         if (ctor) break;
     }
+    if (out.empty()) return empty;
     std::stable_partition(out.begin(), out.end(), [](MethodInfo* mi) { return !mi->is_generic; });
     std::lock_guard<std::mutex> lk(cache_mtx);
     return cache.emplace(key, std::move(out)).first->second;
@@ -628,6 +630,25 @@ static MethodInfo* choose_overload(lua_State* L, const std::vector<MethodInfo*>&
     return nullptr;
 }
 
+static std::span<const PropertyInfo> lua_properties(Il2CppClass* owner) {
+    if (!class_metadata_readable(owner)) return {};
+    auto* data = static_cast<const PropertyInfo*>(owner->properties);
+    size_t count = owner->property_count;
+    if (!count || count == UINT16_MAX || !address_plausible((uintptr_t)data) ||
+        !is_readable_bytes(data, count * sizeof(PropertyInfo))) return {};
+    return {data, count};
+}
+
+static bool lua_accessor(const MethodInfo* method, int count) {
+    return method_metadata_readable(method) && method->methodPointer &&
+        (!method->is_generic || method->is_inflated) && method->parameters_count == count &&
+        (method->return_type->type == IL2CPP_TYPE_VOID) == (count == 1);
+}
+
+static bool cacheable_member(const member_info& member) {
+    return member.field || member.has_method || member.getter || member.setter;
+}
+
 static member_info find_member(Il2CppClass* klass, const char* name) {
     if (!class_metadata_readable(klass) || !name || !address_plausible((uintptr_t)name) || !is_readable_bytes(name, 1))
         return {};
@@ -639,15 +660,17 @@ static member_info find_member(Il2CppClass* klass, const char* name) {
         auto it = cache.find(key);
         if (it != cache.end()) return it->second;
     }
-    member_info out = {};
-    for (Class cur(klass); cur.IsValid() && cur.GetClass(); cur = cur.GetParent()) {
-        for (auto& p : cur.GetProperties(false)) {
-            auto* pi = p._data;
-            if (!pi || !address_plausible((uintptr_t)pi) || !is_readable_bytes(pi, sizeof(PropertyInfo)) ||
-                !safe_cstring_equals(pi->name, name))
-                continue;
-            out.getter = (MethodInfo*)pi->get;
-            out.setter = (MethodInfo*)pi->set;
+    member_info out{};
+    std::string getter_name = "get_" + std::string(name);
+    std::string setter_name = "set_" + std::string(name);
+    unsigned depth = 0;
+    for (Class cur(klass); depth++ < 128 && cur.IsValid(); cur = cur.GetParent()) {
+        auto* owner = cur.GetClass();
+        if (!class_metadata_readable(owner)) break;
+        for (const auto& property : lua_properties(owner)) {
+            if (!safe_cstring_equals(property.name, name)) continue;
+            if (lua_accessor(property.get, 0)) out.getter = const_cast<MethodInfo*>(property.get);
+            if (lua_accessor(property.set, 1)) out.setter = const_cast<MethodInfo*>(property.set);
             out.found = true;
             break;
         }
@@ -660,27 +683,49 @@ static member_info find_member(Il2CppClass* klass, const char* name) {
                 break;
             }
         }
-        if (!out.found) {
-            for (auto& m : cur.GetMethods(false)) {
-                auto* mi = m.GetInfo();
-                if (method_metadata_readable(mi) && safe_cstring_equals(mi->name, name)) {
-                    out.has_method = true;
-                    break;
-                }
+        if (out.field || (out.getter && out.setter)) break;
+        MethodInfo* getter = nullptr;
+        MethodInfo* setter = nullptr;
+        bool multiple_getters = false, multiple_setters = false;
+        for (auto& m : cur.GetMethods(false)) {
+            auto* mi = m.GetInfo();
+            if (!mi || !is_readable_bytes(mi, sizeof(MethodInfo))) continue;
+            char method_name[512];
+            if (!safe_copy_cstring(mi->name, method_name, sizeof(method_name))) continue;
+            if (!out.found && !strcmp(method_name, name) && method_metadata_readable(mi)) {
+                out.has_method = true;
+                break;
+            }
+            if (!out.getter && getter_name == method_name && lua_accessor(mi, 0)) {
+                multiple_getters |= getter && getter != mi;
+                getter = mi;
+            }
+            if (!out.setter && setter_name == method_name && lua_accessor(mi, 1)) {
+                multiple_setters |= setter && setter != mi;
+                setter = mi;
             }
         }
-        if (out.found || out.has_method) break;
+        if (out.has_method) break;
+        if (multiple_getters || multiple_setters) {
+            out.found = true;
+            if (multiple_getters) getter = nullptr;
+            if (multiple_setters) setter = nullptr;
+        }
+        if (!out.getter) out.getter = getter;
+        if (!out.setter) out.setter = setter;
+        if (out.getter && out.setter && (getter || setter)) {
+            auto* read_type = out.getter->return_type;
+            auto* write_type = bnm_method_parameter_type(out.setter, 0);
+            if (((out.getter->flags ^ out.setter->flags) & 0x10) ||
+                (read_type != write_type && type_full_name(read_type) != type_full_name(write_type))) {
+                if (setter) out.setter = nullptr;
+                else out.getter = nullptr;
+            }
+        }
+        if (out.getter || out.setter) out.found = true;
+        if (out.found) break;
     }
-    if (out.found && !out.getter && !out.field) {
-        const auto& getters = find_candidates(klass, ("get_" + std::string(name)).c_str(), 0);
-        if (!getters.empty() && getters.front()->methodPointer) out.getter = getters.front();
-    }
-    if (out.found && !out.setter) {
-        const auto& setters = find_candidates(klass, ("set_" + std::string(name)).c_str(), 1);
-        if (!setters.empty() && setters.front()->methodPointer) out.setter = setters.front();
-    }
-    if (out.getter && (!method_metadata_readable(out.getter) || !out.getter->methodPointer)) out.getter = nullptr;
-    if (out.setter && (!method_metadata_readable(out.setter) || !out.setter->methodPointer)) out.setter = nullptr;
+    if (!cacheable_member(out)) return out;
     {
         std::lock_guard<std::mutex> lk(cache_mtx);
         auto it = cache.emplace(key, out).first;
@@ -1181,8 +1226,8 @@ static member_info resolve_field(Il2CppClass* klass, const char* name, bool fiel
         return false;
     };
     for (Class current(klass); current.IsValid() && current.GetClass(); current = current.GetParent()) {
-        if (!fields_only) for (auto& prop : current.GetProperties(false)) {
-            auto* info = prop._data;
+        if (!fields_only) for (const auto& prop : lua_properties(current.GetClass())) {
+            auto* info = &prop;
             if (info && is_readable_bytes(info, sizeof(PropertyInfo)) && info->get && consider(info->name))
                 return find_member(klass, info->name);
         }
@@ -1408,7 +1453,7 @@ static member_info find_lua_member(Il2CppClass* klass, const char* key) {
     if (entry.owner == klass && entry.name == name)
         return class_metadata_readable(klass) ? entry.member : member_info{};
     auto member = find_member(klass, key);
-    if (member.found || member.has_method) {
+    if (cacheable_member(member)) {
         entry.name = name;
         entry.owner = klass;
         entry.member = member;

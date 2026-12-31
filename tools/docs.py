@@ -166,6 +166,7 @@ topic_index+=f'\n[All topics]({base}llms-full.txt)\n'
 web_index=topic_index+f'''
 [LuaBNM coding conventions]({base}skills/luabnm/SKILL.md)
 [Probe walkthrough]({base}index.html#ref/probe) - scan active scripts, compare snapshots and read a field.
+[Calls scene diagnostics]({base}api/scene.md) - Unity 6 component discovery and enumeration_failed.
 [Native workspace]({base}index.html#ref/native-preview) - C# dump, dummy DLLs, metadata versions, recovery, Full Game Analysis, Turbo assembly scope, Unity 6000.5 layout, CPU, Strings and ARM64 previews.
 
 Sample projects

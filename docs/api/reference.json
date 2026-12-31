@@ -497,7 +497,7 @@
       "intro": "Use a vector for position or direction, a quaternion for rotation and a color for RGBA channels. Assign edited values back to the Unity property."
     },
     {
-      "g": "Classes and members",
+      "g": "Classes and members - properties and accessors",
       "items": [
         {
           "id": "find_class",
@@ -532,7 +532,7 @@
           "id": "get_set_field",
           "t": "get_field / set_field",
           "sig": "ref:get_field(name) -> value   ref:set_field(name, value)",
-          "d": "Explicit field access. Fields and properties also read and write as {{ref.name}}, which is shorter and usually what you want. Use {{get_field}} and {{set_field}} when the name collides with a method or a Lua keyword.\n\nA property without a getter falls back to a {{get_name}} method, and a missing setter falls back to {{set_name}}. A property that only has a setter raises {{property 'X' has no getter}} on read. get_field also checks properties and compiler backing fields. Check suggested names when lookup fails.",
+          "d": "Explicit field access. Fields and properties also read and write as {{ref.name}}, which is shorter and usually what you want. Use {{get_field}} and {{set_field}} when the name collides with a method or a Lua keyword.\n\nFor a static property, use {{player_class.Instance}}. For an instance property, use {{player.transform}}. If property metadata is missing, LuaBNM looks for a compiled {{get_X()}} or {{set_X(value)}} on the same declaring class. This also applies to inherited properties. Exact field and method names take priority over inferred properties. Names are case-sensitive.\\n\\nAn absent member raises an error. A getter returning nil means the lookup succeeded and the value is null. A read-only property rejects assignments. For indexers or ambiguous setters, call the method explicitly. {{get_field}} also checks properties and backing fields. {{set_field}} only writes fields.",
           "code": "local speed = player:get_field(\"maxJumpSpeed\")\nplayer:set_field(\"maxJumpSpeed\", speed * 2)\nplayer.maxJumpSpeed = speed * 2"
         },
         {
@@ -646,7 +646,7 @@
           "id": "scene_get_objects",
           "t": "scene.get_objects",
           "sig": "scene.get_objects() -> table",
-          "d": "Every live {{UnityEngine.GameObject}}. It can be thousands of objects, so cache the result and refresh it at most every 2 seconds. Never call it per frame.",
+          "d": "Returns active {{UnityEngine.GameObject}} instances. On Unity 6, the lookup can use FindObjectsByType. Calls in Scene mode also requests inactive MonoBehaviours when supported. In Calls diagnostics, enumeration_failed means Unity returned no array. An empty array is a successful query. It can be thousands of objects, so cache the result and refresh it at most every 2 seconds. Never call it per frame.",
           "code": "local all = scene.get_objects()\nprint(#all) -- Count of objects in this snapshot\n\nfor _, go in ipairs(all) do\n  if go.activeInHierarchy and go.name:find(\"Button\") then\n    print(go.name)\n  end\nend",
           "errors": "An empty result can mean that the scene has not finished loading. Check again after the first frame."
         },
