@@ -58,6 +58,10 @@ public static class RoleRules
         ("MissingMethodException", HelperKind.GetMissingMethodException, 1),
     ];
 
+    internal static bool array_exception_factory(FunctionCode body) =>
+        body.Instructions is > 0 and <= 16 && body.Names.Contains("System") && body.Names.Contains("ArrayTypeMismatchException") &&
+        !body.Names.Any(name => name != "ArrayTypeMismatchException" && name.EndsWith("Exception", StringComparison.Ordinal));
+
     private const int MinimumSites = 40;
     /// <summary>A method's record ends before this offset; a class's flags stand after it (the class record's tables come first).</summary>
     private const int MethodRecordEnd = 0x60, ClassFlagsFrom = 0x80;
@@ -90,7 +94,8 @@ public static class RoleRules
             HelperKind.IsInst, HelperKind.SzArrayNew, HelperKind.ObjectNew, HelperKind.WriteBarrier, HelperKind.RgctxInitSlow, HelperKind.ResolveICall,
             HelperKind.GetArrayTypeMismatchException, HelperKind.NullCheck];
         if (named.All(kind => helpers.ByAddress.Values.Any(i => i.Kind == kind)))
-            return found.Count == 0 ? null : "roles:    found without a library, " + string.Join("; ", found);
+            return model.Image.Arch == CpuArch.Arm64 ? complete_calls(model, context, code, helpers, found) :
+                found.Count == 0 ? null : "roles:    found without a library, " + string.Join("; ", found);
 
         // 2. The parts functions play. Twice: what the first look names (the slow class initializer hands the class
         // on, so what it returns is a class) shows more in the second.
@@ -129,8 +134,9 @@ public static class RoleRules
             // the function that runs the static constructor is known already, the other one behind such a test is
             // this one whether its result is used or not (Unity 2020 hands the class on some other way).
             Name(HelperKind.ClassInitSlow, 1, false, true, "InitFromCodegenSlow",
-                r => r.Share(SiteTrait.BehindFlag0) >= 0.9 && r.TopFlagOffset >= ClassFlagsFrom && r.Share(SiteTrait.NoReturn) < 0.02 &&
-                     (r.Share(SiteTrait.ResultUsed) >= 0.8 || Known(HelperKind.ClassInit)));
+                r => r.TopFlagOffset >= ClassFlagsFrom && r.Share(SiteTrait.NoReturn) < 0.02 &&
+                     (r.Share(SiteTrait.ResultUsed) >= 0.8 || Known(HelperKind.ClassInit)) &&
+                     (r.Share(SiteTrait.BehindFlag0) >= 0.9 || HelperShapes.class_init_return(context, r)));
             // The same, the class read from its metadata slot, and nothing returned: the static constructor's run.
             Name(HelperKind.ClassInit, 1, false, false, "il2cpp_codegen_runtime_class_init",
                 r => r.Share(SiteTrait.BehindFlag0) >= 0.9 && r.TopFlagOffset >= ClassFlagsFrom && r.Share(SiteTrait.ResultUsed) < 0.1 &&
@@ -186,6 +192,18 @@ public static class RoleRules
                 }
             }
 
+            if (!Known(HelperKind.GetArrayTypeMismatchException) && model.Image.Arch == CpuArch.Arm64)
+            {
+                var factories = roles.Values.Where(r => helpers.At(r.Address) == null && !context.IsManaged(r.Address) &&
+                    r.Sites >= MinimumSites && r.Share(SiteTrait.ResultThrown) >= 0.5 && r.Share(SiteTrait.ResultUsed) >= 0.95 &&
+                    r.Share(SiteTrait.BehindTest0) >= 0.5 && code.Get(r.Address) is { } body && array_exception_factory(body)).Take(2).ToList();
+                if (factories.Count == 1)
+                {
+                    helpers.Add(factories[0].Address, new HelperInfo(HelperKind.GetArrayTypeMismatchException, 0, false, true, "ArrayTypeMismatchException"));
+                    byRole.Add("array type mismatch factory");
+                }
+            }
+
             // What makes the exception that is then thrown, told apart by the exception class's name in its code.
             foreach (FunctionRole role in roles.Values.Where(r => r.Sites >= 10 && helpers.At(r.Address) == null && r.Share(SiteTrait.ResultThrown) >= 0.8))
             {
@@ -238,18 +256,42 @@ public static class RoleRules
                 byRole.Add($"{kind} (exported as {export})");
             }
         if (byRole.Count != 0) found.Add("by their use in the compiled methods: " + string.Join("; ", byRole));
-        if (found.Count == 0) return null;
+        return complete_calls(model, context, code, helpers, found);
+    }
+
+    private static string? complete_calls(Il2CppModel model, ModelCodeContext context, CodeIndex code, RuntimeHelpers helpers, List<string> found)
+    {
+        if (model.Image.Arch != CpuArch.Arm64 && found.Count == 0) return null;
         // What the methods call is often a jump to the function: the jump has the function's name too.
         int jumps = 0;
         foreach (ulong target in CallCensus.Count(model, context).Keys)
         {
             if (context.IsManaged(target) || helpers.At(target) != null) continue;
+            if (model.Image is ElfImage elf && HelperShapes.managed_rethrow(context, target, elf.ImportStubs))
+            {
+                helpers.Add(target, new HelperInfo(HelperKind.Rethrow, 1, true, false, "managed exception rethrow"));
+                context.NoReturn.Add(target);
+                found.Add("managed exception rethrow");
+                continue;
+            }
+            if (HelperShapes.reference_exchange(context, target))
+            {
+                helpers.Add(target, new HelperInfo(HelperKind.InterlockedCompareExchange, 3, false, true, "Interlocked.CompareExchange"));
+                found.Add("atomic compare-exchange");
+                continue;
+            }
+            if (HelperShapes.array_forwarder(context, code, helpers, target) is { } array)
+            {
+                helpers.Add(target, array);
+                jumps++;
+                continue;
+            }
             ulong onward = code.ThunkTarget(target);
             if (onward == 0 || onward == target || helpers.At(onward) is not { } info) continue;
             helpers.Add(target, info);
             jumps++;
         }
         if (jumps != 0) found.Add($"{jumps} jumps to them");
-        return "roles:    found without a library, " + string.Join("; ", found);
+        return found.Count == 0 ? null : "roles:    found without a library, " + string.Join("; ", found);
     }
 }

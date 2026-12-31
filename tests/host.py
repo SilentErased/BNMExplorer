@@ -19,7 +19,7 @@ resolve = (src / 'Include/BNMResolve.hpp').read_text()
 native = (src / 'native-lib.cpp').read_text()
 types = values[values.index('enum class value_kind'):values.index('struct vec_value')]
 collections = stdlib[stdlib.index('struct l_array_view'):stdlib.index('static bool l_array_view_from')]
-files = stdlib[stdlib.index('static const char* fs_path_arg'):stdlib.index('static int l_fs_exists')]
+files = stdlib[stdlib.index('static const char* fs_path_arg'):stdlib.index('static int l_asset_bundle_load_from_file')] + stdlib[stdlib.index('static int l_fs_absolute'):stdlib.index('static int l_fs_exists')]
 json_bridge=stdlib[stdlib.index('static void l_json_to_lua'):stdlib.index('static int l_json_index')]
 pack = stdlib[stdlib.index('static int l_pack_pack'):stdlib.index('static int l_dev_log_path')]
 normalize = objects[objects.index('static std::string assembly_file_name'):objects.index('static Il2CppClass* find_class_cached(const std::string& full_name, const std::string& assembly) {')]
@@ -195,6 +195,25 @@ int main(int argc, char** argv) {
         assert(active.ok && std::filesystem::exists(".risk-dump"));
     }
     assert(!std::filesystem::exists(".risk-dump"));
+    std::ofstream(".risk-assembly")<<"assembly";
+    journal_scope late("assembly");
+    assert(!late.ok && late.interrupted && journal_blocked.count("assembly"));
+    assert(journal_resume("assembly")==0 && journal_blocked.count("hook"));
+    {
+        journal_scope retry("assembly");
+        assert(retry.ok && journal_resume("assembly")!=0);
+        assert(std::filesystem::exists(".risk-assembly"));
+    }
+    assert(!std::filesystem::exists(".risk-assembly"));
+    journal_root="missing/.risk-";
+    { journal_scope restored("assembly"); assert(restored.ok); }
+    std::filesystem::remove("missing");
+    std::ofstream("not_directory")<<"file";
+    journal_root="not_directory/.risk-";
+    journal_scope unavailable("assembly");
+    assert(!unavailable.ok && !unavailable.interrupted && unavailable.storage_error==ENOTDIR);
+    std::filesystem::remove("not_directory");
+    journal_root="./.risk-";
     int target=0, input=23;
     assert(is_writable_bytes((void*)((uintptr_t)&target | 0xb400000000000000ULL),4));
     assert(safe_write_bytes(&target,&input,4) && target==23);

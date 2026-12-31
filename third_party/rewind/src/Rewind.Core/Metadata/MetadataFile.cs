@@ -91,6 +91,12 @@ public sealed class MetadataFile
             "genericContainers", "nestedTypes", "interfaces", "vtableMethods", "interfaceOffsets", "typeDefinitions",
         };
         if (v <= MetaVersion.V24_15) names.Add("rgctxEntries");
+        if (v >= MetaVersion.V104) names.Add("typeInlineArrays");
+        if (v >= MetaVersion.V112)
+        {
+            names.Insert(names.IndexOf("methods"), "methodSigs");
+            names.Add("typeExplicitSizes");
+        }
         names.Add("images");
         names.Add("assemblies");
         if (v < MetaVersion.V27_0)
@@ -115,6 +121,11 @@ public sealed class MetadataFile
         names.Add("windowsRuntimeTypeNames");
         if (v >= MetaVersion.V27_0) names.Add("windowsRuntimeStrings");
         names.Add("exportedTypeDefinitions");
+        if (v >= MetaVersion.V108)
+            names.AddRange(["methodSpecsOnGenericType", "genericMethodSpecsOnType", "methodSpecs",
+                "genericMethodFunctionsDefinitions", "genericMethodFunctionsDefinitionsWithAdjustor", "invokerIndices",
+                "rgctxRanges", "rgctxValues", "staticConstructorTypeIndices"]);
+        if (v >= MetaVersion.V112) names.AddRange(["generatedMethodTypeInfos", "generatedMethodTokens"]);
         return names;
     }
 
@@ -131,6 +142,8 @@ public sealed class MetadataFile
                 notStandardFormat: true);
 
         int major = ReadMajorVersion(data);
+        if (version >= MetaVersion.V108)
+            throw new MetadataFormatException($"Metadata v{major} supports assembly listing only.");
         if (version / 100 != major)
             throw new MetadataFormatException($"Layout {MetaVersion.Describe(version)} does not match file version {major}");
 
@@ -157,7 +170,7 @@ public sealed class MetadataFile
             int offset = _data.I32(p);
             int size = _data.I32(p + 4);
             int count = withCounts ? _data.I32(p + 8) : -1;
-            if (offset < 0 || size < 0 || (long)offset + size > _data.Length)
+            if ((withCounts && count < 0) || offset < 0 || size < 0 || (long)offset + size > _data.Length)
                 throw new MetadataFormatException($"Section '{names[i]}' lies outside the file (layout {MetaVersion.Describe(Version)})");
             _sections[names[i]] = new MetaSection(offset, size, count);
         }
@@ -194,6 +207,23 @@ public sealed class MetadataFile
         if (type is not (1 or 2 or 4))
             throw new MetadataFormatException($"Could not infer the type index width (got {type})");
         return new IndexWidths(type, typeDef, container, parameter);
+    }
+
+    private FieldKind table_index(string name)
+    {
+        int since = name switch
+        {
+            "events" or "properties" or "interfaceOffsets" or "nestedTypes" => MetaVersion.V104,
+            "methods" => MetaVersion.V105,
+            _ => MetaVersion.V106
+        };
+        if (Version < since) return FieldKind.I32;
+        return IndexWidths.ForCount(Section(name).Count) switch
+        {
+            1 => FieldKind.Index8,
+            2 => FieldKind.Index16,
+            _ => FieldKind.I32
+        };
     }
 
     private RowLayoutBuilder Layout(string name) => new(name, Version, Widths);
@@ -280,9 +310,18 @@ public sealed class MetadataFile
             .Add("nameIndex").Add("assemblyIndex")
             .Add("typeStart", FieldKind.TypeDefIndex).Add("typeCount", FieldKind.U32)
             .Add("exportedTypeStart", FieldKind.TypeDefIndex).Add("exportedTypeCount", FieldKind.U32)
-            .Add("entryPointIndex").Add("token", FieldKind.U32)
+            .Add("entryPointIndex", table_index("methods")).Add("token", FieldKind.U32)
             .Add("customAttributeStart", min: MetaVersion.V24_1)
             .Add("customAttributeCount", FieldKind.U32, min: MetaVersion.V24_1)
+            .Add("invokerIndicesStart", min: MetaVersion.V108)
+            .Add("rgctxRangesStart", min: MetaVersion.V108)
+            .Add("rgctxRangesCount", min: MetaVersion.V108)
+            .Add("staticConstructorStart", FieldKind.TypeDefIndex, min: MetaVersion.V108)
+            .Add("staticConstructorCount", min: MetaVersion.V108)
+            .Add("fieldStart", min: MetaVersion.V112)
+            .Add("propertyStart", min: MetaVersion.V112)
+            .Add("eventStart", min: MetaVersion.V112)
+            .Add("methodStart", table_index("methods"), min: MetaVersion.V112)
             .Build();
         {
             FieldAccessor name = li.Field("nameIndex"), asm = li.Field("assemblyIndex"), ts = li.Field("typeStart"),
@@ -350,8 +389,8 @@ public sealed class MetadataFile
             .Add("rgctxCount", max: MetaVersion.V24_15)
             .Add("genericContainerIndex", FieldKind.GenericContainerIndex)
             .Add("flags", FieldKind.U32)
-            .Add("fieldStart").Add("methodStart").Add("eventStart").Add("propertyStart")
-            .Add("nestedTypesStart").Add("interfacesStart").Add("vtableStart").Add("interfaceOffsetsStart")
+            .Add("fieldStart", table_index("fields")).Add("methodStart", table_index("methods")).Add("eventStart", table_index("events")).Add("propertyStart", table_index("properties"))
+            .Add("nestedTypesStart", table_index("nestedTypes")).Add("interfacesStart", table_index("interfaceOffsets")).Add("vtableStart").Add("interfaceOffsetsStart", table_index("interfaceOffsets"))
             .Add("method_count", FieldKind.U16).Add("property_count", FieldKind.U16)
             .Add("field_count", FieldKind.U16).Add("event_count", FieldKind.U16)
             .Add("nested_type_count", FieldKind.U16).Add("vtable_count", FieldKind.U16)
@@ -454,7 +493,7 @@ public sealed class MetadataFile
 
         // ---- properties
         RowLayout lpr = Layout("Il2CppPropertyDefinition")
-            .Add("nameIndex").Add("get").Add("set").Add("attrs", FieldKind.U32)
+            .Add("nameIndex").Add("get", table_index("methods")).Add("set", table_index("methods")).Add("attrs", FieldKind.U32)
             .Add("customAttributeIndex", max: MetaVersion.V24_0)
             .Add("token", FieldKind.U32).Build();
         {
@@ -469,7 +508,7 @@ public sealed class MetadataFile
 
         // ---- events
         RowLayout le = Layout("Il2CppEventDefinition")
-            .Add("nameIndex").Add("typeIndex", FieldKind.TypeIndex).Add("add").Add("remove").Add("raise")
+            .Add("nameIndex").Add("typeIndex", FieldKind.TypeIndex).Add("add", table_index("methods")).Add("remove", table_index("methods")).Add("raise", table_index("methods"))
             .Add("customAttributeIndex", max: MetaVersion.V24_0)
             .Add("token", FieldKind.U32).Build();
         {
@@ -485,7 +524,8 @@ public sealed class MetadataFile
 
         // ---- generics
         RowLayout lgc = Layout("Il2CppGenericContainer")
-            .Add("ownerIndex").Add("type_argc").Add("is_method").Add("genericParameterStart").Build();
+            .Add("ownerIndex").Add("type_argc", v >= MetaVersion.V106 ? FieldKind.U16 : FieldKind.I32)
+            .Add("is_method", v >= MetaVersion.V106 ? FieldKind.U8 : FieldKind.I32).Add("genericParameterStart", table_index("genericParameters")).Build();
         {
             FieldAccessor owner = lgc.Field("ownerIndex"), argc = lgc.Field("type_argc"),
                 isMethod = lgc.Field("is_method"), start = lgc.Field("genericParameterStart");
@@ -521,13 +561,13 @@ public sealed class MetadataFile
             });
         }
 
-        RowLayout lfr = Layout("Il2CppFieldRef").Add("typeIndex", FieldKind.TypeIndex).Add("fieldIndex").Build();
+        RowLayout lfr = Layout("Il2CppFieldRef").Add("typeIndex", FieldKind.TypeIndex).Add("fieldIndex", table_index("fields")).Build();
         {
             FieldAccessor type = lfr.Field("typeIndex"), field = lfr.Field("fieldIndex");
             FieldRefs = ReadRows("fieldRefs", lfr, r => new FieldRefRow { TypeIndex = type.Int(r), FieldIndex = field.Int(r) });
         }
 
-        RowLayout lfd = Layout("Il2CppFieldDefaultValue").Add("fieldIndex").Add("typeIndex", FieldKind.TypeIndex).Add("dataIndex").Build();
+        RowLayout lfd = Layout("Il2CppFieldDefaultValue").Add("fieldIndex", table_index("fields")).Add("typeIndex", FieldKind.TypeIndex).Add("dataIndex", table_index("fieldAndParameterDefaultValueData")).Build();
         {
             FieldAccessor owner = lfd.Field("fieldIndex"), type = lfd.Field("typeIndex"), data = lfd.Field("dataIndex");
             FieldDefaultValues = ReadRows("fieldDefaultValues", lfd, r => new DefaultValueRow
@@ -537,7 +577,7 @@ public sealed class MetadataFile
         }
 
         RowLayout lpd = Layout("Il2CppParameterDefaultValue")
-            .Add("parameterIndex", FieldKind.ParameterIndex).Add("typeIndex", FieldKind.TypeIndex).Add("dataIndex").Build();
+            .Add("parameterIndex", FieldKind.ParameterIndex).Add("typeIndex", FieldKind.TypeIndex).Add("dataIndex", table_index("fieldAndParameterDefaultValueData")).Build();
         {
             FieldAccessor owner = lpd.Field("parameterIndex"), type = lpd.Field("typeIndex"), data = lpd.Field("dataIndex");
             ParameterDefaultValues = ReadRows("parameterDefaultValues", lpd, r => new DefaultValueRow

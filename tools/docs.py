@@ -32,7 +32,7 @@ def sample(code):
         chunks[n]=value
     return '<div class="snippet"><button data-copy>Copy</button><pre><code>'+''.join(chunks)+'</code></pre></div>'
 
-topic_index='# LuaBNM\n\nUse lua_api_docs with a topic id or read the Markdown below.\n\n'
+topic_index=(root/'tools/llms_intro.md').read_text(encoding='utf8').rstrip()+'\n\n# LuaBNM\n\nUse lua_api_docs with a topic id or read the Markdown below.\n\n'
 source=root/'BNMExplorerDEBUG/app/src/main/cpp/explorer/lua_docs.cpp'
 native=banner(source,'Inline MCP help generated from reference.json')+'#include "lua_docs.hpp"\n\nconst char* lua_topic(const std::string& topic) {\n'
 pages=[]
@@ -160,11 +160,13 @@ for section,groups in data.items():
         native+=embed([topic]+[i['id'] for i in group['items']],md)
         full.append(md)
     nav.append('</section>')
+topic_index+=f'\n[hook_get_ref and hook_set_ref]({base}examples/hook_refs.lua) - typed ref, in and out parameters with hook_method and hook_original.\n'
+topic_index+=f'\n[mod:patch and hook_signature]({base}examples/mod_patches.lua) - shared Lua callbacks, priorities, per-call state and cleanup. See hooks for patch_all, arguments and results.\n'
 topic_index+=f'\n[All topics]({base}llms-full.txt)\n'
 web_index=topic_index+f'''
 [LuaBNM coding conventions]({base}skills/luabnm/SKILL.md)
 [Probe walkthrough]({base}index.html#ref/probe) - scan active scripts, compare snapshots and read a field.
-[Native workspace]({base}index.html#ref/native-preview) - CPU, method index, Strings and ARM64 previews.
+[Native workspace]({base}index.html#ref/native-preview) - C# dump, dummy DLLs, metadata versions, recovery, Full Game Analysis, Turbo assembly scope, Unity 6000.5 layout, CPU, Strings and ARM64 previews.
 
 Sample projects
 - [LivCamera]({base}readytouse/LivCamera.zip) - camera controls

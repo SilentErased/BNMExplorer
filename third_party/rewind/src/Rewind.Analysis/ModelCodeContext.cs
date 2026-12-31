@@ -27,6 +27,10 @@ public sealed class ModelCodeContext : ILiftContext
     public ModelCodeContext(Il2CppModel model)
     {
         Model = model;
+        if (model.Image is ElfImage elf)
+            foreach (var (address, name) in elf.ImportStubs)
+                if (name is "_Unwind_Resume" or "_ZSt9terminatev" or "__cxa_rethrow" or "__cxa_throw")
+                    NoReturn.Add(address);
         var starts = new HashSet<ulong>();
         foreach (ulong a in model.MethodsByAddress.Keys) starts.Add(a);
         foreach (ulong a in model.InstsByAddress.Keys) starts.Add(a);

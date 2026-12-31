@@ -1,3 +1,6 @@
+using System.Buffers.Binary;
+using Rewind.Analysis.Arm64;
+using Rewind.Binary;
 using Iced.Intel;
 using Rewind.Model;
 using Decoder = Iced.Intel.Decoder;
@@ -22,6 +25,89 @@ public static class HelperShapes
         if (!NoAccessors && AddArrayAccessors(model, context, code, helpers) is { Count: > 0 } accessors)
             found.Add($"{accessors.Count} array element accessors (" + string.Join(", ", accessors.Take(8).Select(a => $"0x{a:X}")) + (accessors.Count > 8 ? ", ...)" : ")"));
         return found.Count == 0 ? null : "shapes:   found by their code: " + string.Join("; ", found);
+    }
+
+    internal static HelperInfo? array_forwarder(ModelCodeContext context, CodeIndex code, RuntimeHelpers helpers, ulong address)
+    {
+        const uint widen_length = 0x2a0103e1;
+        if (NoWidened || context.Image.Arch != CpuArch.Arm64 || (address & 3) != 0 ||
+            context.IsManaged(address) || helpers.At(address) != null || !context.Image.IsCodeAddress(address) ||
+            !context.Image.TrySpan(address, 8, out var bytes) || BinaryPrimitives.ReadUInt32LittleEndian(bytes) != widen_length ||
+            context.IsFunctionStart(address + 4)) return null;
+        var jump = A64Decoder.Decode(BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]), address + 4);
+        if (jump.Op != A64Op.B || jump.Target == address || context.IsManaged(jump.Target)) return null;
+        var target = code.ThunkTarget(jump.Target);
+        if (context.IsManaged(target)) return null;
+        var info = helpers.At(jump.Target) ?? helpers.At(target);
+        return info?.Kind == HelperKind.SzArrayNew ? info with { Name = "SZArrayNew (unsigned array length)" } : null;
+    }
+
+    private static bool copy_register(A64Instruction ins, byte source, byte destination) =>
+        ins is { Op: A64Op.Orr, Is64: true, Rn: A64Instruction.Zr, Amount: 0, Shift: A64Shift.Lsl } &&
+        ins.Rm == source && ins.Rd == destination;
+
+    internal static bool reference_exchange(ModelCodeContext context, ulong start)
+    {
+        if (context.Image.Arch != CpuArch.Arm64 || (start & 3) != 0 || !context.Image.IsCodeAddress(start) ||
+            context.IsManaged(start) || !context.Image.TrySpan(start, 40, out _)) return false;
+        A64Instruction read(int i) => A64Decoder.Decode(context.Image.U32(start + (ulong)i * 4), start + (ulong)i * 4);
+        var move = read(0);
+        byte pointer = move.Rd;
+        if (pointer is < 3 or > 17 || !copy_register(move, 0, pointer)) return false;
+        var next = context.NextFunctionStart(start);
+        if (next != 0 && next < start + 40) return false;
+        var store = read(4);
+        return read(1) is { Op: A64Op.Ldaxr, Size: 8, Rd: 0 } load && load.Rn == pointer &&
+            read(2) is { Op: A64Op.SubReg, Is64: true, SetFlags: true, Rd: A64Instruction.Zr, Rn: 0, Rm: 2, Amount: 0 } &&
+            read(3) is { Op: A64Op.BCond, Cond: 1 } miss && miss.Target == start + 28 &&
+            store is { Op: A64Op.Stlxr, Size: 8, Rd: 1, Ra: >= 3 and <= 17 } && store.Rn == pointer && store.Ra != pointer &&
+            read(5) is { Op: A64Op.Cbnz, Is64: false } retry && retry.Rd == store.Ra && retry.Target == start + 4 &&
+            read(6) is { Op: A64Op.B } done && done.Target == start + 32 &&
+            read(7).Op == A64Op.Clrex && read(8).Word == 0xd5033bbf && read(9).Word == 0xd65f03c0;
+    }
+
+    internal static bool class_init_return(ModelCodeContext context, FunctionRole role)
+    {
+        if (context.Image.Arch != CpuArch.Arm64 || context.IsManaged(role.Address) || !context.Image.IsCodeAddress(role.Address) ||
+            role.Sites < 100 || role.Share(SiteTrait.BehindFlag0) < 0.8 ||
+            role.Share(SiteTrait.ResultUsed) < 0.9 || !context.Image.TrySpan(role.Address, 32, out _)) return false;
+        var layout = KlassLayout.For(context.Model.Version, context.Image.PointerSize, context.Model.UnityVersion);
+        if (role.TopFlagOffset != layout.Bitflags && role.TopFlagOffset != layout.Bitflags + 1) return false;
+        A64Instruction read(int i) => A64Decoder.Decode(context.Image.U32(role.Address + (ulong)i * 4), role.Address + (ulong)i * 4);
+        byte saved = read(1).Rd;
+        return saved is >= 19 and <= 28 &&
+            read(0) is { Op: A64Op.Stp, Mode: A64Mode.PreIndex, Rn: A64Instruction.Sp, Ra: 30, Size: 8, Imm: -16, Vector: false } save && save.Rd == saved &&
+            copy_register(read(1), 0, saved) && read(2).Op == A64Op.Bl &&
+            read(3) is { Op: A64Op.Ldr, Rd: 0, Size: 4, Mode: A64Mode.Offset, Vector: false } field && field.Rn == saved && field.Imm == layout.CctorStarted - 4 &&
+            read(4) is { Op: A64Op.Cbnz, Rd: 0, Is64: false } failed && failed.Target == role.Address + 32 &&
+            copy_register(read(5), saved, 0) &&
+            read(6) is { Op: A64Op.Ldp, Mode: A64Mode.PostIndex, Rn: A64Instruction.Sp, Ra: 30, Size: 8, Imm: 16, Vector: false } restore &&
+            restore.Rd == saved && read(7).Word == 0xd65f03c0;
+    }
+
+    internal static bool managed_rethrow(ModelCodeContext context, ulong start, IReadOnlyDictionary<ulong, string> imports)
+    {
+        var image = context.Image;
+        if (image.Arch != CpuArch.Arm64 || image.PointerSize != 8 || (start & 3) != 0 ||
+            !image.IsCodeAddress(start) || context.IsManaged(start) || !image.TrySpan(start, 8, out _)) return false;
+        A64Instruction read(int i) => A64Decoder.Decode(image.U32(start + (ulong)i * 4), start + (ulong)i * 4);
+        if (read(0) is { Op: A64Op.Str, Mode: A64Mode.PreIndex, Rd: 30, Rn: A64Instruction.Sp, Size: 8, Imm: -16, Vector: false } &&
+            read(1) is { Op: A64Op.Bl } forward)
+        {
+            if (context.IsFunctionStart(start + 4) || context.IsManaged(forward.Target) || !image.IsCodeAddress(forward.Target)) return false;
+            start = forward.Target;
+        }
+        if (!image.TrySpan(start, 36, out _) || read(0) is not { Op: A64Op.Stp, Mode: A64Mode.PreIndex, Rn: A64Instruction.Sp, Ra: 30, Size: 8, Imm: -16, Vector: false } save ||
+            save.Rd is < 19 or > 28 || !copy_register(read(1), 0, save.Rd) || read(2).Word != 0x52800100 ||
+            read(3) is not { Op: A64Op.Bl } allocate || imports.GetValueOrDefault(allocate.Target) != "__cxa_allocate_exception" ||
+            read(4) is not { Op: A64Op.Adrp, Rd: 1 } page ||
+            read(5) is not { Op: A64Op.AddImm, Is64: true, SetFlags: false, Rn: 1, Rd: 1 } offset ||
+            !copy_register(read(6), A64Instruction.Zr, 2) ||
+            read(7) is not { Op: A64Op.Str, Mode: A64Mode.Offset, Rn: 0, Size: 8, Imm: 0, Vector: false } store || store.Rd != save.Rd ||
+            read(8) is not { Op: A64Op.Bl } raise || imports.GetValueOrDefault(raise.Target) != "__cxa_throw") return false;
+        var type_info = page.Target + (ulong)offset.Imm;
+        return type_info >= page.Target && image.IsMapped(type_info, 16) &&
+            image.TryCString(image.U64(type_info + 8), 64) == "22Il2CppExceptionWrapper";
     }
 
     private static readonly bool NoAccessors = Environment.GetEnvironmentVariable("REWIND_NO_ACCESSOR_SHAPES") != null;

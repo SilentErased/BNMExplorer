@@ -1,5 +1,6 @@
 {
   "Find class": { "prefix": "fc", "body": ["local ${1:cls} = find_class(\"${2:UnityEngine.GameObject}\")"], "description": "Resolve a managed class" },
+  "Mod patch": {"prefix": "modpatch", "body": ["local ${1:owner} = luabnm.mod({id=\"${2:demo.speed}\"})", "local ${3:handle} = ${1:owner}:patch(\"${4:Training}\", \"${5:Speed}\", \"${6:System.Int32}\", {", "\tprefix = function(ctx)", "\t\tctx.state = ctx:get(1)", "\tend,", "\tpostfix = function(ctx)", "\t\t${0:print(ctx.state, ctx.result)}", "\tend", "})"], "description": "Register a mod-owned prefix and postfix on the Unity main thread"},
   "Hook method": { "prefix": "hook", "body": ["hook_method(\"${1:Namespace.Class}\", \"${2:Method}\", ${3:0}, function(self${4})", "\t$0", "\treturn hook_original()", "end)"], "description": "Hook a managed method" },
   "On update": { "prefix": "upd", "body": ["on_update(function(dt)", "\t$0", "end)"], "description": "Run every frame on the main thread" },
   "Main thread": { "prefix": "mt", "body": ["main_thread(function()", "\t$0", "end)"], "description": "Run once on the Unity main thread" },

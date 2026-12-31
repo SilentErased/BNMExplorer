@@ -14,7 +14,7 @@ public enum FieldKind : byte
     GenericContainerIndex,
     /// <summary>Index into the parameter table; variable width from v39.</summary>
     ParameterIndex,
-    Bytes8,
+    Bytes8, U8, Index8, Index16,
 }
 
 /// <summary>Serialized widths of the index kinds that became variable-width in metadata v38/v39.</summary>
@@ -31,7 +31,8 @@ public readonly record struct IndexWidths(int Type, int TypeDef, int GenericCont
         FieldKind.TypeDefIndex => TypeDef,
         FieldKind.GenericContainerIndex => GenericContainer,
         FieldKind.ParameterIndex => Parameter,
-        FieldKind.I16 or FieldKind.U16 => 2,
+        FieldKind.U8 or FieldKind.Index8 => 1,
+        FieldKind.I16 or FieldKind.U16 or FieldKind.Index16 => 2,
         FieldKind.Bytes8 => 8,
         _ => 4,
     };
@@ -56,7 +57,7 @@ public readonly struct FieldAccessor
     public bool Exists => Offset >= 0;
 
     private bool IsIndex => Kind is FieldKind.TypeIndex or FieldKind.TypeDefIndex
-        or FieldKind.GenericContainerIndex or FieldKind.ParameterIndex;
+        or FieldKind.GenericContainerIndex or FieldKind.ParameterIndex or FieldKind.Index8 or FieldKind.Index16;
 
     /// <summary>Value as a signed int. Narrow indexes map their all-ones value to -1, as libil2cpp does.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

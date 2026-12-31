@@ -19,7 +19,7 @@ namespace Rewind.Web;
 [SupportedOSPlatform("browser")]
 public static partial class BrowserRecovery
 {
-    private const string engine_id = "bnm-rewind-full-analysis-9";
+    private const string engine_id = "bnm-rewind-full-analysis-11";
     private static readonly JsonSerializerOptions snapshot_options = new() { IncludeFields = true };
     public static void Main() { }
 
@@ -71,7 +71,9 @@ public static partial class BrowserRecovery
     public static string list_assemblies(byte[] metadata)
     {
         if (metadata.Length > 64 << 20 || !MetadataFile.HasMagic(metadata)) throw new InvalidDataException("Invalid IL2CPP metadata");
-        foreach (int layout in MetaVersion.Candidates(MetadataFile.ReadMajorVersion(metadata)))
+        int major = MetadataFile.ReadMajorVersion(metadata);
+        int[] layouts = major is >= 108 and <= 112 ? [major * 100] : MetaVersion.Candidates(major);
+        foreach (int layout in layouts)
         {
             try
             {
@@ -79,7 +81,7 @@ public static partial class BrowserRecovery
             }
             catch (MetadataFormatException) { }
         }
-        throw new InvalidDataException("Unsupported metadata layout");
+        throw new InvalidDataException($"Unsupported or invalid metadata layout v{major}");
     }
 
     [JSImport("request_batch", "rewind_host")]
@@ -122,7 +124,7 @@ public static partial class BrowserRecovery
         else if (!UnityVersion.TryParse(unity_text.Trim(), out unity)) throw new InvalidDataException("Expected Unity version like 2021.3.21f1");
         unity_text = unity.ToString();
         type_filter = type_filter.Trim();
-        if (assembly_name.Length > 65536 || type_filter.Length > 512 || mode is not ("fast" or "full" or "turbo")) throw new InvalidDataException("Invalid recovery scope or mode");
+        if (assembly_name.Length > 65536 || type_filter.Length > 512 || mode is not ("fast" or "full" or "turbo" or "dump")) throw new InvalidDataException("Invalid recovery scope or mode");
         var names_requested = assembly_name.Split(',', StringSplitOptions.TrimEntries)
             .Select(name => name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -154,7 +156,7 @@ public static partial class BrowserRecovery
             var resources = Assembly.GetExecutingAssembly();
             string helper_key = string.Join("/", engine_id, binary_hash, metadata_hash, unity_text);
             helper_cache? cached = null;
-            if (shared_snapshot.Length == 0)
+            if (mode != "dump" && shared_snapshot.Length == 0)
             {
                 string raw = await read_helpers(helper_key);
                 if (raw.Length is > 0 and <= 4194304)
@@ -169,7 +171,7 @@ public static partial class BrowserRecovery
                     catch (JsonException) { }
                 }
             }
-            if (shared_snapshot.Length == 0 && cached == null) foreach (string name in resources.GetManifestResourceNames())
+            if (mode != "dump" && shared_snapshot.Length == 0 && cached == null) foreach (string name in resources.GetManifestResourceNames())
             {
                 if (!name.EndsWith(".sig")) continue;
                 using Stream input = resources.GetManifestResourceStream(name)!;
@@ -190,6 +192,29 @@ public static partial class BrowserRecovery
             {
                 names_requested.ExceptWith(scope_assemblies.Select(a => a.Name));
                 if (names_requested.Count != 0) throw new InvalidDataException("Unknown assemblies: " + string.Join(", ", names_requested));
+            }
+            string output_dir = Path.Combine(working, "output");
+            if (mode == "dump")
+            {
+                if (type_filter.Length != 0) throw new InvalidDataException("Clear the type filter to export complete assemblies.");
+                Directory.CreateDirectory(output_dir);
+                Progress("Writing dump.cs");
+                new DumpWriter(model).Write(Path.Combine(output_dir, "dump.cs"), scope_set.Contains);
+                Progress("Building dummy DLLs");
+                var emitter = new AssemblyEmitter(model);
+                emitter.Build();
+                var written = emitter.Write(Path.Combine(output_dir, "DummyDll"), (done, total) => ProgressDetail("dummy_dlls", done, total), scope_set.Contains);
+                if (written.Count != scope_assemblies.Length) throw new InvalidDataException("Incomplete dummy DLL export. " + string.Join(" ", emitter.Warnings.TakeLast(3)));
+                var types = scope_assemblies.SelectMany(a => a.Types).ToArray();
+                var dump_summary = new
+                {
+                    engine_id, key, label, binary_hash, metadata_hash, unity = unity_text, assembly = assembly_name,
+                    type_filter, mode, metadata_version = model.Version / 100, assemblies_written = written.Count,
+                    type_count = types.Length, method_count = types.Sum(t => t.Methods.Length), warnings = emitter.Warnings,
+                    note = "Metadata declarations and placeholder DLLs only. No method bodies were recovered."
+                };
+                File.WriteAllText(Path.Combine(output_dir, "recovery-summary.json"), JsonSerializer.Serialize(dump_summary, snapshot_options));
+                return package_output(output_dir, 1);
             }
             bool matches(TypeDef type) => type.FullName.Contains(type_filter, StringComparison.OrdinalIgnoreCase);
             var filtered = type_filter.Length == 0 ? null : scope_assemblies.SelectMany(a => a.Types).Where(matches).ToHashSet();
@@ -274,7 +299,6 @@ public static partial class BrowserRecovery
                 launch(count, binary_hash, metadata_hash, method_shards, shared, JsonSerializer.Serialize(recovery_plan.Select(g => g.Length).ToArray()));
                 timings["share_program_ms"] = clock.ElapsedMilliseconds; clock.Restart();
             }
-            string output_dir = Path.Combine(working, "output");
             bool queued = method_shards && count > 1;
             async Task<int[]> next_batch()
             {
@@ -362,29 +386,34 @@ public static partial class BrowserRecovery
             }, new JsonSerializerOptions { WriteIndented = count == 1 });
             if (count > 1) collect(summary, File.ReadAllText(Path.Combine(output_dir, "recovery-report.tsv")));
             else File.WriteAllText(Path.Combine(output_dir, "recovery-summary.json"), summary);
-            Progress("Packaging recovered source and managed assemblies");
-            var files = Directory.EnumerateFiles(output_dir, "*", SearchOption.AllDirectories)
-                .Where(f => count == 1 || Path.GetDirectoryName(f) != output_dir).Order().ToArray();
-            using var buffer = new MemoryStream();
-            ProgressDetail("zip_files", 0, files.Length);
-            using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
-            {
-                for (int i = 0; i < files.Length; i++)
-                {
-                    string file = files[i];
-                    var entry = zip.CreateEntry(Path.GetRelativePath(output_dir, file).Replace('\\', '/'), CompressionLevel.Fastest);
-                    using (Stream src = File.OpenRead(file)) using (Stream dest = entry.Open()) src.CopyTo(dest);
-                    if (i % 256 == 0 || i + 1 == files.Length) ProgressDetail("zip_files", i + 1, files.Length);
-                }
-            }
-            pending_output = buffer.ToArray();
-            return pending_output.Length;
+            return package_output(output_dir, count);
         }
         finally
         {
             if (Directory.Exists(working)) Directory.Delete(working, true);
         }
     }
+    private static int package_output(string output_dir, int count)
+    {
+        Progress("Packaging output files");
+        var files = Directory.EnumerateFiles(output_dir, "*", SearchOption.AllDirectories)
+            .Where(f => count == 1 || Path.GetDirectoryName(f) != output_dir).Order().ToArray();
+        using var buffer = new MemoryStream();
+        ProgressDetail("zip_files", 0, files.Length);
+        using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
+        {
+            for (int i = 0; i < files.Length; i++)
+            {
+                string file = files[i];
+                var entry = zip.CreateEntry(Path.GetRelativePath(output_dir, file).Replace('\\', '/'), CompressionLevel.Fastest);
+                using (Stream src = File.OpenRead(file)) using (Stream dest = entry.Open()) src.CopyTo(dest);
+                if (i % 256 == 0 || i + 1 == files.Length) ProgressDetail("zip_files", i + 1, files.Length);
+            }
+        }
+        pending_output = buffer.ToArray();
+        return pending_output.Length;
+    }
+
     private const string merge_directory = "/tmp/rewind-merge";
     private const string source_directory = "/tmp/rewind-source";
 

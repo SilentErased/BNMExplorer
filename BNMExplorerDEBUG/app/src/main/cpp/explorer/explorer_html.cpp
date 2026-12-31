@@ -1352,7 +1352,7 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
 <dialog id="ue_menu" class="view_box" aria-label="Windows">
   <div class="view_top"><input id="view_search" type="search" class="inp" placeholder="Find a window or task" aria-label="Find a window or task"><button class="btn" onclick="ue('menu').close()">Close</button></div>
   <div id="view_list"></div>
-  <div class="view_tools"><button onclick="toggle_live_sync()">Live</button><button onclick="open_dump()">Dump scene</button><button onclick="toggle_freeze()">Toggle Freeze</button><button onclick="load_scene(true)">Refresh</button><button onclick="load_scene(true,true)">Full hierarchy</button><button onclick="download_dump()">C# dump</button><button onclick="download_dummy_dlls()">Dummy DLLs</button><button onclick="open_rewind_dump()">Full Game Analysis</button></div>
+  <div class="view_tools"><button onclick="toggle_live_sync()">Live</button><button onclick="open_dump()">Dump scene</button><button onclick="toggle_freeze()">Toggle Freeze</button><button onclick="load_scene(true)">Refresh</button><button onclick="load_scene(true,true)">Full hierarchy</button><button onclick="download_dump()">C# dump</button><button onclick="download_dummy_dlls()">Dummy DLLs</button><button onclick="open_rewind_dump()">Full Game Analysis</button><button onclick="open_metadata_dump()">Offline C# + DLLs</button></div>
 </dialog>
 <dialog id="view_help" class="view_box" aria-labelledby="help_title">
   <div class="view_top"><h2 id="help_title"></h2><button class="btn" onclick="this.closest('dialog').close()">Close</button></div>
@@ -1398,7 +1398,7 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">
     <label>Assemblies<input id="rewind-assembly" class="inp" value="*" placeholder="* or DLLs separated by commas" oninput="rewind_sync_scope()"></label>
     <label>Type filter<input id="rewind-type-filter" class="inp" placeholder="All types"></label>
-    <label>Mode<select id="rewind-mode" class="inp"><option value="full">Full</option><option value="fast" selected>Fast</option><option value="turbo">Turbo · skip inline recovery</option></select></label>
+    <label>Mode<select id="rewind-mode" class="inp"><option value="full">Full</option><option value="fast" selected>Fast</option><option value="turbo">Turbo · skip inline recovery</option><option value="dump">Dump.cs + Dummy DLLs</option></select></label>
   </div>
   <details id="rewind-picker" ontoggle="if(this.open)rewind_list_scope()">
     <summary>Choose assemblies · <span id="rewind-scope-count">All</span></summary>
@@ -1515,11 +1515,10 @@ body #ue_windows_dock{flex:none!important;min-width:42px;width:42px;font-size:19
               </div>
             </div>
             <input type="search" class="inp" id="sceneSearch" placeholder="Search loaded branches" oninput="schedule_scene_filter()">
-            <button class="btn" hidden onclick="load_scene(true,true)" title="Include persistent objects. This may pause the game.">Full hierarchy</button>
             <span id="scene-error" role="status"></span>
           </div>
 
-  <div class="ue_line"><button data-icon="scene" id="read-hierarchy" onclick="load_scene(true)">Read hierarchy</button><button data-icon="calls" id="ue_scene_live" onclick="toggle_live_sync()">Live</button><button data-icon="dump" onclick="open_dump()">Dump</button><button data-icon="ftrack" onclick="toggle_freeze()">Freeze</button></div>
+  <div class="ue_line" style="flex-wrap:wrap;height:auto;min-height:30px"><button data-icon="scene" id="read-hierarchy" onclick="load_scene(true)">Read hierarchy</button><button onclick="load_scene(true,true)" title="Include persistent objects. This may pause the game.">Full hierarchy</button><button data-icon="calls" id="ue_scene_live" onclick="toggle_live_sync()">Live</button><button data-icon="dump" onclick="open_dump()">Dump</button><button data-icon="ftrack" onclick="toggle_freeze()">Freeze</button></div>
   <div class="tree-wrap" id="scene-tree"></div>
 </section>
 <section class="ue insp">
@@ -2378,6 +2377,11 @@ async function fetch_branch(parent,more=false,repaint=true){
       const response=await fetch('/api/scene/branch?'+new URLSearchParams({parent,...page}));
       const result=await response.json();
       if(scene_requests.get(parent)!==token||legacy_mode)return;
+      if(parent==='0'&&(result.fallback==='full'||result.error==='Root enumeration unavailable. Use Full.')){
+        if(live_sync_active)toggle_live_sync();
+        await load_scene(false,true);
+        return false;
+      }
       if(!response.ok||result.error)throw Error(result.error||'Scene unavailable');
       items.push(...result.nodes);
       page=result.next;
@@ -2440,7 +2444,7 @@ async function load_scene(manual_reload,full=false){
       for(const row of items)row.expand=groups.has(row.addr);
       merge_branch(parent,items,null);
     }
-    document.getElementById('scene-error').textContent='';
+    document.getElementById('scene-error').textContent=manual_reload?'':'Using Full hierarchy. Live updates paused.';
     filter_scene();
   }catch(error){if(generation===scene_load_generation)document.getElementById('scene-error').textContent=error.message;}
 }
@@ -3236,7 +3240,8 @@ function rewind_sync_scope(){
 async function rewind_list_scope(){
   const request=++rewind_scope_request,list=rewind_el('scope-list');
   rewind_scope_worker?.terminate();rewind_scope_worker=null;
-  if(!list||!rewind_el('picker').open)return;
+  if(!list)return;
+  if(!rewind_el('picker').open){list.textContent='';return;}
   list.textContent='Reading assemblies…';
   try{
     let names;
@@ -3446,7 +3451,7 @@ async function rewind_session_message({data}){
     rewind_session_ready=true;
     const record=data.record,download=rewind_session_download;
     rewind_session_download=false;
-    rewind_finish_recovery(data.reused?'Exact input and recovery settings match saved result. No reanalysis needed.':'Recovery finished. See recovery-report.tsv for reconstruction gaps.',true);
+    rewind_finish_recovery(data.reused?'Exact input and recovery settings match saved result. No reanalysis needed.':record?.mode==='dump'?'Exported dump.cs and dummy DLLs. Open the ZIP in your local editor.':'Recovery finished. See recovery-report.tsv for reconstruction gaps.',true);
     if(!record||!(record.blob instanceof Blob))return;
     rewind_detach_source();
     if(download)rewind_download(record.blob);
@@ -3650,6 +3655,11 @@ async function rewind_method_summary(files,generation){
   try{
     const meta=JSON.parse(await summary.text());
     if(generation!==rewind_cache_generation||rewind_busy)return;
+    if(meta.mode==='dump'){
+      element.hidden=false;
+      element.textContent='Metadata v'+meta.metadata_version+' · '+meta.assemblies_written+' DLLs · '+meta.type_count+' types · '+meta.method_count+' method declarations';
+      return;
+    }
     const count=meta.ordinary_methods+meta.generic_shared;
     const emitted=meta.ordinary_gap_free+meta.ordinary_with_gaps+meta.generic_gap_free+meta.generic_with_gaps;
     if(!Number.isSafeInteger(count)||!Number.isSafeInteger(emitted)||emitted>count||emitted<0)return;
@@ -3677,8 +3687,9 @@ async function rewind_import_zip(input){
     const count=files.filter(item=>item.webkitRelativePath.startsWith('src/')&&item.name.endsWith('.cs')).length;
     if(meta.planned_methods!==undefined&&(!Number.isSafeInteger(meta.planned_methods)||meta.planned_methods<0||
        meta.planned_methods!==meta.ordinary_methods+meta.generic_shared||!(/^[0-9A-F]{64}$/.test(meta.method_set))))throw Error('Invalid method summary');
-    if(!count||count!==meta.source_types||meta.source_expected!==count||!/^bnm-rewind-full-analysis-\d+$/.test(meta.engine_id)||
-      !/^[0-9A-F]{64}$/.test(meta.key)||!['fast','full','turbo'].includes(meta.mode)||typeof meta.assembly!=='string'||typeof meta.type_filter!=='string'||typeof meta.unity!=='string')
+    const valid_sources=meta.mode==='dump'?files.some(f=>f.webkitRelativePath==='dump.cs')&&Number.isSafeInteger(meta.assemblies_written)&&meta.assemblies_written>0:count>0&&count===meta.source_types&&meta.source_expected===count;
+    if(!valid_sources||!/^bnm-rewind-full-analysis-\d+$/.test(meta.engine_id)||
+      !/^[0-9A-F]{64}$/.test(meta.key)||!['fast','full','turbo','dump'].includes(meta.mode)||typeof meta.assembly!=='string'||typeof meta.type_filter!=='string'||typeof meta.unity!=='string')
       throw Error('Incomplete or incompatible Rewind archive');
     const record={imported:true,blob:new Blob([file],{type:'application/zip'}),label:String(meta.label||file.name),key:meta.key,assembly:meta.assembly,
       unity:meta.unity,type_filter:meta.type_filter,mode:meta.mode,created:Date.now()};
@@ -3686,7 +3697,7 @@ async function rewind_import_zip(input){
     rewind_set_scope(record.assembly);
     rewind_el('reuse').checked=true;rewind_el('filter').value='';
     rewind_files=files;rewind_filter_files();
-    status.textContent='Imported '+count.toLocaleString()+' sources · '+file.name;
+    status.textContent=meta.mode==='dump'?'Imported dump.cs and dummy DLL archive': 'Imported '+count.toLocaleString()+' sources · '+file.name;
     rewind_source_record_request=null;rewind_source_index_request=null;
     rewind_directories.set(record.blob,Promise.resolve(files));
     if(rewind_el('methods'))rewind_el('methods').hidden=true;
@@ -3702,6 +3713,7 @@ async function start_rewind_recovery(){
   const apk=manual?rewind_el('apk').files[0]:null,binary=manual?rewind_el('binary').files[0]:null,metadata=manual?rewind_el('metadata').files[0]:null;
   const registered=manual?null:rewind_registered;
   const unity=registered?registered.unity:rewind_el('unity').value.trim(),assembly=rewind_el('assembly').value.trim(),type_filter=rewind_el('type-filter').value.trim(),mode=rewind_el('mode').value;
+  if(mode==='dump'&&type_filter){status.textContent='Clear the type filter to export complete assemblies.';return;}
   if(!manual&&!registered){status.textContent=rewind_auto_pending?'Preparing files… Wait for readiness.':'Automatic input unavailable. '+(rewind_reason_text[rewind_auto_reason]||'No package files.')+' Try Manual.';return;}
   if(!assembly||(!registered&&!apk&&(!binary||!metadata))||(apk&&(binary||metadata))){status.textContent='Select one APK or matching pair, and enter an assembly (* for all).';return;}
   if((apk&&apk.size>1024*1024*1024)||(binary&&binary.size>256*1024*1024)||(metadata&&metadata.size>64*1024*1024)){status.textContent='Browser limits: 1 GiB APK, 256 MiB native binary, 64 MiB metadata.';return;}
@@ -3729,6 +3741,15 @@ async function rewind_pair(local){
     if(!local)rewind_check_engine();
   }catch{output.textContent=local?'Code unavailable':'Pairing failed. Request a new code.';}
   finally{button.disabled=false;}
+}
+function open_metadata_dump(scope='*'){
+  document.getElementById('ue_menu')?.close();
+  open_rewind_dump();
+  if(rewind_busy)return;
+  rewind_el('mode').value='dump';
+  rewind_el('type-filter').value='';
+  rewind_set_scope(scope);
+  rewind_set_input_mode('manual');
 }
 function open_rewind_dump(){
   const panel=rewind_el('panel');
@@ -4123,26 +4144,67 @@ async function rewind_open_selected(){
   catch(error){if(generation===rewind_generation)status.textContent='Could not read file: '+error.message;}
 }
 
+function assembly_export_prompt(message,can_resume){
+  return new Promise(resolve=>{
+    const panel=document.createElement('dialog');
+    panel.className='view_box';
+    panel.style.cssText='max-width:min(460px,94vw);height:auto;padding:16px';
+    const title=document.createElement('strong'),detail=document.createElement('p'),actions=document.createElement('div');
+    title.textContent=can_resume?'Assembly export paused':'Assembly export unavailable';
+    detail.textContent=message;
+    actions.style.cssText='display:flex;flex-wrap:wrap;gap:8px';
+    const add=(name,value)=>{
+      const button=document.createElement('button');
+      button.className=value==='cancel'?'btn':'btn btn-org';
+      button.textContent=name;
+      button.onclick=()=>panel.close(value);
+      actions.append(button);
+    };
+    add(can_resume?'Re-enable and retry':'Retry','retry');
+    add('Offline C# + DLLs','offline');
+    add('Cancel','cancel');
+    panel.append(title,detail,actions);
+    panel.onclose=()=>{panel.remove();resolve(panel.returnValue);};
+    document.body.append(panel);
+    panel.showModal();
+  });
+}
+
+async function assembly_download(endpoint,filename,scope='*'){
+  for(;;){
+    try{
+      const response=await fetch(endpoint,{cache:'no-store'});
+      if(response.ok){
+        const blob=await response.blob();
+        if(!blob.size)throw Error('The server returned an empty export.');
+        const url=URL.createObjectURL(blob);
+        const link=document.createElement('a');
+        link.href=url;link.download=filename;
+        document.body.append(link);link.click();link.remove();
+        setTimeout(()=>URL.revokeObjectURL(url),1000);
+        return true;
+      }
+      const text=await response.text();
+      let info={};
+      try{info=JSON.parse(text);}catch{}
+      const paused=response.status===409&&info.feature==='assembly'&&info.can_resume===true;
+      const action=await assembly_export_prompt(info.error||text||'HTTP '+response.status,paused);
+      if(action==='offline'){open_metadata_dump(scope);return true;}
+      if(action!=='retry')return false;
+      if(paused){
+        const resume=await fetch('/api/recovery?feature=assembly',{method:'POST'});
+        if(!resume.ok){
+          const failure=await resume.json().catch(()=>({}));
+          throw Error(failure.error||'Cannot re-enable assembly exports.');
+        }
+        document.querySelector('[data-recovery-feature="assembly"]')?.remove();
+      }
+    }catch(error){notice('Export failed. '+error.message);return false;}
+  }
+}
 async function download_dump(){
   const advanced=!!document.getElementById('dump-advanced')?.checked;
-  const endpoint=advanced?'/api/dump?advanced=1':'/api/dump';
-  try{
-    const response=await fetch(endpoint);
-    if(!response.ok){
-      const message=await response.text();
-      notice(message||('Dump failed: HTTP '+response.status));
-      return;
-    }
-    const blob=await response.blob();
-    const object_url=URL.createObjectURL(blob);
-    const link=document.createElement('a');
-    link.href=object_url;
-    link.download='dump.cs';
-    link.click();
-    setTimeout(()=>URL.revokeObjectURL(object_url),1000);
-  }catch(error){
-    notice('Dump failed: '+error.message);
-  }
+  return assembly_download(advanced?'/api/dump?advanced=1':'/api/dump','dump.cs');
 }
 
 async function download_dummy_dlls(){
@@ -4151,7 +4213,7 @@ async function download_dummy_dlls(){
   if(!response.ok){notice('Cannot read loaded assemblies');return;}
   let assemblies;
   try{assemblies=await response.json();}catch(e){notice('Invalid assembly list');return;}
-  if(!Array.isArray(assemblies)||!assemblies.length){notice('No loaded assemblies found');return;}
+  if(!Array.isArray(assemblies)||!assemblies.length){notice('No live assemblies. Try Offline C# + DLLs from the Windows menu.');return;}
   const overlay=document.createElement('div');
   Object.assign(overlay.style,{position:'fixed',inset:'0',zIndex:'10000',background:'rgba(0,0,0,.72)',display:'flex',alignItems:'center',justifyContent:'center',padding:'12px'});
   const panel=document.createElement('div');
@@ -4213,13 +4275,16 @@ async function download_dummy_dlls(){
   footer.style.cssText='display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--brd)';
   const cancel=document.createElement('button');cancel.className='btn';cancel.textContent='Cancel';cancel.onclick=()=>overlay.remove();
   const download=document.createElement('button');download.className='btn btn-grn';download.textContent='Download ZIP';
-  download.onclick=()=>{
+  download.onclick=async()=>{
     const selected=rows.filter(x=>x.check.checked).map(x=>x.name.textContent);
     if(!selected.length){notice('Select at least one assembly');return;}
-    const link=document.createElement('a');
     const advanced=advancedCheck.checked;
-    link.href='/api/dump/dummy.zip?include='+encodeURIComponent(selected.join(','))+(advanced?'&advanced=1':'');
-    link.download=advanced?'BNMExplorer-DummyDll-Advanced.zip':'BNMExplorer-DummyDll.zip';document.body.appendChild(link);link.click();link.remove();overlay.remove();
+    const scope=selected.join(',');
+    const endpoint='/api/dump/dummy.zip?include='+encodeURIComponent(scope)+(advanced?'&advanced=1':'');
+    download.disabled=true;
+    try{
+      if(await assembly_download(endpoint,advanced?'BNMExplorer-DummyDll-Advanced.zip':'BNMExplorer-DummyDll.zip',scope))overlay.remove();
+    }finally{download.disabled=false;}
   };
   footer.append(count,cancel,download);
   panel.append(header,note,advancedRow,tools,list,footer);overlay.appendChild(panel);
@@ -6849,6 +6914,7 @@ async function show_recovery(){
   if(!blocked)return;
   for(const [feature,note] of Object.entries(blocked)){
     const row=document.createElement('div'),button=document.createElement('button');
+    row.dataset.recoveryFeature=feature;
     row.textContent='Previous session ended during '+note+'. Feature paused. ';
     button.className='btn btn-org';
     button.textContent='Re-enable '+feature;

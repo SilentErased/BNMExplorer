@@ -55,8 +55,9 @@ public static class MetaVersion
     public const int V29_0 = 2900, V29_1 = 2910;
     public const int V31_0 = 3100, V31_1 = 3110;
     public const int V35 = 3500, V38 = 3800, V39 = 3900;
+    public const int V104 = 10400, V105 = 10500, V106 = 10600, V107 = 10700, V108 = 10800, V112 = 11200;
 
-    public const int MinSupportedMajor = 24, MaxSupportedMajor = 39;
+    public const int MinSupportedMajor = 24, MaxSupportedMajor = 107;
 
     public static string Describe(int v) => v % 100 == 0 ? (v / 100).ToString() : $"{v / 100}.{(v % 10 == 0 ? v % 100 / 10 : v % 100)}";
 
@@ -70,6 +71,10 @@ public static class MetaVersion
         35 => [V35],
         38 => [V38],
         39 => [V39],
+        104 => [V104],
+        105 => [V105],
+        106 => [V106],
+        107 => [V107],
         _ => major is > 24 and < 39 ? [major * 100] : [],
     };
 

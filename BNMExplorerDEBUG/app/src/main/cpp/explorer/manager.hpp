@@ -216,13 +216,12 @@ static void register_manager_routes(httplib::Server& svr) {
     });
     svr.Post("/api/recovery", +[](const httplib::Request& req, httplib::Response& res) {
         auto key = req.get_param_value("feature");
-        std::lock_guard lock(journal_mutex);
-        if (!journal_blocked.count(key) || (unlink((journal_root + key).c_str()) && errno != ENOENT)) {
+        if (int error = journal_resume(key)) {
             res.status = 409;
-            res.set_content(R"({"error":"Marker unavailable. Refresh recovery status."})", "application/json");
+            std::string detail = error == ENOENT ? "No paused operation. Retry the export." : std::strerror(error);
+            res.set_content(nlohmann::json{{"error", detail}}.dump(), "application/json");
             return;
         }
-        journal_blocked.erase(key);
         res.set_content(R"({"ok":true})", "application/json");
     });
     svr.Get("/api/manager", +[](const httplib::Request&, httplib::Response& res) {

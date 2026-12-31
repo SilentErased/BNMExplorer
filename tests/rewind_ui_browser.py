@@ -76,6 +76,34 @@ try:
         browser = playwright.chromium.launch(executable_path=os.environ.get('CHROMIUM'), args=['--no-sandbox'])
         page = browser.new_page()
         page.goto(f'http://127.0.0.1:{server.server_port}/')
+        attempts = []
+        def export_route(route):
+            request = route.request
+            attempts.append((request.method, request.url.split('/api/')[-1]))
+            if request.method == 'POST':
+                route.fulfill(json={'ok': True})
+            elif len(attempts) == 1:
+                route.fulfill(status=409,json={'feature':'assembly','can_resume':True,'error':'Interrupted'})
+            elif len(attempts) == 3:
+                route.fulfill(body='test')
+            else:
+                route.fulfill(status=507,json={'feature':'assembly','can_resume':False,'error':'No space left'})
+        page.route('**/api/**',export_route)
+        page.evaluate("void assembly_download('/api/dump','dump.cs')")
+        with page.expect_download() as downloaded:
+            page.get_by_text('Re-enable and retry',exact=True).click()
+        assert downloaded.value.suggested_filename=='dump.cs'
+        assert attempts==[('GET','dump'),('POST','recovery?feature=assembly'),('GET','dump')]
+        page.evaluate("void assembly_download('/api/dump/dummy.zip','dummy.zip','Game.dll')")
+        page.get_by_text('No space left',exact=True).wait_for()
+        assert not page.get_by_text('Re-enable and retry',exact=True).count()
+        page.get_by_text('Offline C# + DLLs',exact=True).click()
+        page.locator('#rewind-panel').wait_for()
+        assert page.locator('#rewind-mode').input_value()=='dump'
+        assert page.locator('#rewind-assembly').input_value()=='Game.dll'
+        assert len(attempts)==4
+        page.unroute('**/api/**',export_route)
+        page.reload()
         page.locator('#open').click()
         page.wait_for_function("document.getElementById('rewind-cache-status').textContent==='No saved recovery.'")
         page.locator('#rewind-picker summary').click()

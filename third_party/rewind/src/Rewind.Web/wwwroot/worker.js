@@ -2,7 +2,7 @@ import {dotnet} from './_framework/dotnet.js';
 import {read_apk_metadata,read_apk,read_local,read_registered} from './apk.js';
 import {worker_count,combine_summary,join_archives,source_plan,aggregate_progress} from './parallel.js';
 
-const checkpoint_version=9;
+const checkpoint_version=11;
 let pending_batch=null;
 function request_batch(){
   return new Promise((resolve,reject)=>{
@@ -191,7 +191,7 @@ async function recover(data){
   if(checkpoint&&(checkpoint.version!==checkpoint_version||!valid_totals(checkpoint.recovery_totals,checkpoint.count)||!checkpoint.dynamic&&Object.entries(checkpoint.parts||{}).some(([index,part])=>part&&methods_in(part)!==checkpoint.recovery_totals[index]))){
     checkpoint=null;self.postMessage({kind:'checkpoint_reset'});
   }
-  let requested=checkpoint?.count||worker_count(data,navigator);
+  let requested=data.mode==='dump'?1:checkpoint?.count||worker_count(data,navigator);
   for(;;){
     const peers=[],jobs=[],records=[];
     let count=1,method_shards=false,stage='recover',single_source=false;

@@ -101,15 +101,16 @@ public sealed class KlassLayout
         Ptr();                          // interopData
         Ptr();                          // klass
         k.Fields = Ptr();               // fields
-        Ptr();                          // events
-        Ptr();                          // properties
-        Ptr();                          // methods
-        Ptr();                          // nestedTypes
-        Ptr();                          // implementedInterfaces
+        bool late_member_tables = version is MetaVersion.V106 or MetaVersion.V107;
+        if (!late_member_tables) Field(2 * p, p);
+        Ptr();
+        if (!late_member_tables) Ptr();
+        Ptr();
         k.InterfaceOffsets = Ptr();
         k.StaticFields = Ptr();
         k.RgctxData = Ptr();
         k.TypeHierarchy = Ptr();
+        if (late_member_tables) Field(3 * p, p);
         Ptr();                          // unity_user_data
         if (shape.HandleIsPointer) Ptr(); else U32(); // initializationExceptionGCHandle
         k.CctorStarted = U32();

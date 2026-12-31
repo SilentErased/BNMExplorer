@@ -2868,6 +2868,13 @@ namespace BNM_APP_NAMESPACE {
 #include "explorer/scene_branch.hpp"
 #include "explorer/scene_dump.hpp"
 #include "explorer/dummy_dll.hpp"
+
+static void assembly_export_error(httplib::Response& res, const explorer_storage::journal_scope& operation) {
+    res.status = operation.interrupted ? 409 : operation.storage_error == ENOSPC ? 507 : 503;
+    res.set_content(nlohmann::json{{"error", operation.message()}, {"feature", "assembly"},
+        {"can_resume", operation.interrupted}, {"storage_error", operation.storage_error}}.dump(), "application/json");
+}
+
 #include "explorer/calls.hpp"
 
 static native_view::source native_source() {
@@ -4173,7 +4180,7 @@ static nlohmann::json native_edit(const std::string& action, const std::string& 
 
         svr.Get("/api/dump",+[](const httplib::Request& req, httplib::Response& res) {
             journal_scope operation("assembly");
-            if (!operation.ok) { res.status = 409; res.set_content(R"({"error":"Paused. Check recovery and workspace storage."})", "application/json"); return; }
+            if (!operation.ok) { assembly_export_error(res, operation); return; }
             il2cpp_thread_scope thread_scope;
             std::set<std::string> include_names = dummy_parse_name_set(req.get_param_value("include"));
             std::set<std::string> exclude_names = dummy_parse_name_set(req.get_param_value("exclude"));
@@ -4289,7 +4296,7 @@ static nlohmann::json native_edit(const std::string& action, const std::string& 
 #else
         svr.Get("/api/dump/dummy.zip",+[](const httplib::Request& req, httplib::Response& res) {
             journal_scope operation("assembly");
-            if (!operation.ok) { res.status = 409; res.set_content(R"({"error":"Paused. Check recovery and workspace storage."})", "application/json"); return; }
+            if (!operation.ok) { assembly_export_error(res, operation); return; }
             il2cpp_thread_scope thread_scope;
             std::set<std::string> include_names = dummy_parse_name_set(req.get_param_value("include"));
             std::set<std::string> exclude_names = dummy_parse_name_set(req.get_param_value("exclude"));

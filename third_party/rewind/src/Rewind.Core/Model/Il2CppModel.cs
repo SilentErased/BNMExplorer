@@ -86,13 +86,18 @@ public sealed class Il2CppModel
                 "tool does not attempt to undo.", notStandardFormat: true);
 
         int major = MetadataFile.ReadMajorVersion(metadataBytes);
-        if (major < MetaVersion.MinSupportedMajor || major > MetaVersion.MaxSupportedMajor)
+        if (major is >= 108 and <= 112)
+            throw new MetadataFormatException($"Metadata v{major} supports assembly listing only. Its binary layout is not supported for export.");
+        var layouts = MetaVersion.Candidates(major);
+        if (layouts.Length == 0)
             throw new MetadataFormatException(
-                $"Metadata version {major} is not supported (supported: {MetaVersion.MinSupportedMajor}-{MetaVersion.MaxSupportedMajor}).");
+                $"Metadata version {major} is not supported (supported: {MetaVersion.MinSupportedMajor}-39 and Unity 6000.5 v104-{MetaVersion.MaxSupportedMajor}).");
+        if (major >= 104 && (unity is not { Major: 6000, Minor: 5 }))
+            throw new MetadataFormatException($"Metadata v{major} requires the Unity 6000.5 layout. Enter the matching Unity version.");
 
         var candidates = new List<int>();
         if (unity is { } u && MetaVersion.FromUnity(major, u) is { } exact) candidates.Add(exact);
-        foreach (int c in MetaVersion.Candidates(major))
+        foreach (int c in layouts)
             if (!candidates.Contains(c))
                 candidates.Add(c);
 

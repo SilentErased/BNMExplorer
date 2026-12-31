@@ -83,6 +83,14 @@ function check_progress(events){
 }
 check_progress(messages.slice(0,progress_start));
 check_progress(messages.slice(progress_start));
+assert.equal(meta.version,11);
+const stale_start=messages.length;
+const stale_workers=workers.length;
+await create().onmessage({data:{input,workers:2,assembly:'Game',mode:'full',checkpoint:{...meta,version:10,parts:[saved,null]}}});
+assert(messages.slice(stale_start).some(m=>m.kind==='checkpoint_reset'));
+assert.equal(messages.at(-1).kind,'result');
+assert(workers[stale_workers].commands.includes('recover'));
+check_progress(messages.slice(stale_start));
 for(const count of [1,4,8,16]){
   const start=messages.length;
   await create().onmessage({data:{input,workers:count,assembly:'Game',mode:'full'}});

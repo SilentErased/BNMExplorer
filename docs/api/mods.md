@@ -70,6 +70,26 @@ L6 | Muted | Pause, ignore or stale generation. Check callback_errors and reente
 native.resolve(query), native.read(query), native.disasm(query) -> table
 ~~~
 
+### C# dump and dummy DLLs
+
+For a live session, choose `C# dump` or `Dummy DLLs` in Windows. If an earlier assembly export was interrupted, choose `Re-enable and retry` once. This clears only the assembly marker. If the game stopped during the last attempt, use the offline option. For a storage error, check free space and write access to the app workspace.
+
+Choose `Offline C# + DLLs` in Windows or `Dump.cs + Dummy DLLs` under Full Game Analysis. For manual input, extract `libil2cpp.so` from its ZIP first. Select the matching `global-metadata.dat` and enter the exact Unity version. Select whole assemblies or leave `*` to include all of them. Clear the type filter and press `Recover ZIP`.
+
+The ZIP contains `dump.cs`, placeholder assemblies in `DummyDll/` and `recovery-summary.json`. Large listings may exceed the browser preview limit. Open them from the downloaded ZIP. Choose Turbo, Fast or Full for method recovery.
+
+### Metadata compatibility
+
+Unity 6000.5.1f1 with ARM64 metadata v107 was tested with a matching file pair. Layouts v104-v106 have synthetic parser tests only. A Unity 6000.6 v107 build uses a different binary layout. The assembly picker can read v108-v112 header layouts in synthetic tests. Export for those versions is unavailable.
+
+### Full Game Analysis
+
+Choose matching ARM64 binary and metadata files from one build. Enter its Unity version. Select one assembly such as `Assembly-CSharp` and leave Type filter empty to include all its types. Choose `Turbo` and press `Recover ZIP`. Turbo skips inline recovery. If a method is missing logic that the compiler inlined, compare it with Full.
+
+Open `recovery-summary.json` to check the engine, mode, assembly, input hashes and method set. Compare runs only when the inputs and method set match. Engine 11 starts fresh on older checkpoints. Run Recover ZIP again to apply the Unity 6000.5 class layout fix. The assembly picker chooses which method bodies to recover. Rewind reads type and member definitions from all input assemblies first. Select a dependency too if you want to inspect its implementation. Opening a saved ZIP shows its existing results.
+
+Read the C# in `src/` alongside `recovery-report.tsv`. A method without a reported gap can still contain a placeholder such as `__Rewind.Opaque`. Check the actual branch or value before relying on it. The summary counts methods, not recovered source lines.
+
 ### Find a method
 
 Open in Native accepts a hex address, `libil2cpp.so+0x...` or `Class.Method`. Select Methods and scroll to load entries by address. Game analysis reads the libil2cpp.so method index in pages of 80, up to 200,000 entries. Search by type, method or address. The dropdown lists the 50 largest types. Cancel stops further pages. This covers indexed methods only.
@@ -133,7 +153,7 @@ Use a unique `id`. A second registration unloads the previous owner. `on_load` e
 
 Cleanup callbacks and owned resources release in reverse registration order on manual unload or a main-thread workspace restart, Stop or Reset. Exceptions in one cleanup are logged and later callbacks still run.
 
-If Unity is unavailable the runtime reports skipped cleanup. Use an explicit release function for custom handles. Plain global tasks and hooks are outside this ownership model.
+If Unity is unavailable the runtime reports skipped cleanup. Use an explicit release function for custom handles. Unload removes `mod:patch` registrations before cleanup callbacks. Plain global tasks and standalone `hook_method` calls are outside this ownership model.
 
 Use `mod.log.info`, `mod.log.warn`, `mod.log.error` and `mod.log.once(key,text)`. Identical consecutive messages within a second are summarized on the next output. `luabnm_capabilities().extensions` lists individual entry points.
 

@@ -1,5 +1,5 @@
 #pragma once
-static constexpr char mods_lua[] = R"BNMAPP(local traceback, package_name = ...
+static constexpr char mods_lua[] = R"BNMAPP(local traceback, package_name, native = ...
 local mods, events, jobs, exports = {}, {}, {}, {}
 local pumping = false
 local pump, current, previous, frame = nil, nil, nil, 0
@@ -207,6 +207,7 @@ end
 function methods:unload()
     if self.closed then return end
     self.closed=true
+    self:unpatch_all()
     for i=#self.cleanup,1,-1 do call(self,"unload",self.cleanup[i]) end
     save(self)
     self.cleanup={}
@@ -290,6 +291,331 @@ function methods:prefs(group)
 end
 local function id_valid(id)
     return type(id)=="string" and #id<=96 and id:match("^[%w_][%w_.-]*$")
+end
+local chains = {}
+local describe, install, inspect, remove = hook_signature, hook_method, get_hook, unhook_method
+local original, read_ref, write_ref, null = hook_original, hook_get_ref, hook_set_ref, HOOK_NULL
+local function live(chain)
+    local info = inspect(chain.id)
+    return info and info.active and info.revision == chain.revision
+end
+local function detach(chain)
+    if chains[chain.id] == chain then chains[chain.id] = nil end
+    for _, item in ipairs(chain.order) do item.dead = true end
+    chain.order = {}
+end
+local function patch_order(chain, item)
+    local pending, order = {}, {}
+    for _, other in ipairs(chain.order) do
+        if not other.dead then
+            assert(not item or other.mod ~= item.mod, "this mod already patches the method")
+            pending[#pending+1] = other
+        end
+    end
+    if item then pending[#pending+1] = item end
+    while #pending > 0 do
+        local best
+        for i, candidate in ipairs(pending) do
+            local blocked = false
+            for _, other in ipairs(pending) do
+                if candidate.after[other.mod.id] or other.before[candidate.mod.id] then
+                    blocked = true
+                    break
+                end
+            end
+            if not blocked and (not best or candidate.priority > pending[best].priority or
+                candidate.priority == pending[best].priority and candidate.serial < pending[best].serial) then
+                best = i
+            end
+        end
+        assert(best, "patch ordering cycle for " .. chain.info.signature)
+        order[#order+1] = table.remove(pending, best)
+    end
+    return order
+end
+local function cancel_patch(item)
+    if item.dead then return false end
+    local chain = item.chain
+    if not live(chain) then detach(chain) return false end
+    item.dead = true
+    chain.order = patch_order(chain)
+    if #chain.order == 0 then
+        detach(chain)
+        remove(chain.id)
+    end
+    return true
+end
+function methods:unpatch_all()
+    local n = 0
+    for _, chain in pairs(chains) do
+        for _, item in ipairs(chain.order) do
+            if item.mod == self and cancel_patch(item) then n = n + 1 end
+        end
+    end
+    return n
+end
+local function constraints(ids)
+    if ids == nil then return {} end
+    assert(type(ids) == "table", "before and after require lists of mod IDs")
+    local set = {}
+    for i, id in pairs(ids) do
+        assert(type(i) == "number" and i >= 1 and i % 1 == 0 and id_valid(id), "invalid patch ordering list")
+        set[id] = true
+    end
+    return set
+end
+local function copy_value(value)
+    if value == null then return nil end
+    if type(value) ~= "table" then return value end
+    local out = {}
+    for k,v in pairs(value) do out[k] = v end
+    local mt = getmetatable(value)
+    if type(mt) == "table" then setmetatable(out, mt) end
+    return out
+end
+local context, active_phase = {}, nil
+local function phase_of(ctx)
+    assert(active_phase and active_phase.ctx == ctx and native.in_phase(), "patch context expired")
+    return active_phase
+end
+local function parameter(s, index)
+    return assert(s.frame.info.parameters[index], "parameter index excludes self and starts at 1")
+end
+local function input(s, index)
+    if s.changes and s.changes[index] ~= nil then return s.changes[index] end
+    return s.frame.args[index + s.frame.offset]
+end
+function context:get(index, field)
+    local s = phase_of(self)
+    if parameter(s,index).mode ~= "value" then
+        if field ~= nil then return read_ref(index,field) end
+        return read_ref(index)
+    end
+    local v = input(s,index)
+    if field ~= nil then return native.value(index,v,field) end
+    return copy_value(v)
+end
+function context:set(index, ...)
+    local s = phase_of(self)
+    assert(s.name ~= "finalizer", "finalizer is read-only")
+    if parameter(s,index).mode ~= "value" then return write_ref(index,...) end
+    assert(s.name == "prefix", "by-value inputs can only change in prefix")
+    local n = select("#",...)
+    assert(n == 1 or n == 2, "expected value or field and value")
+    s.changes = s.changes or {}
+    if n == 1 then s.changes[index] = native.value(index,...)
+    else s.changes[index] = native.value(index,input(s,index),...) end
+end
+function context:get_result(field)
+    local s = phase_of(self)
+    if field ~= nil then return native.value(0,s.result,field) end
+    return copy_value(s.result)
+end
+function context:set_result(...)
+    local s = phase_of(self)
+    assert(s.name ~= "finalizer" and s.frame.info.return_type ~= "void", "result is read-only or void")
+    local n = select("#",...)
+    assert(n == 1 or n == 2, "expected value or field and value")
+    if n == 1 then s.result = native.value(0,...)
+    else s.result = native.value(0,s.result,...) end
+    s.changed = true
+end
+function context:skip(...)
+    local s = phase_of(self)
+    assert(s.name == "prefix" or s.name == "replace", "skip requires a prefix or replacement")
+    if select("#",...) > 0 then self:set_result(...) end
+    s.skip = true
+end
+local context_mt = {
+    __metatable = false,
+    __index = function(ctx, key)
+        local fn = context[key]
+        if fn then return fn end
+        local s = phase_of(ctx)
+        if key == "result" then return copy_value(s.result) end
+        if key == "phase" then return s.name end
+        if key == "owner" then return s.item.mod.id end
+        if key == "signature" then return s.frame.info.signature end
+        if key == "argc" then return s.frame.info.param_count end
+        if key == "instance" and s.frame.offset == 1 then return s.frame.args[1] end
+        if key == "ran_original" then return s.frame.ran end
+        if key == "skipped" then return s.frame.skipped end
+        if key == "error" then return s.error or s.frame.error end
+        if key == "state" then return s.state end
+    end,
+    __newindex = function(ctx, key, value)
+        if key == "result" then return context.set_result(ctx,value) end
+        if key == "state" then phase_of(ctx).state=value return end
+        error("unknown or read-only patch property: "..tostring(key))
+    end
+}
+local function invoke_phase(s)
+    local value = s.item[s.name](s.ctx)
+    if s.item.dead or s.item.mod.closed or not s.item.enabled then error("patch removed during callback") end
+    if s.name == "replace" then
+        if value ~= nil then s.ctx:set_result(value) end
+        s.skip = true
+    elseif s.name == "prefix" and value == false then s.skip = true end
+    if s.skip then
+        assert(s.frame.info.return_type == "void" or s.changed, "skipping a non-void method requires a result")
+        native.check_outputs()
+    end
+end
+local function run_phase(s, name)
+    local item, frame = s.item, s.frame
+    if not item[name] or item.dead or not item.enabled or item.mod.closed then return end
+    s.name,s.result,s.changed,s.skip,s.changes = name,frame.result,false,false,nil
+    active_phase = s
+    local ok, err = native.phase(name == "finalizer",invoke_phase,s)
+    active_phase = nil
+    if item.dead or not item.enabled then return end
+    if not ok then
+        s.error = type(err) == "string" and err or "patch callback failed"
+        item.last_error = s.error
+        item.mod.log.error(frame.info.signature.." "..name.." "..s.error)
+        return
+    end
+    if s.changes then
+        for index,value in pairs(s.changes) do
+            local slot = index + frame.offset
+            frame.args[slot] = value
+            frame.edits = frame.edits or {}
+            frame.edits[slot] = value
+            if slot > frame.last then frame.last = slot end
+        end
+    end
+    if s.changed then frame.result,frame.changed = s.result,true end
+    if s.skip then frame.skipped = true end
+end
+local function run_body(frame)
+    if not frame.edits then return original() end
+    for i=1,frame.last do
+        if frame.edits[i] == nil then frame.edits[i] = native.keep end
+    end
+    return original(unpack(frame.edits,1,frame.last))
+end
+local function dispatch(chain,...)
+    if not is_main_thread() then return end
+    local order = chain.order
+    local first = 1
+    while order[first] and not order[first].enabled do first = first + 1 end
+    if not order[first] then return end
+    local frame = {args={...}, info=chain.info, offset=chain.info.is_static and 0 or 1,
+        ran=false, skipped=false, last=0}
+    local calls = {}
+    for i=first,#order do
+        local item = order[i]
+        if item.enabled and not item.dead and not item.mod.closed then
+            local s = {ctx=setmetatable({},context_mt), item=item, frame=frame}
+            calls[i] = s
+            item.calls = item.calls + 1
+            if not frame.skipped then
+                run_phase(s,"prefix")
+                if not s.error and not frame.skipped then run_phase(s,"replace") end
+            end
+        end
+    end
+    if not frame.skipped then
+        local ok, result = pcall(run_body,frame)
+        if ok then frame.ran,frame.result,frame.changed = true,result,false
+        else frame.error = result end
+    end
+    for i=#order,first,-1 do
+        local s = calls[i]
+        if s and not s.error and not frame.error then run_phase(s,"postfix") end
+    end
+    for i=#order,first,-1 do
+        local s = calls[i]
+        if s then
+            run_phase(s,"finalizer")
+            local item = s.item
+            item.failures = s.error and item.failures + 1 or 0
+            if item.failures >= 3 and item.enabled then
+                item.enabled = false
+                item.mod.log.warn("Disabled patch for "..frame.info.signature)
+            end
+        end
+    end
+    if frame.error then error(frame.error,0) end
+    if frame.info.return_type == "void" then
+        if frame.skipped then return false end
+        return
+    end
+    if frame.changed then return frame.result end
+end
+local function patch_status(item)
+    return {owner=item.mod.id, hook_id=item.chain.id, signature=item.chain.info.signature,
+        priority=item.priority, enabled=item.enabled, calls=item.calls, failures=item.failures,
+        last_error=item.last_error}
+end
+function api.patches()
+    local list = {}
+    for _,chain in pairs(chains) do
+        if not live(chain) then detach(chain)
+        else
+            for _,item in ipairs(chain.order) do list[#list+1] = patch_status(item) end
+        end
+    end
+    return list
+end
+function methods:patch(class_name, method_name, selector, options, assembly)
+    check(self)
+    assert(native and is_main_thread(),"mod:patch requires the Unity main thread")
+    assert(type(options)=="table","patch options required")
+    local priority = options.priority or self.manifest.priority or 0
+    assert(type(priority)=="number" and math.abs(priority)<math.huge,"invalid priority")
+    local item = {mod=self, priority=priority, before=constraints(options.before), after=constraints(options.after),
+        enabled=true, calls=0, failures=0}
+    for _, name in ipairs({"prefix","replace","postfix","finalizer"}) do
+        assert(options[name]==nil or type(options[name])=="function",name.." must be a function")
+        item[name] = options[name]
+    end
+    assert(item.prefix or item.replace or item.postfix or item.finalizer,"patch callback required")
+    local info = describe(class_name,method_name,selector,assembly)
+    local chain = chains[info.id]
+    if chain and (not info.active or info.revision ~= chain.revision) then detach(chain) chain=nil end
+    assert(chain or not info.active, "another callback owns "..info.signature)
+    chain = chain or {info=info,order={},serial=0}
+    item.serial = chain.serial + 1
+    item.chain = chain
+    local order = patch_order(chain,item)
+    if not chain.id then
+        chain.id = install(class_name,method_name,selector,function(...) return dispatch(chain,...) end,assembly)
+        chain.revision = inspect(chain.id).revision
+        chains[chain.id] = chain
+    end
+    chain.order,chain.serial = order,item.serial
+    local handle = {hook_id=chain.id}
+    function handle:cancel() return cancel_patch(item) end
+    function handle:active() return not item.dead and item.enabled and live(chain) end
+    function handle:enable(value)
+        if item.dead or not live(chain) then return false end
+        item.enabled,item.failures = value ~= false,0
+        return true
+    end
+    return handle
+end
+function methods:patch_all(specs)
+    check(self)
+    assert(type(specs)=="table","patch list required")
+    local count = 0
+    for i in pairs(specs) do
+        assert(type(i) == "number" and i >= 1 and i % 1 == 0, "expected a list of patch options")
+        count = count + 1
+    end
+    for i=1,count do assert(type(specs[i]) == "table", "missing patch options at index "..i) end
+    local handles = {}
+    for i,spec in ipairs(specs) do
+        local ok, result = pcall(function()
+            return self:patch(spec.class,spec.method,spec.selector,spec,spec.assembly)
+        end)
+        if not ok then
+            for j=#handles,1,-1 do handles[j]:cancel() end
+            error("patch "..i..": "..tostring(result),2)
+        end
+        handles[i] = result
+    end
+    return handles
 end
 local function active(id)
     for _,m in ipairs(mods) do if m.id==id then return m end end

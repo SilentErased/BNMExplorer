@@ -8,7 +8,7 @@ const { infer_members, infer_chain } = require('./infer');
 
 const class_calls = ['find_class', 'has_class', 'find_objects_of_type', 'dump_class', 'enum_values', 'enum_name', 'make_array', 'new_struct', 'get_builtin_resource'];
 const assembly_calls = ['assembly', 'list_classes'];
-const method_calls = ['hook_method'];
+const method_calls = ['hook_method', 'hook_signature', String.raw`[a-zA-Z_]\w*\s*:\s*patch`];
 
 const keywords = ['and', 'break', 'do', 'else', 'elseif', 'end', 'false', 'for', 'function', 'goto', 'if', 'in', 'local', 'nil', 'not', 'or', 'repeat', 'return', 'then', 'true', 'until', 'while'];
 const globals = [
@@ -21,10 +21,15 @@ const globals = [
     ['find_classes', '(text, [path, limit])', 'Search class names'],
     ['find_methods', '(text, [path, limit])', 'Search method names'],
     ['find_fields', '(text, [path, limit])', 'Search field names'],
+    ['hook_signature', '(class, method, selector, [assembly])', 'Inspect a hook signature without installing a callback'],
+    ['get_hook', '(id)', 'Inspect the hook parameters, state and counters'],
+    ['set_hook_callback', '(id, callback)', 'Replace the callback owned by a hook'],
     ['hook_method', '(class, method, selector, callback, [assembly])', 'Hook a managed method'],
     ['unhook_method', '(id)', 'Remove a hook'],
     ['unhook_all_methods', '()', 'Remove every hook'],
     ['hook_original', '(...)', 'Call the original from a hook'],
+    ['hook_get_ref', '(index, [field])', 'Read a by-reference argument inside a hook'],
+    ['hook_set_ref', '(index, [field], value)', 'Stage a ref or out value inside a hook'],
     ['on_update', '(callback)', 'Run every frame'],
     ['on_game_start', '(callback)', 'Run once the game is ready'],
     ['main_thread', '(callback)', 'Run on the Unity main thread'],
@@ -65,7 +70,7 @@ function match_call(prefix, names, before_cursor) {
 }
 
 function find_context(prefix) {
-    const method = new RegExp('\\b(?:' + method_calls.join('|') + ')\\(\\s*(?:"([^"]*)"|\'([^\']*)\')\\s*,\\s*' + open_string).exec(prefix);
+    const method = new RegExp('\\b(?:' + method_calls.join('|') + ')\\s*\\(\\s*(?:"([^"]*)"|\'([^\']*)\')\\s*,\\s*' + open_string).exec(prefix);
     if (method) return { kind: 'method', class: method[1] || method[2] || '', typed: method[3] || method[4] || '' };
     const assembly_arg = match_call(prefix, ['find_class', 'has_class'], '\\s*' + closed_string + '\\s*,');
     if (assembly_arg !== null) return { kind: 'assembly', typed: assembly_arg };

@@ -104,7 +104,7 @@ static int l_luabnm_capabilities(lua_State* L) {
     lua_pushstring(L, "arm64-il2cpp");
     lua_setfield(L, -2, "runtime");
     lua_newtable(L);
-    for (const char* name : {"native.read","native.disasm","native.resolve","luabnm.mod","mod:on_load","mod:on_unload",
+    for (const char* name : {"native.read","native.disasm","native.resolve","luabnm.mod","mod:patch","mod:patch_all","mod:unpatch_all","luabnm.patches","hook_signature","mod:on_load","mod:on_unload",
         "mod:own","mod:unload","mod:on","luabnm.emit","mod:every","mod:after","mod:spawn","handle:cancel","luabnm.wait",
         "luabnm.wait_frames","luabnm.wait_until","mod:prefs","prefs:entry","entry:get","entry:set","entry:on_changed",
         "mod.log.info","mod.log.warn","mod.log.error","mod.log.once","mod:export","luabnm.import","luabnm.list",
@@ -121,6 +121,10 @@ static int l_luabnm_capabilities(lua_State* L) {
     lua_setfield(L, -2, "generic_reference_parameters");
     lua_pushboolean(L, 1);
     lua_setfield(L, -2, "byref_raw_addresses");
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "typed_value_references");
+    lua_pushinteger(L, lua_hook_int_regs - (UNITY_VER > 174 ? 1 : 2));
+    lua_setfield(L, -2, "static_integer_argument_registers");
     lua_pushinteger(L, lua_hook_max_params);
     lua_setfield(L, -2, "max_parameters");
     lua_pushinteger(L, lua_hook_int_regs - 2);
@@ -366,7 +370,8 @@ static void luabnm_openlibs(lua_State* L) {
     if (luaL_loadbuffer(L,mods_lua,sizeof(mods_lua)-1,"=mods")) lua_error(L);
     rt_push_error_handler(L);
     lua_pushstring(L,ws_read_package_name().c_str());
-    if (lua_pcall(L,2,1,0)) lua_error(L);
+    lua_hook_mod_api(L);
+    if (lua_pcall(L,3,1,0)) lua_error(L);
     lua_setfield(L,LUA_REGISTRYINDEX,"bnm.mods.cleanup");
 }
 

@@ -16,17 +16,27 @@ static bool scene_live_game_object(Il2CppObject* go) {
         && il2cpp_class_has_base(snapshot.klass, "UnityEngine", "GameObject") && unity_object_alive(go);
 }
 
-static Il2CppObject* scene_invoke(MethodBase method, void* instance, void** args) {
+static Il2CppObject* scene_invoke(MethodBase method, void* instance, void** args, bool* completed) {
+    if (completed) *completed = false;
     auto invoke = BNM::Internal::il2cppMethods.il2cpp_runtime_invoke;
     if (!invoke || !method.IsValid() || !method_has_pointer(method)) return nullptr;
     auto* info = method.GetInfo();
     if (!info || !info->invoker_method || info->parameters_count != (args ? 1 : 0) || bool(info->flags & 0x10) != (instance == nullptr)) return nullptr;
     Il2CppException* error = nullptr;
     auto* value = static_cast<Il2CppObject*>(invoke(info, instance, args, &error));
+    if (completed) *completed = !error;
     if (error || !value) return nullptr;
     Il2CppObject header{};
     if (!safe_copy_bytes(value, &header, sizeof(header)) || !class_metadata_readable(header.klass)) return nullptr;
     return value;
+}
+
+static Il2CppObject* scene_invoke(MethodBase method, void* instance, void** args) {
+    return scene_invoke(method, instance, args, nullptr);
+}
+
+static void* scene_payload(Il2CppObject* box) {
+    return box ? reinterpret_cast<uint8_t*>(box) + sizeof(Il2CppObject) : nullptr;
 }
 
 static bool scene_register_inspected_game_object(Il2CppObject* go) {
@@ -36,9 +46,8 @@ static bool scene_register_inspected_game_object(Il2CppObject* go) {
     auto get_scene = Class("UnityEngine", "GameObject").GetMethod("get_scene", 0);
     auto loaded = Class("UnityEngine.SceneManagement", "Scene").GetMethod("get_isLoaded", 0);
     auto* box = scene_invoke(get_scene, go, nullptr);
-    int handle = 0;
-    if (!box || !safe_copy_bytes(reinterpret_cast<uint8_t*>(box) + sizeof(Il2CppObject), &handle, sizeof(handle)) || !handle) return false;
-    auto* state = scene_invoke(loaded, &handle, nullptr);
+    if (!box) return false;
+    auto* state = scene_invoke(loaded, scene_payload(box), nullptr);
     uint8_t ready = 0;
     if (!state || !safe_copy_bytes(reinterpret_cast<uint8_t*>(state) + sizeof(Il2CppObject), &ready, sizeof(ready)) || !ready) return false;
     std::lock_guard lock(g_scene_registry_mutex);
@@ -77,6 +86,7 @@ struct scene_branch {
     std::shared_ptr<lua_scene_gc_handle_guard> owner;
     int count = 0;
     bool roots = false;
+    MethodBase list_item{};
 
     bool bind(Il2CppObject* object) {
         owner = std::make_shared<lua_scene_gc_handle_guard>();
@@ -90,16 +100,41 @@ struct scene_branch {
         static auto loaded = Class("UnityEngine.SceneManagement", "Scene").GetMethod("get_isLoaded", 0);
         static auto get_roots = Class("UnityEngine.SceneManagement", "Scene").GetMethod("GetRootGameObjects", 0);
         void* args[] = {&index};
-        int handle = 0;
-        if (!scene_scalar(get_scene, args, handle) || !handle) return false;
-        if (trace) LOGI("Web: scene handle read");
-        auto* state = scene_invoke(loaded, &handle, nullptr);
+        auto* boxed_scene = scene_invoke(get_scene, nullptr, args);
+        if (!boxed_scene) return false;
+        auto* scene = scene_payload(boxed_scene);
+        auto* state = scene_invoke(loaded, scene, nullptr);
         uint8_t ready = 0;
         if (!state || !safe_copy_bytes(reinterpret_cast<uint8_t*>(state) + sizeof(Il2CppObject), &ready, 1) || !ready) return false;
         if (trace) LOGI("Web: requesting roots");
-        auto* array = scene_invoke(get_roots, &handle, nullptr);
+        auto* array = scene_invoke(get_roots, scene, nullptr);
+        if (!array) {
+            static auto fill = Class("UnityEngine.SceneManagement", "Scene").GetMethod("GetRootGameObjects", 1);
+            auto allocate = BNM::Internal::il2cppMethods.il2cpp_object_new;
+            if (!allocate || !fill.IsValid() || !method_has_pointer(fill)) return false;
+            auto* argument = bnm_method_parameter_type(fill.GetInfo(), 0);
+            if (!argument) return false;
+            Class list_type(argument);
+            auto* klass = list_type.GetClass();
+            if (!class_metadata_readable(klass)) return false;
+            auto ctor = list_type.GetMethod(".ctor", 0);
+            auto size = list_type.GetMethod("get_Count", 0);
+            list_item = list_type.GetMethod("get_Item", 1);
+            if (!ctor.IsValid() || !size.IsValid() || !list_item.IsValid() || !method_has_pointer(list_item)) return false;
+            auto* list = allocate(klass);
+            if (!list || !bind(list)) return false;
+            bool completed = false;
+            scene_invoke(ctor, list, nullptr, &completed);
+            if (!completed) return false;
+            void* targets[] = {list};
+            scene_invoke(fill, scene, targets, &completed);
+            if (!completed) return false;
+            auto* total = scene_invoke(size, list, nullptr);
+            return total && safe_copy_bytes(reinterpret_cast<uint8_t*>(total) + sizeof(Il2CppObject), &count, sizeof(count))
+                && count >= 0 && count <= 250000;
+        }
         il2cpp_array_size_t length = 0;
-        if (!array || !safe_copy_bytes((uint8_t*)array + offsetof(Il2CppArray, max_length), &length, sizeof(length))
+        if (!safe_copy_bytes((uint8_t*)array + offsetof(Il2CppArray, max_length), &length, sizeof(length))
             || length > 250000 || !bind(array)) return false;
         count = (int)length;
         return true;
@@ -118,7 +153,10 @@ struct scene_branch {
         auto* source = BNM::Internal::il2cppMethods.il2cpp_gchandle_get_target(owner->handle);
         if (!source) return nullptr;
         Il2CppObject* go = nullptr;
-        if (roots) {
+        if (roots && list_item.IsValid()) {
+            void* args[] = {&index};
+            go = scene_invoke(list_item, source, args);
+        } else if (roots) {
             auto* slot = (uint8_t*)source + offsetof(Il2CppArraySize, vector) + index * sizeof(void*);
             if (!safe_copy_bytes(slot, &go, sizeof(go))) return nullptr;
         } else {
@@ -159,7 +197,7 @@ static std::string scene_page(uintptr_t parent, int cursor, int scene_index) {
     if (parent) {
         if (!scene_registry_contains(parent) || !branch.open_children((Il2CppObject*)parent))
             return R"({"error":"Parent is stale. Reload the hierarchy."})";
-    } else if (!branch.open_roots(scene_index, cursor == 0)) return R"({"error":"Root enumeration unavailable. Use Full."})";
+    } else if (!branch.open_roots(scene_index, cursor == 0)) return R"({"error":"Root enumeration unavailable. Use Full.","fallback":"full"})";
     if (!parent && !cursor) LOGI("Web: root array ready count=%d", branch.count);
     static Method<bool> active(Class("UnityEngine", "GameObject").GetMethod("get_activeSelf", 0));
     int end = std::min(branch.count, cursor + 128);

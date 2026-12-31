@@ -314,7 +314,7 @@ Lua numbers use doubles. Use ptr for full addresses. Method hooks require a comp
 
 ### Scene and recovery limits
 
-Scene opens loaded scene roots on demand. Full hierarchy includes persistent objects and may stall. A dump skips complex fields and caps depth, time, size and preview. Recovery markers indicate interrupted operations, including forced app exits. Re-enable a feature only after checking the cause. Freeze covers intercepted calls only.
+Read hierarchy loads roots on demand using the array or list overload. If Unity cannot enumerate roots, the browser pauses Live and tries Full hierarchy once. Full hierarchy includes persistent objects and may pause the game. Select Read hierarchy to retry paged loading. A dump skips complex fields and caps depth, time, size and preview. Recovery markers indicate interrupted operations, including forced app exits. Re-enable a feature only after checking the cause. Freeze covers intercepted calls only.
 
 ### Device access
 

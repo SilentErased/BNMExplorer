@@ -33,7 +33,7 @@ bool safe_copy_bytes(void* from,void* to,size_t n){
     return true;
 }
 int calls=0;
-bool fail=false;
+bool fail=false, returns_void=false;
 struct result { Il2CppObject header; int value; } box{{&calls,nullptr},123};
 void* invoke_test(info*, void* instance, void** args, Il2CppException** error){
     ++calls;
@@ -41,7 +41,7 @@ void* invoke_test(info*, void* instance, void** args, Il2CppException** error){
     if(fail)*error=&exception;
     if(instance)assert(*static_cast<int*>(instance)==123);
     if(args)assert(*static_cast<int*>(args[0])==2);
-    return &box;
+    return returns_void ? nullptr : &box;
 }
 namespace BNM::Internal {
     struct api { decltype(&invoke_test) il2cpp_runtime_invoke; };
@@ -64,12 +64,59 @@ int main(){
     fail=false;
     box.header.klass=nullptr;
     assert(!scene_scalar({&get_scene},args,handle));
+    struct wide_scene { Il2CppObject header; uint64_t value; } wide{{&calls,nullptr},0x100000000ULL};
+    assert(*static_cast<uint64_t*>(scene_payload(&wide.header))==0x100000000ULL);
+    assert(scene_payload(nullptr)==nullptr);
+    info fill{true,1,0};
+    bool completed=false;
+    returns_void=true;
+    assert(!scene_invoke({&fill},&handle,args,&completed) && completed);
+    fail=true;
+    assert(!scene_invoke({&fill},&handle,args,&completed) && !completed);
+    fail=false;
     BNM::Internal::il2cppMethods.il2cpp_runtime_invoke=nullptr;
     assert(!scene_scalar({&get_scene},args,handle));
-    assert(calls==4);
+    assert(calls==6);
 }
 '''
 with tempfile.TemporaryDirectory() as work:
     binary = Path(work) / 'scene'
     subprocess.run(['g++','-std=c++20','-x','c++','-','-o',binary],input=program,text=True,check=True)
     subprocess.run([binary],check=True)
+
+web = (root / 'BNMExplorerDEBUG/app/src/main/cpp/explorer/explorer_html.cpp').read_text()
+loader = web[web.index('const scene_pages=new Map()'):web.index('let scene_filter_frame=')]
+subprocess.run(['node','-'], input=r"""
+const assert=require('node:assert/strict');
+const open_scene_nodes=new Set(),status={},requests=[];
+const document={getElementById:()=>status,createElement:()=>({})};
+let scene_load_generation=0,live_sync_active=true,paints=0;
+function toggle_live_sync(){live_sync_active=false}
+function filter_scene(){paints++}
+status.append=()=>{};
+let response={error:'Root enumeration unavailable. Use Full.'};
+async function fetch(url){
+  requests.push(url);
+  return {ok:true,json:async()=>url.includes('branch')?response:[{addr:'1'},{addr:'2',parent:'1'}]};
+}
+""" + loader + r"""
+(async()=>{
+  await load_scene(true);
+  assert.equal(requests.length,2);
+  assert.equal(requests[1],'/api/scene?refresh=1');
+  assert.equal(legacy_mode,true);
+  assert.equal(live_sync_active,false);
+  assert.equal(scene_pages.get('0').items[0].expand,true);
+  assert.equal(scene_pages.get('1').items[0].addr,'2');
+  response={error:'different',fallback:'full'};
+  await load_scene(true);
+  assert.equal(paints,2);
+  response={error:'timed out'};
+  await load_scene(true);
+  assert.equal(requests.length,5);
+  response={nodes:[{addr:'3'}],next:null};
+  await load_scene(true);
+  assert.equal(legacy_mode,false);
+  assert.equal(scene_pages.get('0').items[0].addr,'3');
+})();
+""",text=True,check=True)

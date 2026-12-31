@@ -17,7 +17,7 @@ parser.add_argument('--apk', type=Path)
 parser.add_argument('--binary', type=Path)
 parser.add_argument('--metadata', type=Path)
 parser.add_argument('--unity', default='')
-parser.add_argument('--mode', choices=('fast','full','turbo'), default='fast')
+parser.add_argument('--mode', choices=('fast','full','turbo','dump'), default='fast')
 parser.add_argument('--repeat', action='store_true')
 parser.add_argument('--assembly', default='Assembly-CSharp')
 parser.add_argument('--type_filter', default='')
@@ -119,13 +119,25 @@ try:
                 page.locator('#rewind-type-filter').fill(args.type_filter)
                 page.locator('#rewind-mode').select_option(args.mode)
             choose_inputs()
+            if args.mode == 'dump':
+                page.locator('#rewind-picker summary').click()
+                page.locator('#rewind-scope-list input').first.wait_for(timeout=90000)
+                selected_count=page.locator('#rewind-scope-list input:checked').count()
+                print('Selected assemblies',selected_count,flush=True)
+                assert selected_count>0
+                page.locator('#rewind-picker summary').click()
             start_time=time.monotonic()
             with page.expect_download(timeout=1200000) as download:
                 page.locator('#rewind-start').click()
             download.value.save_as(str(args.output.resolve()))
             with zipfile.ZipFile(args.output) as archive:
                 assert archive.testzip() is None
-                assert 'recovery-report.tsv' in archive.namelist()
+                if args.mode == 'dump':
+                    info=json.loads(archive.read('recovery-summary.json'))
+                    assert selected_count==info['assemblies_written']==sum(n.startswith('DummyDll/') and n.endswith('.dll') for n in archive.namelist())>0
+                    assert info['method_count']>0 and info['type_count']>0 and archive.getinfo('dump.cs').file_size>0
+                else:
+                    assert 'recovery-report.tsv' in archive.namelist()
                 assert any(name.endswith('.cs') for name in archive.namelist())
                 assert any(name.endswith('.dll') for name in archive.namelist())
                 summary=json.loads(archive.read('recovery-summary.json'))
